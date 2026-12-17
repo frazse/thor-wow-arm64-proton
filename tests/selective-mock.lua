@@ -140,6 +140,15 @@ CreateFrame=function(kind,name,parent)
     return f
 end
 function UIParent:SetAllPoints(rel) self.points={{"ALL",rel}} end
+-- Reproduce the client's restricted root anchor family. The old v2
+-- incorrectly anchored WorldFrame to the full measuring canvas.
+local rootSetPoint=WorldFrame.SetPoint
+local function restrictedPoint(self,point,relative,relativePoint,x,y)
+    assert(relative==nil,"SetPoint would result in anchor family connection")
+    rootSetPoint(self,point,relative,relativePoint,x,y)
+end
+WorldFrame.SetPoint=restrictedPoint
+UIParent.SetPoint=restrictedPoint
 function PolestarGuideFrame:IsClampedToScreen() return self.clamp end
 function PolestarGuideFrame:SetClampedToScreen(v) self.clamp=v end
 PolestarGuideFrame.clamp=true
@@ -157,9 +166,25 @@ local ev=event
 local function fire(e) ev.scripts.OnEvent(ev,e) end
 local cmd=SlashCmdList.THORSPLIT
 fire("PLAYER_LOGIN")
-assert(UIParent.points[1][2]==WorldFrame and splitMarker:GetParent()==canvas)
+assert(UIParent.points[1][2]==nil and splitMarker:GetParent()==canvas)
 eq(WorldFrame.points[2][4],-620)
+eq(UIParent.points[2][4],-620)
+assert(secondary.points[1][2]==UIParent and secondary.points[1][3]=="TOPRIGHT")
+assert(secondary.points[2][2]==UIParent)
+eq(secondary.points[2][4],620)
+eq(secondary.points[2][5],0)
+assert(secondary:IsShown() and splitMarker:IsShown())
 eq(select(2,v.V2.rect("top")),960)
+-- Different effective scales must still produce the same physical seam.
+UIParent:SetScale(.8)
+WorldFrame:SetScale(.5)
+fire("UI_SCALE_CHANGED")
+eq(UIParent.points[2][4]*UIParent:GetEffectiveScale(),-620)
+eq(WorldFrame.points[2][4]*WorldFrame:GetEffectiveScale(),-620)
+eq(secondary.points[2][4]*secondary:GetEffectiveScale(),620)
+UIParent:SetScale(1)
+WorldFrame:SetScale(1)
+fire("UI_SCALE_CHANGED")
 cmd("pin PolestarGuideFrame bottom TOPRIGHT -10 -10 1")
 local function verifyPin()
     local pt=PolestarGuideFrame.points[1]
@@ -184,6 +209,10 @@ fire("DISPLAY_SIZE_CHANGED")
 verifyPin()
 eq(select(3,v.V2.rect("bottom")),-1116)
 eq(WorldFrame.points[2][5],1116)
+eq(UIParent.points[2][5],1116)
+assert(secondary.points[1][2]==UIParent and secondary.points[1][3]=="BOTTOMLEFT")
+eq(secondary.points[2][5],-1116)
+assert(secondary:IsShown() and splitMarker:IsShown())
 cmd("frame PolestarGuideFrame native")
 assert(PolestarGuideFrame.clamp)
 cmd("mode selective")

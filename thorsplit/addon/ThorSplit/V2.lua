@@ -7,7 +7,7 @@ local full, bottom
 local side, width, height, split
 function V.initialize()
     full = CreateFrame("Frame", "ThorSplitCanvas")
-    full:SetAllPoints()
+    full:SetAllPoints(nil)
     bottom = CreateFrame("Frame", "ThorSplitBottom", UIParent)
     bottom:EnableMouse(false)
     bottom:Hide()
@@ -15,12 +15,12 @@ function V.initialize()
 end
 
 function V.reset()
-    UIParent:ClearAllPoints()
-    UIParent:SetAllPoints()
-    WorldFrame:ClearAllPoints()
-    WorldFrame:SetAllPoints()
     bottom:Hide()
     width=nil
+    WorldFrame:ClearAllPoints()
+    WorldFrame:SetAllPoints(nil)
+    UIParent:ClearAllPoints()
+    UIParent:SetAllPoints(nil)
 end
 
 function V.layout()
@@ -41,15 +41,22 @@ function V.layout()
     if ue<=0 or we<=0 or fe<=0 then return false,"waiting for scale" end
     width,height=w*fe/ue,h*fe/ue
     split=side and width*topW/pw or height*topH/ph
+    -- WorldFrame belongs to a restricted anchor family. Anchoring it to
+    -- an addon frame can fail with "anchor family connection", even if
+    -- the addon frame is parentless. Use screen-relative anchors (nil)
+    -- for both Blizzard roots. Never connect them to our measuring canvas.
+    local dx,dy=(topW/pw-1)*w*fe,(1-topH/ph)*h*fe
     WorldFrame:ClearAllPoints()
-    WorldFrame:SetPoint("TOPLEFT",full,"TOPLEFT",0,0)
-    WorldFrame:SetPoint("BOTTOMRIGHT",full,"BOTTOMRIGHT",
-        (topW/pw-1)*w*fe/we,(1-topH/ph)*h*fe/we)
+    WorldFrame:SetPoint("TOPLEFT",nil,"TOPLEFT",0,0)
+    WorldFrame:SetPoint("BOTTOMRIGHT",nil,"BOTTOMRIGHT",dx/we,dy/we)
     UIParent:ClearAllPoints()
-    UIParent:SetAllPoints(WorldFrame)
+    UIParent:SetPoint("TOPLEFT",nil,"TOPLEFT",0,0)
+    UIParent:SetPoint("BOTTOMRIGHT",nil,"BOTTOMRIGHT",dx/ue,dy/ue)
+    -- Keep all bottom anchors within UIParent's family, extrapolating
+    -- its edge to the physical second panel rather than mixing roots.
     bottom:ClearAllPoints()
-    bottom:SetPoint("TOPLEFT",WorldFrame,side and "TOPRIGHT" or "BOTTOMLEFT",0,0)
-    bottom:SetPoint("BOTTOMRIGHT",full,"BOTTOMRIGHT",0,0)
+    bottom:SetPoint("TOPLEFT",UIParent,side and "TOPRIGHT" or "BOTTOMLEFT",0,0)
+    bottom:SetPoint("BOTTOMRIGHT",UIParent,"BOTTOMRIGHT",-dx/ue,-dy/ue)
     bottom:Show()
     return true,"split"
 end

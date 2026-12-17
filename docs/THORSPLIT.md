@@ -197,3 +197,13 @@ Hardware checks: first test `/thorsplit probe`, then turn the dashboard on.
 Switch each tab by touch, check that controller actions and CF layout still
 work, zone/reload, and ensure the dashboard remains on the bottom.
 Test `/thorsplit off` and `/thorcompanion off` for recovery.
+
+### V2 alpha.2 anchor-family fix
+
+If chat showed `SetPoint would result in anchor family connection` from
+`WorldFrame:SetPoint` and ThorCompanion was waiting for the canvas, update
+ThorSplit. V2 now anchors the two Blizzard roots directly to the screen
+rather than the measuring frame, and both bottom-canvas anchors use
+UIParent's hierarchy. The old failure could leave the viewer in its
+unsplit preview. If the split still fails, report `/thorsplit status`
+and any layout error printed in chat.
