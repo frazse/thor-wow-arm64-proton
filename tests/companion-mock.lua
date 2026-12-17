@@ -95,7 +95,8 @@ local inCombat=false
 CursorHasItem=function() return held~=nil end
 InCombatLockdown=function() return inCombat end
 ClearCursor=function() if held then bagSlots["0:1"]=held; held=nil end end
-C_Container={GetContainerNumSlots=function(b) return b==0 and 4 or 0 end,
+local bagCapacity=4
+C_Container={GetContainerNumSlots=function(b) return b==0 and bagCapacity or 0 end,
     GetContainerItemInfo=function(b,s) return bagSlots[b..":"..s] end,
     PickupContainerItem=function(b,s)
         moves=moves+1
@@ -290,10 +291,10 @@ events.scripts.OnEvent(events,"PLAYER_REGEN_ENABLED")
 tick()
 tap("Game / CF bags")
 assert(bagsOpened)
-tap("All")
-assert(visibleText("Gear") and visibleText("1 shown"))
 tap("Gear")
-assert(visibleText("Usable") and visibleText("2 shown"))
+assert(visibleText("Equipment  (1)") and visibleText("1 shown"))
+tap("Usable")
+assert(visibleText("Consumables  (2)") and visibleText("2 shown"))
 -- Stale selections must never perform a move on a changed bag slot.
 tapSlot("0:3")
 local before=moves
@@ -310,6 +311,50 @@ for _,f in ipairs(frames) do
         break
     end
 end
+-- Every slot is in the continuous scroll canvas, not on separate pages.
+tap("All")
+bagCapacity=64
+events.scripts.OnEvent(events,"BAG_UPDATE_DELAYED")
+tick()
+assert(visibleText("64 shown") and visibleText("Empty slots  (61)"))
+assert(not visibleText("Previous") and not visibleText("Next"))
+local function slotFrame(key)
+    for _,f in ipairs(frames) do
+        if f:IsVisible() and f.slotData and f.slotData.key==key then return f end
+    end
+    error("slot not found: "..key)
+end
+assert(slotFrame("0:64"))
+local slot=slotFrame("0:3")
+local scroll=slot.parent.parent
+assert(scroll.scrollChild==slot.parent)
+local function swipe(f,dy)
+    cursorX,cursorY=100,100
+    f.scripts.OnMouseDown(f,"LeftButton")
+    cursorY=100+dy
+    scroll.scripts.OnUpdate(scroll,.016)
+    f.scripts.OnMouseUp(f,"LeftButton")
+    f.scripts.OnClick(f,"LeftButton")
+end
+swipe(slot,100)
+assert(scroll.scrollOffset>0 and not held)
+slot.scripts.OnMouseWheel(slot,100)
+assert(scroll.scrollOffset==0)
+-- Reset selection before checking a tap and intentional placement.
+slot.scripts.OnMouseDown(slot,"LeftButton")
+slot.scripts.OnMouseUp(slot,"LeftButton")
+slot.scripts.OnClick(slot,"LeftButton")
+tap("Pick up")
+assert(held and visibleText("Backpack  (64)"))
+local destination=slotFrame("0:5")
+before=moves
+swipe(destination,100)
+assert(scroll.scrollOffset>0 and held and moves==before,"swipe moved an item")
+destination.scripts.OnMouseWheel(destination,100)
+destination.scripts.OnMouseDown(destination,"LeftButton")
+destination.scripts.OnMouseUp(destination,"LeftButton")
+destination.scripts.OnClick(destination,"LeftButton")
+assert(not held and moves==before+1 and bagSlots["0:5"].itemID==1)
 cmd("character")
 assert(visibleText("Test character") and visibleText("ControllerForever loaded"))
 canvas:SetSize(1240,1080)

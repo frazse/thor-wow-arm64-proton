@@ -2,9 +2,13 @@
 -- pickup/split operations are performed here. Use/equip remains in the game's
 -- bags (or ControllerForever's replacement), not on the shared canvas.
 local _, C = ...
-local inv={index=1,pages=1,filter=1,sort=1,query="",amount=1}
-local filters={"All","Gear","Usable","Quest","Trade","Junk"}
-local sorts={"Slots","Name","Quality"}
+local inv={index=1,pages=1,filter=1,sort=1,query="",amount=1,offset=0}
+local filters={"All","Gear","Usable","Quest","Trade","Junk","Other","Empty"}
+local sections={[2]="Equipment",[3]="Consumables",[4]="Quest items",[5]="Trade goods",[6]="Junk",[7]="Other items",[8]="Empty slots"}
+local tagColors={[2]={.52,.72,.95},[3]={.64,.86,.48},[4]={1,.78,.34},[5]={.79,.66,.92},[6]={.68,.7,.74},[7]={.71,.78,.83},[8]={.5,.55,.6}}
+local sorts={"Sections","Name","Quality","Bag"}
+local VIEW_HEIGHT=228
+local function clamp(v,low,high) return math.max(low,math.min(high,v)) end
 local fallbackColors={
     [0]={.55,.55,.55},[1]={.86,.86,.86},[2]={.2,.8,.25},
     [3]={.25,.5,1},[4]={.65,.3,.92},[5]={1,.55,.12},[6]={.9,.8,.55},
@@ -38,13 +42,13 @@ local function readSlot(bag,slot)
     return o
 end
 local function category(o)
-    if not o.occupied then return 0 end
+    if not o.occupied then return 8 end
     if o.quality==0 then return 6 end
     if o.class==2 or o.class==4 or (o.equip and o.equip~="") then return 2 end
     if o.class==0 then return 3 end
     if o.class==12 then return 4 end
     if o.class==7 then return 5 end
-    return 0
+    return 7
 end
 local function combat() return InCombatLockdown and InCombatLockdown() end
 local function cursorItem() return CursorHasItem and CursorHasItem() end
@@ -76,7 +80,7 @@ local function useSlot(self,split)
     else ok=pcall(fn,o.bag,o.slot) end
     self.carrying=ok and not not cursorItem()
     self.message=self.carrying and "Tap a destination slot, or Cancel." or "No item picked up."
-    if self.carrying then self.filter=1; self.query=""; self.index=1; self.search:SetText("") end
+    if self.carrying then self.filter=1; self.query=""; self.offset=0; self.search:SetText("") end
     C.refresh()
 end
 function inv:tap(o)
@@ -117,10 +121,95 @@ local function control(parent,title,w,h,x,y,fn)
     b:SetPoint("TOPLEFT",x,y)
     return b,l
 end
+function inv:setOffset(y)
+    self.offset=clamp(y,0,math.max(0,(self.contentHeight or 0)-VIEW_HEIGHT))
+    self.scroll:SetVerticalScroll(self.offset)
+    if self.scrollThumb then
+        local total=math.max(VIEW_HEIGHT,self.contentHeight or 0)
+        local thumb=math.max(24,VIEW_HEIGHT*VIEW_HEIGHT/total)
+        local travel=VIEW_HEIGHT-thumb
+        local range=total-VIEW_HEIGHT
+        self.scrollThumb:SetSize(5,thumb)
+        self.scrollThumb:ClearAllPoints()
+        self.scrollThumb:SetPoint("TOPLEFT",self.scrollTrack,"TOPLEFT",0,-(range>0 and travel*self.offset/range or 0))
+        self.scrollTrack:SetShown(range>0)
+    end
+end
+function inv:startDrag(owner,button)
+    if button~="LeftButton" or not GetCursorPosition then return end
+    local x,y=GetCursorPosition()
+    self.drag={owner=owner,x=x,y=y,offset=self.offset,slot=owner.slotData and owner.slotData.key,moved=false}
+    owner.suppressTap=false
+    owner.downSlot=self.drag.slot
+    self.scroll:SetScript("OnUpdate",function()
+        if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then self:endDrag(); return end
+        self:updateDrag()
+    end)
+end
+function inv:updateDrag()
+    local d=self.drag
+    if not d or not GetCursorPosition then return end
+    local x,y=GetCursorPosition()
+    local scale=self.scroll:GetEffectiveScale()
+    if scale<=0 then return end
+    local dy=(y-d.y)/scale
+    if math.abs(dy)>7 or math.abs(x-d.x)/scale>7 then d.moved=true end
+    if d.moved then
+        d.owner.suppressTap=true
+        self:setOffset(d.offset+dy)
+    end
+end
+function inv:endDrag()
+    self:updateDrag()
+    self.drag=nil
+    self.scroll:SetScript("OnUpdate",nil)
+end
+function inv:bindDrag(frame)
+    frame:EnableMouse(true)
+    frame:EnableMouseWheel(true)
+    frame:SetScript("OnMouseWheel",function(_,d) self:setOffset(self.offset-d*116) end)
+    frame:SetScript("OnMouseDown",function(f,b) self:startDrag(f,b) end)
+    frame:SetScript("OnMouseUp",function() self:endDrag() end)
+end
+function inv:slot(i)
+    local r=self.slots[i]
+    if r then return r end
+    local b=CreateFrame("Button",nil,self.content)
+    b:SetSize(55,54)
+    local bg=C.fill(b,.18,.19,.21)
+    local icon=b:CreateTexture(nil,"ARTWORK")
+    icon:SetPoint("TOPLEFT",b,"TOPLEFT",3,-3); icon:SetSize(49,48)
+    local count=C.label(b,15); count:SetPoint("BOTTOMRIGHT",-4,4)
+    local selected=b:CreateTexture(nil,"OVERLAY")
+    selected:SetColorTexture(.3,.85,1,.28); selected:SetAllPoints(b); selected:Hide()
+    self:bindDrag(b)
+    b:SetScript("OnClick",function()
+        if self.drag then self:endDrag() end
+        local key=b.slotData and b.slotData.key
+        if not b.suppressTap and (not b.downSlot or b.downSlot==key) then self:tap(b.slotData) end
+        b.downSlot=nil
+    end)
+    r={button=b,bg=bg,icon=icon,count=count,selected=selected}
+    self.slots[i]=r
+    return r
+end
+function inv:section(i,title,y)
+    local f=self.headers[i]
+    if not f then
+        f=CreateFrame("Frame",nil,self.content); f:SetSize(350,24)
+        C.fill(f,.095,.105,.12)
+        f.label=C.label(f,15,{.78,.85,.89}); f.label:SetPoint("LEFT",6,0)
+        self.headers[i]=f
+        self:bindDrag(f)
+    end
+    f:ClearAllPoints()
+    f:SetPoint("TOPLEFT",self.content,"TOPLEFT",0,-y)
+    f.label:SetText(title); f:Show()
+end
 function inv:build(frame)
-    self.summary=text(frame,0,0,330,16)
+    self.summary=text(frame,0,0,345,16)
     self.search=CreateFrame("EditBox",nil,frame,"InputBoxTemplate")
-    self.search:SetSize(174,30); self.search:SetPoint("TOPLEFT",0,-24)
+    self.search:SetSize(249,30); self.search:SetPoint("TOPLEFT",0,-24)
     self.search:SetAutoFocus(false)
     self.search:SetFont(STANDARD_TEXT_FONT,16,"")
     self.search:SetScript("OnEnterPressed",function(f) f:ClearFocus() end)
@@ -131,38 +220,46 @@ function inv:build(frame)
     self.search:SetScript("OnEditFocusGained",function() self.searchHint:Hide() end)
     self.search:SetScript("OnEditFocusLost",function() self.searchHint:SetShown(self.query=="") end)
     self.search:SetScript("OnTextChanged",function(f)
-        self.query=C.text(f:GetText()):lower(); self.index=1
+        self.query=C.text(f:GetText()):lower(); self.offset=0
         self.searchHint:SetShown(self.query=="" and not (f.HasFocus and f:HasFocus()))
         C.refresh()
     end)
-    local _,filter=control(frame,"All",84,30,180,-24,function()
+    local _,sort=control(frame,"Sections",102,30,255,-24,function()
         if self.carrying then return end
-        self.filter=self.filter%#filters+1; self.index=1; C.refresh()
-    end)
-    self.filterLabel=filter
-    local _,sort=control(frame,"Slots",88,30,269,-24,function()
-        self.sort=self.sort%#sorts+1; self.index=1; C.refresh()
+        self.sort=self.sort%#sorts+1; self.offset=0; C.refresh()
     end)
     self.sortLabel=sort
-    self.slots={}
-    for i=1,30 do
-        local b=CreateFrame("Button",nil,frame)
-        local x,y=(i-1)%6,math.floor((i-1)/6)
-        b:SetPoint("TOPLEFT",x*59,-60-y*58); b:SetSize(55,54)
-        local bg=C.fill(b,.18,.19,.21)
-        local icon=b:CreateTexture(nil,"ARTWORK")
-        icon:SetPoint("TOPLEFT",b,"TOPLEFT",3,-3); icon:SetSize(49,48)
-        local count=C.label(b,15); count:SetPoint("BOTTOMRIGHT",-4,4)
-        local selected=b:CreateTexture(nil,"OVERLAY")
-        selected:SetColorTexture(.3,.85,1,.28); selected:SetAllPoints(b); selected:Hide()
-        b:SetScript("OnClick",function() self:tap(b.slotData) end)
-        self.slots[i]={button=b,bg=bg,icon=icon,count=count,selected=selected}
+    self.tags={}
+    for i,name in ipairs(filters) do
+        local id=i
+        local b,bg,l=C.button(frame,name,84,29,function()
+            if self.carrying then return end
+            self.filter=id; self.offset=0; C.refresh()
+        end)
+        b:SetPoint("TOPLEFT",(i-1)%4*89,-60-math.floor((i-1)/4)*33)
+        l:SetFont(STANDARD_TEXT_FONT,15,"")
+        b:SetScript("OnLeave",function()
+            local active=self.filter==id
+            bg:SetColorTexture(active and .23 or .105,active and .29 or .13,active and .33 or .16,1)
+        end)
+        self.tags[i]={button=b,bg=bg,label=l}
     end
+    self.scroll=CreateFrame("ScrollFrame",nil,frame)
+    self.scroll:SetPoint("TOPLEFT",0,-127); self.scroll:SetSize(350,VIEW_HEIGHT)
+    self.content=CreateFrame("Frame",nil,self.scroll); self.content:SetSize(350,VIEW_HEIGHT)
+    self.scroll:SetScrollChild(self.content)
+    self:bindDrag(self.scroll); self:bindDrag(self.content)
+    self.scroll:SetScript("OnHide",function() self:endDrag() end)
+    self.scrollTrack=box(frame,352,-127,5,VIEW_HEIGHT)
+    self.scrollThumb=self.scrollTrack:CreateTexture(nil,"OVERLAY")
+    self.scrollThumb:SetColorTexture(.46,.79,.87,.85)
+    self.slots,self.headers={},{}
     local detail=box(frame,363,0,213,350)
     self.itemName=text(detail,8,-8,197,17)
     if self.itemName.SetMaxLines then self.itemName:SetMaxLines(3) end
-    self.itemInfo=text(detail,8,-64,197,14)
-    if self.itemInfo.SetMaxLines then self.itemInfo:SetMaxLines(7) end
+    self.itemTag=text(detail,8,-62,197,14)
+    self.itemInfo=text(detail,8,-82,197,14)
+    if self.itemInfo.SetMaxLines then self.itemInfo:SetMaxLines(6) end
     self.status=text(detail,8,-172,197,14)
     if self.status.SetMaxLines then self.status:SetMaxLines(3) end
     self.pick=control(detail,"Pick up",197,32,8,-216,function() useSlot(self,false) end)
@@ -220,39 +317,66 @@ function inv:refresh()
                 and (self.query=="" or (o.name and o.name:lower():find(self.query,1,true)))) then items[#items+1]=o end
         end
     end
-    if self.sort~=1 and not self.carrying then
-        table.sort(items,function(a,b)
-            if a.occupied~=b.occupied then return a.occupied end
-            if self.sort==3 and a.quality~=b.quality then return (a.quality or -1)>(b.quality or -1) end
-            if (a.name or "")~=(b.name or "") then return (a.name or "")<(b.name or "") end
-            return a.bag==b.bag and a.slot<b.slot or a.bag<b.bag
-        end)
-    end
+    local byBag=self.carrying or self.sort==4
+    local function group(o) return byBag and o.bag or category(o) end
+    table.sort(items,function(a,b)
+        local ga,gb=group(a),group(b)
+        if ga~=gb then return ga<gb end
+        if not byBag and self.sort==3 and a.quality~=b.quality then return (a.quality or -1)>(b.quality or -1) end
+        if not byBag and self.sort~=1 and (a.name or "")~=(b.name or "") then return (a.name or "")<(b.name or "") end
+        return a.bag==b.bag and a.slot<b.slot or a.bag<b.bag
+    end)
     self.summary:SetText(used.." / "..total.." slots  •  "..#items.." shown")
-    self.filterLabel:SetText(filters[self.filter])
-    self.sortLabel:SetText(sorts[self.sort])
-    self.pages=math.max(1,math.ceil(#items/#self.slots))
-    self.index=math.min(self.index,self.pages)
-    if self.selected and not same(self.selected,byKey[self.selected.key]) then self.selected=nil end
-    for i,r in ipairs(self.slots) do
-        local o=items[(self.index-1)*#self.slots+i]
-        r.button.slotData=o
-        r.button:SetShown(o~=nil)
-        if o then
-            local red,green,blue=color(o.quality or 0)
-            r.bg:SetColorTexture(red,green,blue,o.occupied and 1 or .35)
-            r.icon:SetShown(o.occupied==true)
-            if o.occupied then
-                r.icon:SetTexture(o.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
-                r.icon:SetVertexColor(o.locked and .5 or 1,o.locked and .5 or 1,o.locked and .5 or 1,1)
-            end
-            r.count:SetText(o.occupied and o.count>1 and tostring(o.count) or "")
-            r.selected:SetShown(self.selected~=nil and self.selected.key==o.key)
-        end
+    self.sortLabel:SetText(self.carrying and "Bag" or sorts[self.sort])
+    for i,t in ipairs(self.tags) do
+        local r,g,b=unpack(tagColors[i] or {.49,.84,.96})
+        t.label:SetTextColor(r,g,b)
+        t.bg:SetColorTexture(self.filter==i and .23 or .105,self.filter==i and .29 or .13,self.filter==i and .33 or .16,1)
     end
+    self.pages=1
+    if self.selected and not same(self.selected,byKey[self.selected.key]) then self.selected=nil end
+    local y,col,header,lastGroup=0,0,0,nil
+    local counts={}
+    for _,o in ipairs(items) do local k=group(o); counts[k]=(counts[k] or 0)+1 end
+    for i,o in ipairs(items) do
+        local key=group(o)
+        if key~=lastGroup then
+            if col>0 then y=y+58 end
+            col=0; header=header+1
+            local name=byBag and (key==0 and "Backpack" or "Bag "..key) or sections[key]
+            self:section(header,name.."  ("..counts[key]..")",y)
+            y=y+28; lastGroup=key
+        end
+        local r=self:slot(i)
+        r.button.slotData=o
+        r.button:ClearAllPoints()
+        r.button:SetPoint("TOPLEFT",self.content,"TOPLEFT",col*59,-y)
+        r.button:Show()
+        local red,green,blue=color(o.quality or 0)
+        r.bg:SetColorTexture(red,green,blue,o.occupied and 1 or .35)
+        r.icon:SetShown(o.occupied==true)
+        if o.occupied then
+            r.icon:SetTexture(o.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
+            r.icon:SetVertexColor(o.locked and .5 or 1,o.locked and .5 or 1,o.locked and .5 or 1,1)
+        end
+        r.count:SetText(o.occupied and o.count>1 and tostring(o.count) or "")
+        r.selected:SetShown(self.selected~=nil and self.selected.key==o.key)
+        col=col+1
+        if col==6 then col=0; y=y+58 end
+    end
+    if col>0 then y=y+58 end
+    for i=#items+1,#self.slots do self.slots[i].button:Hide(); self.slots[i].button.slotData=nil end
+    for i=header+1,#self.headers do self.headers[i]:Hide() end
+    self.contentHeight=math.max(VIEW_HEIGHT,y)
+    self.content:SetSize(350,self.contentHeight)
+    if self.scroll.UpdateScrollChildRect then self.scroll:UpdateScrollChildRect() end
+    self:setOffset(self.offset)
     local o=self.selected
     self.itemName:SetText(o and (o.name or "Empty slot") or "Select an item")
     self.itemName:SetTextColor(color(o and o.quality or 1))
+    self.itemTag:SetText(o and sections[category(o)] or "")
+    local tr,tg,tb=unpack(tagColors[o and category(o) or 7])
+    self.itemTag:SetTextColor(tr,tg,tb)
     self.itemInfo:SetText(getTooltip(o))
     self.status:SetText(self.message or "")
     local enabled=o and o.occupied and not self.carrying and not combat() and not o.locked

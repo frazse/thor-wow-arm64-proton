@@ -279,11 +279,16 @@ textures, base artwork is retained. Mouseover-only overlays are omitted.
 
 - The Guide header now displays the loaded Polestar guide title. The left
   panel continues displaying the current step's own title and goals.
-- Bags uses a paginated, six-column inventory grid with actual item icons,
-  rarity borders, stack counts, empty slots, a search field and filters.
-  Tap to inspect the item in the detail pane. The tooltip text is read from
-  the client when available. Cycle the filters or the slot/name/quality sort
-  button to change the view (sorting changes the display only).
+- Bags uses a continuous, six-column inventory grid with actual item icons,
+  rarity borders, stack counts, empty slots, search and category tags.
+  Swipe the inventory up/down (including over item icons), or use the mouse
+  wheel. A scroll indicator shows the position; there are no bag pages.
+  Tap a category to filter: All, Gear, Usable, Quest, Trade, Junk, Other,
+  or Empty. Items are grouped by category by default. Cycle the sort button
+  between Sections, Name, Quality and physical Bag order; sorting only changes
+  the display. Tap an item to inspect its category and tooltip in the detail pane.
+  While carrying an item, the view temporarily shows all physical slots in bag
+  order. Swiping does not select or place items.
 - Outside combat, select an item and tap Pick up, then tap a destination slot.
   Split chooses a quantity with +/- and picks up that partial stack; tap
   a destination or Cancel move to return it. The selected slot and target
