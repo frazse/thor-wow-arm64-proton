@@ -227,7 +227,7 @@ local function twoLines(fs)
     if fs.SetMaxLines then fs:SetMaxLines(2) end
     if fs.SetWordWrap then fs:SetWordWrap(true) end
 end
-local guide={index=1,pages=1,follow=true,splitIndex=2}
+local guide={index=1,pages=1,follow=true,splitIndex=2,headingSize=20}
 local splits={204,244,286}
 function guide:layout()
     local lw=splits[self.splitIndex]
@@ -339,6 +339,8 @@ end
 function guide:refresh()
     local e=engine()
     local g=C.guideReady() and e.GetGuide()
+    self.displayTitle=g and limit(g.title or g.id) or "Guide"
+    if self.displayTitle=="" then self.displayTitle="Guide" end
     local idx=g and C.number(e.GetStepIndex())
     local view=idx and e.GetStepView(idx,true)
     if idx~=self.lastStep or g~=self.lastGuide then

@@ -356,25 +356,6 @@ list("quests","Quests",function()
     return items,#items.." quests • read-only"
 end)
 
-list("bags","Bags",function()
-    local items,used,total={},0,0
-    if not C_Container or not C_Container.GetContainerNumSlots or not C_Container.GetContainerItemInfo then return items,"Bag API unavailable" end
-    for bag=0,(NUM_BAG_SLOTS or 4) do
-        local n=C.number(C_Container.GetContainerNumSlots(bag)) or 0
-        total=total+n
-        for slot=1,n do
-            local item=C_Container.GetContainerItemInfo(bag,slot)
-            if item then
-                used=used+1
-                local link=C.text(item.hyperlink)
-                local name=link:match("|h%[(.-)%]|h") or ("Item "..C.text(item.itemID,"?"))
-                items[#items+1]={name.."  ×"..C.text(item.stackCount,"?"),"Bag "..bag.." • Slot "..slot}
-            end
-        end
-    end
-    return items,used.." / "..total.." slots • view only; use ControllerForever to manage items"
-end)
-
 list("character","Character",function()
     local items={}
     local name=UnitName and UnitName("player")

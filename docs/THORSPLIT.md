@@ -274,3 +274,26 @@ using `C_MapExplorationInfo.GetExploredMapTextures`, with proper padding
 and viewport clipping. `MAP_EXPLORATION_UPDATED` invalidates the overlay
 cache without resetting zoom or pan. If the game does not expose exploration
 textures, base artwork is retained. Mouseover-only overlays are omitted.
+
+## ThorCompanion 0.4 alpha — inventory and guide header
+
+- The Guide header now displays the loaded Polestar guide title. The left
+  panel continues displaying the current step's own title and goals.
+- Bags uses a paginated, six-column inventory grid with actual item icons,
+  rarity borders, stack counts, empty slots, a search field and filters.
+  Tap to inspect the item in the detail pane. The tooltip text is read from
+  the client when available. Cycle the filters or the slot/name/quality sort
+  button to change the view (sorting changes the display only).
+- Outside combat, select an item and tap Pick up, then tap a destination slot.
+  Split chooses a quantity with +/- and picks up that partial stack; tap
+  a destination or Cancel move to return it. The selected slot and target
+  are re-read before actions to prevent stale-slot moves. Operations are
+  explicit user clicks only. No sell, destroy, auto-use or automatic sorting
+  is implemented.
+- Game / CF bags opens the ordinary game bags; ControllerForever's optional
+  Bags module follows the game bag window if enabled. Use that interface
+  for protected use/equip actions, bank, vendor and other advanced features.
+  No secure action frames are attached to the companion canvas and no
+  ControllerForever files, bindings or settings are modified.
+- Inventory filters use the client's item type IDs and may not recognize
+  every custom Forever item. This is a backpack/normal bag inventory only.

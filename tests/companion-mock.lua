@@ -27,6 +27,9 @@ local function new(parent)
     function f:IsShown() return self.shown end
     function f:IsVisible() return self.shown and (not self.parent or self.parent:IsVisible()) end
     function f:SetScript(k,v) self.scripts[k]=v end
+    function f:SetAutoFocus() end
+    function f:ClearFocus() end
+    function f:GetText() return self.text or "" end
     function f:SetText(s)
         assert(s==nil or type(s)=="string" or type(s)=="number",
             "SetText expects text or a number, got "..type(s))
@@ -76,8 +79,33 @@ GetZoneText=function() return "Test zone" end
 C_QuestLog={GetNumQuestLogEntries=function() return 10 end,
     GetInfo=function(i) return {title="Quest "..i,questID=i} end,
     GetQuestObjectives=function(i) return {{text="Objective "..i}} end}
-C_Container={GetContainerNumSlots=function() return 1 end,
-    GetContainerItemInfo=function(b) return {itemID=b+1,hyperlink="|h[Test item]|h",stackCount=1} end}
+local bagSlots={
+    ["0:1"]={itemID=1,hyperlink="|h[Test item]|h",stackCount=5,quality=2,iconFileID=1001},
+    ["0:2"]={itemID=2,hyperlink="|h[Test gear]|h",stackCount=1,quality=3,iconFileID=1002},
+}
+local held
+local moves=0
+local inCombat=false
+CursorHasItem=function() return held~=nil end
+InCombatLockdown=function() return inCombat end
+ClearCursor=function() if held then bagSlots["0:1"]=held; held=nil end end
+C_Container={GetContainerNumSlots=function(b) return b==0 and 4 or 0 end,
+    GetContainerItemInfo=function(b,s) return bagSlots[b..":"..s] end,
+    PickupContainerItem=function(b,s)
+        moves=moves+1
+        local k=b..":"..s
+        bagSlots[k],held=held,bagSlots[k]
+    end,
+    SplitContainerItem=function(b,s,n)
+        moves=moves+1
+        local o=bagSlots[b..":"..s]
+        held={itemID=o.itemID,hyperlink=o.hyperlink,stackCount=n,quality=o.quality,iconFileID=o.iconFileID}
+        o.stackCount=o.stackCount-n
+    end}
+C_Item={GetItemInfoInstant=function(id) return id,id==1 and "Consumable" or "Armor","Test subtype",id==2 and "INVTYPE_CHEST" or "",1000+id,id==1 and 0 or 4 end}
+C_TooltipInfo={GetBagItem=function(b,s) return {lines={{leftText="Item"},{leftText="Test tooltip"}}} end}
+local bagsOpened=false
+OpenAllBags=function() bagsOpened=true end
 UnitName=function() return "Test character" end
 UnitLevel=function() return 20 end
 GetMoney=function() return 12345 end
@@ -114,6 +142,7 @@ local ns={}
 assert(loadfile("thorsplit/addon/ThorCompanion/Core.lua"))("ThorCompanion",ns)
 local events=frames[#frames]
 assert(loadfile("thorsplit/addon/ThorCompanion/Panels.lua"))("ThorCompanion",ns)
+assert(loadfile("thorsplit/addon/ThorCompanion/Inventory.lua"))("ThorCompanion",ns)
 assert(loadfile("thorsplit/addon/ThorCompanion/Guide.lua"))("ThorCompanion",ns)
 events.scripts.OnEvent(events,"ADDON_LOADED","ThorCompanion")
 local function tick() events.scripts.OnUpdate(events,.5) end
@@ -158,7 +187,7 @@ assert(PolestarGuideFrame:IsShown())
 tap("Hide PS")
 assert(not PolestarGuideFrame:IsShown())
 cmd("guide")
-assert(visibleText("Guide") and visibleText("Test step 1") and visibleText("Find the target") and visibleText("Gather herbs"))
+assert(visibleText("Westfall guide") and visibleText("Test step 1") and visibleText("Find the target") and visibleText("Gather herbs"))
 local lines=0
 for _,f in ipairs(frames) do if f:IsVisible() and f.start then lines=lines+1 end end
 assert(lines==5,"route and four hull edges missing: "..lines)
@@ -227,7 +256,54 @@ for _,f in ipairs(frames) do
 end
 assert(visibleText("Quest 8") and visibleText("2 / 2"))
 cmd("bags")
-assert(visibleText("Test item"))
+assert(visibleText("2 / 4 slots"))
+local function tapSlot(key)
+    for _,f in ipairs(frames) do
+        if f:IsVisible() and f.slotData and f.slotData.key==key then f.scripts.OnClick(); return end
+    end
+    error("slot not found: "..key)
+end
+tapSlot("0:1")
+assert(visibleText("Test item") and visibleText("Test tooltip"))
+tap("Pick up")
+assert(held and moves==1)
+tapSlot("0:3")
+assert(not held and bagSlots["0:3"].itemID==1 and moves==2)
+tapSlot("0:3")
+tap("Split 2")
+assert(held and held.stackCount==2 and bagSlots["0:3"].stackCount==3)
+tapSlot("0:4")
+assert(not held and bagSlots["0:4"].stackCount==2)
+tapSlot("0:3")
+inCombat=true
+events.scripts.OnEvent(events,"PLAYER_REGEN_DISABLED")
+tick()
+assert(not visibleText("Pick up") and not visibleText("Split 1"))
+inCombat=false
+events.scripts.OnEvent(events,"PLAYER_REGEN_ENABLED")
+tick()
+tap("Game / CF bags")
+assert(bagsOpened)
+tap("All")
+assert(visibleText("Gear") and visibleText("1 shown"))
+tap("Gear")
+assert(visibleText("Usable") and visibleText("2 shown"))
+-- Stale selections must never perform a move on a changed bag slot.
+tapSlot("0:3")
+local before=moves
+bagSlots["0:3"].stackCount=1
+tap("Pick up")
+assert(moves==before and not held)
+assert(visibleText("Slot changed or locked. Select again."))
+-- Search is based on the displayed name, not the underlying item link.
+for _,f in ipairs(frames) do
+    if f:IsVisible() and f.scripts.OnTextChanged then
+        f:SetText("does not exist"); f.scripts.OnTextChanged(f)
+        assert(visibleText("0 shown"))
+        f:SetText(""); f.scripts.OnTextChanged(f)
+        break
+    end
+end
 cmd("character")
 assert(visibleText("Test character") and visibleText("ControllerForever loaded"))
 canvas:SetSize(1240,1080)

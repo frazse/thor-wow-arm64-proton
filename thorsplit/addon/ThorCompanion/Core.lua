@@ -49,7 +49,12 @@ function C.register(id,title,panel)
     modules[id]=panel
     assert(type(title)=="string", "panel title must be text")
     panel.tabTitle=title
-    if id=="guide" then table.insert(order,2,id) else order[#order+1]=id end
+    if id=="guide" then table.insert(order,2,id)
+    elseif id=="bags" then
+        local pos=#order+1
+        for i,name in ipairs(order) do if name=="character" then pos=i; break end end
+        table.insert(order,pos,id)
+    else order[#order+1]=id end
 end
 local function refresh()
     if not root or not root:IsVisible() or not page then return end
@@ -64,7 +69,8 @@ local function refresh()
         end
     else
         panel.frame:Show()
-        heading:SetText(panel.tabTitle)
+        heading:SetFont(STANDARD_TEXT_FONT,panel.headingSize or 26)
+        heading:SetText(panel.displayTitle or panel.tabTitle)
         panel.lastError=nil
     end
     local total=ok and (panel.pages or 1) or 1
@@ -121,7 +127,10 @@ local function build()
     root:Hide()
     C.fill(root,.035,.04,.05)
     heading=C.label(root,26,{.49,.84,.96})
-    heading:SetPoint("TOPLEFT",16,-14)
+    heading:SetPoint("TOPLEFT",16,-10)
+    heading:SetWidth(W-218)
+    if heading.SetWordWrap then heading:SetWordWrap(true) end
+    if heading.SetMaxLines then heading:SetMaxLines(2) end
     local close=button(root,"Hide",80,36,function() db.enabled=false; root:Hide(); releaseNative() end)
     close:SetPoint("TOPRIGHT",-12,-9)
     local nativeBg
@@ -188,7 +197,7 @@ local events=CreateFrame("Frame")
 events:RegisterEvent("ADDON_LOADED")
 events:RegisterEvent("PLAYER_LOGIN")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
-for _,e in ipairs({"QUEST_LOG_UPDATE","BAG_UPDATE_DELAYED","PLAYER_EQUIPMENT_CHANGED","PLAYER_LEVEL_UP","ZONE_CHANGED_NEW_AREA","ZONE_CHANGED","PLAYER_MONEY","PLAYER_AVG_ITEM_LEVEL_UPDATE","MAP_EXPLORATION_UPDATED"}) do
+for _,e in ipairs({"QUEST_LOG_UPDATE","BAG_UPDATE_DELAYED","PLAYER_EQUIPMENT_CHANGED","PLAYER_LEVEL_UP","ZONE_CHANGED_NEW_AREA","ZONE_CHANGED","PLAYER_MONEY","PLAYER_AVG_ITEM_LEVEL_UPDATE","MAP_EXPLORATION_UPDATED","GET_ITEM_INFO_RECEIVED","ITEM_LOCK_CHANGED","CURSOR_CHANGED","PLAYER_REGEN_ENABLED","PLAYER_REGEN_DISABLED"}) do
     -- Different client branches may not implement every event.
     pcall(events.RegisterEvent,events,e)
 end
