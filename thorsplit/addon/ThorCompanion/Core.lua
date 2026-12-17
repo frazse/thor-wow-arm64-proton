@@ -45,7 +45,8 @@ C.button=button
 function C.register(id,title,panel)
     assert(not modules[id], "duplicate panel")
     modules[id]=panel
-    panel.title=title
+    assert(type(title)=="string", "panel title must be text")
+    panel.tabTitle=title
     if id=="guide" then table.insert(order,2,id) else order[#order+1]=id end
 end
 local function refresh()
@@ -54,14 +55,14 @@ local function refresh()
     local ok,err=pcall(panel.refresh,panel)
     if not ok then
         panel.frame:Hide()
-        heading:SetText(panel.title.." — data unavailable")
+        heading:SetText(panel.tabTitle.." — data unavailable")
         if panel.lastError~=tostring(err) then
             panel.lastError=tostring(err)
-            say(panel.title.." data unavailable; "..panel.lastError)
+            say(panel.tabTitle.." data unavailable; "..panel.lastError)
         end
     else
         panel.frame:Show()
-        heading:SetText(panel.title)
+        heading:SetText(panel.tabTitle)
         panel.lastError=nil
     end
     local total=ok and (panel.pages or 1) or 1
@@ -141,7 +142,7 @@ local function build()
         p:build(p.frame)
         p.frame:Hide()
         local w=(W-24-(#order-1)*6)/#order
-        local b,bg,l=button(root,p.title,w,48,function() selectPage(id) end)
+        local b,bg,l=button(root,p.tabTitle,w,48,function() selectPage(id) end)
         b:SetPoint("BOTTOMLEFT",12+(i-1)*(w+6),10)
         buttons[id]={b,bg,l}
     end

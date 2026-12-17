@@ -21,7 +21,11 @@ local function new(parent)
     function f:IsShown() return self.shown end
     function f:IsVisible() return self.shown and (not self.parent or self.parent:IsVisible()) end
     function f:SetScript(k,v) self.scripts[k]=v end
-    function f:SetText(s) self.text=s end
+    function f:SetText(s)
+        assert(s==nil or type(s)=="string" or type(s)=="number",
+            "SetText expects text or a number, got "..type(s))
+        self.text=s
+    end
     for _,k in ipairs({"SetFrameStrata","EnableMouse","EnableMouseWheel","SetColorTexture","SetFont","SetTextColor","SetJustifyH","SetJustifyV","SetTexture","SetTexCoord","RegisterEvent"}) do f[k]=function() end end
     function f:CreateTexture() return new(self) end
     function f:CreateLine()
@@ -122,7 +126,7 @@ assert(PolestarGuideFrame:IsShown())
 tap("Hide PS")
 assert(not PolestarGuideFrame:IsShown())
 cmd("guide")
-assert(visibleText("Test step 1") and visibleText("Find the target") and visibleText("Gather herbs"))
+assert(visibleText("Guide") and visibleText("Test step 1") and visibleText("Find the target") and visibleText("Gather herbs"))
 local lines=0
 for _,f in ipairs(frames) do if f:IsVisible() and f.start then lines=lines+1 end end
 assert(lines==5,"route and four hull edges missing: "..lines)

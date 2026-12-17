@@ -186,7 +186,7 @@ function guide:build(frame)
     local left=CreateFrame("Frame",nil,frame)
     left:SetPoint("TOPLEFT",0,0); left:SetSize(244,360)
     C.fill(left,.085,.12,.16)
-    self.title=label(left,8,-6,228,18,{.9,.8,.55}); twoLines(self.title)
+    self.stepTitle=label(left,8,-6,228,18,{.9,.8,.55}); twoLines(self.stepTitle)
     self.step=label(left,8,-46,228,15,{.67,.76,.82})
     self.rows={}
     for i=1,4 do
@@ -236,7 +236,7 @@ function guide:refresh()
         self.lastStep,self.lastGuide=idx,g
         self.selectedMap=nil
     end
-    self.title:SetText(view and limit(view.title or g.title) or "No active Polestar guide")
+    self.stepTitle:SetText(view and limit(view.title or g.title) or "No active Polestar guide")
     local step=idx and (e.StepNumber and e.StepNumber(idx) or idx)
     local count=idx and (e.StepTotal and e.StepTotal() or (e.GetStepCount and e.GetStepCount()))
     self.step:SetText(idx and ("Step "..C.text(step,"?").." / "..C.text(count,"?")) or "Open Polestar to select a guide")
