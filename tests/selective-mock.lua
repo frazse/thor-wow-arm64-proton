@@ -38,10 +38,11 @@ local function newFrame(w,h,scale,parent)
     end
     return f
 end
-local event
+local event, splitMarker
 CreateFrame=function(_,name,parent)
     local f=newFrame(0,0,1,parent)
     event=f
+    if name=="ThorSplitSelectiveMarker" then splitMarker=f end
     return f
 end
 UIParent=newFrame(1580,540,1)
@@ -58,7 +59,13 @@ ThorSplitDB={mode="selective"}
 assert(loadfile("thorsplit/addon/ThorSplit/Selective.lua"))("ThorSplit",ns)
 local handler=event.scripts.OnEvent
 handler(event,"PLAYER_LOGIN")
-assert(WorldFrame.points[2][2]==-620)
+assert(WorldFrame.points[2][4]==-620)
+assert(splitMarker:IsShown() and splitMarker:GetParent()==UIParent)
+assert(splitMarker:GetWidth()==8 and splitMarker:GetHeight()==4)
+assert(splitMarker.points[1][2]==UIParent)
+WorldFrame:SetAllPoints()
+handler(event,"PLAYER_ENTERING_WORLD")
+assert(WorldFrame.points[2][4]==-620)
 assert(#UIParent.points==0) -- root untouched
 local function eq(a,b) assert(math.abs(a-b)<0.00001,tostring(a).." != "..tostring(b)) end
 local l,r,b,t=ns.SelectiveBounds(1580,540,1580,540,"bottom")
@@ -93,8 +100,10 @@ eq(PolestarGuideFrame.points[1][4],480)
 SlashCmdList.THORSPLIT("off")
 assert(PolestarGuideFrame.points[1][1]=="TOPLEFT")
 assert(WorldFrame.points[1][1]=="ALL")
+assert(not splitMarker:IsShown())
 SlashCmdList.THORSPLIT("on")
 eq(PolestarGuideFrame.points[1][4],480)
+assert(splitMarker:IsShown())
 SlashCmdList.THORSPLIT("mode legacy")
 assert(ThorSplitDB.mode==nil and mode)
 io.write("PASS: side/stacked geometry, root isolation, placement, fit, profiles, native restore, protected/combat refusal, on/off and legacy switch\n")

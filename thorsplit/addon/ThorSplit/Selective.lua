@@ -36,40 +36,80 @@ local function screenBounds(screen)
     return bounds(UIParent:GetWidth(), UIParent:GetHeight(), pw, ph, screen)
 end
 
-local marker
+-- Keep the marker in the actual full-size UIParent, not an implicitly
+-- anchored parentless frame. Use the measured canvas-to-pixel ratio.
+local marker, markerLeft, markerRight
 local function mark(on)
+    if not on then
+        if marker then marker:Hide() end
+        return true
+    end
+    local pw,ph = GetPhysicalScreenSize()
+    local uw,uh = UIParent:GetWidth(),UIParent:GetHeight()
+    if not pw or not ph or pw<=0 or ph<=0 or not uw or not uh or uw<=0 or uh<=0 then
+        if marker then marker:Hide() end
+        return false
+    end
     if not marker then
-        marker = CreateFrame("Frame")
+        marker = CreateFrame("Frame", "ThorSplitSelectiveMarker", UIParent)
         marker:SetFrameStrata("TOOLTIP")
-        marker:SetSize(8, 4)
-        local a = marker:CreateTexture(nil, "OVERLAY")
-        a:SetColorTexture(1, 0, 1, 1); a:SetPoint("TOPLEFT"); a:SetSize(4, 4)
-        local b = marker:CreateTexture(nil, "OVERLAY")
-        b:SetColorTexture(0, 1, 0, 1); b:SetPoint("TOPRIGHT"); b:SetSize(4, 4)
+        markerLeft = marker:CreateTexture(nil, "OVERLAY")
+        markerLeft:SetColorTexture(1, 0, 1, 1)
+        markerLeft:SetPoint("TOPLEFT")
+        markerRight = marker:CreateTexture(nil, "OVERLAY")
+        markerRight:SetColorTexture(0, 1, 0, 1)
+        markerRight:SetPoint("TOPRIGHT")
         marker:Hide()
     end
-    local _, h = GetPhysicalScreenSize()
-    if not h or h <= 0 then marker:Hide(); return end
-    marker:SetScale(768 / h)
+    local x,y=4*uw/pw,4*uh/ph
+    marker:SetScale(1)
+    marker:SetSize(2*x,y)
+    markerLeft:SetSize(x,y)
+    markerRight:SetSize(x,y)
     marker:ClearAllPoints()
-    marker:SetPoint("BOTTOMRIGHT", nil, "BOTTOMRIGHT", 0, 0)
-    marker:SetShown(on)
+    marker:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", 0, 0)
+    marker:SetShown(true)
+    return true
 end
 
+local worldResult="not applied yet"
 local function world()
-    if combat() then return false end
-    WorldFrame:ClearAllPoints()
-    WorldFrame:SetAllPoints()
-    if not cfg.enabled then mark(false); return true end
+    if combat() then return false,"combat" end
+    if not cfg.enabled then
+        WorldFrame:ClearAllPoints()
+        WorldFrame:SetAllPoints()
+        mark(false)
+        return true,"off"
+    end
     local pw, ph = GetPhysicalScreenSize()
-    if not pw or not ph or pw <= 0 or ph <= 0 then mark(false); return false end
-    local w, h = WorldFrame:GetWidth(), WorldFrame:GetHeight()
-    if not w or not h or w <= 0 or h <= 0 then mark(false); return false end
-    local l, r, b, t = bounds(w, h, pw, ph, "top")
+    if not pw or not ph or pw <= 0 or ph <= 0 then return false,"physical screen not ready" end
+    -- Derive the original full canvas without first resetting WorldFrame.
+    -- Its size may still reflect the previous anchors immediately after a reload.
+    local uw,uh=UIParent:GetWidth(),UIParent:GetHeight()
+    local ue,we=UIParent:GetEffectiveScale(),WorldFrame:GetEffectiveScale()
+    if not uw or not uh or uw<=0 or uh<=0 or not ue or not we or ue<=0 or we<=0 then
+        return false,"UI canvas not ready"
+    end
+    local w,h=uw*ue/we,uh*ue/we
+    local l,r,b,t=bounds(w,h,pw,ph,"top")
     WorldFrame:ClearAllPoints()
-    WorldFrame:SetPoint("TOPLEFT", 0, 0)
-    WorldFrame:SetPoint("BOTTOMRIGHT", r-w, b)
-    mark(true)
+    WorldFrame:SetPoint("TOPLEFT", UIParent, "TOPLEFT",0,0)
+    WorldFrame:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT",r-w,b)
+    if not mark(true) then return false,"marker not ready" end
+    return true,"split"
+end
+
+local function applyWorld()
+    local ok,done,reason=pcall(world)
+    if not ok then
+        worldResult=tostring(done)
+    else
+        worldResult=reason or "unknown"
+    end
+    if not ok or not done then
+        mark(false)
+        return false
+    end
     return true
 end
 
@@ -354,7 +394,7 @@ SlashCmdList.THORSPLIT=function(arg)
         if combat() then say("leave combat first"); return end
         if cmd=="off" then restoreAll() end
         cfg.enabled=cmd=="on"
-        if world() and cfg.enabled then applyNew(true) end
+        if applyWorld() and cfg.enabled then applyNew(true) end
     elseif cmd=="frame" then
         local name,screen,x,y,scale=rest:match("^(%S+)%s+(%S+)%s*(%S*)%s*(%S*)%s*(%S*)$")
         if not name then say("frame NAME top|bottom [x y scale] or frame NAME native"); return end
@@ -365,9 +405,16 @@ SlashCmdList.THORSPLIT=function(arg)
     elseif cmd=="list" then
         for name, e in pairs(profile()) do say(name.." "..e.screen.." "..e.x.." "..e.y.." "..e.scale) end
     elseif cmd=="options" or cmd=="" then buildPanel()
-    elseif cmd=="reapply" then applyNew(true)
+    elseif cmd=="reapply" then
+        if combat() then say("leave combat first"); return end
+        if applyWorld() then applyNew(true) else say(worldResult) end
+    elseif cmd=="status" then
+        local pw,ph=GetPhysicalScreenSize()
+        say("enabled="..tostring(cfg.enabled).." layout="..worldResult.." marker="..tostring(marker and marker:IsShown() or false))
+        say(string.format("physical %sx%s, UIParent %.1fx%.1f, WorldFrame %.1fx%.1f",
+            tostring(pw),tostring(ph),UIParent:GetWidth(),UIParent:GetHeight(),WorldFrame:GetWidth(),WorldFrame:GetHeight()))
     else
-        say("options | frame NAME top|bottom [x y scale] | frame NAME native | profile NAME | list | reapply | mode legacy | on | off")
+        say("options | frame NAME top|bottom [x y scale] | frame NAME native | profile NAME | list | reapply | status | mode legacy | on | off")
         say("Protected Blizzard frames: use Edit Mode. X/Y are normalized (0–1), Y increases upward.")
     end
 end
@@ -375,22 +422,44 @@ end
 local event=CreateFrame("Frame")
 for _,e in ipairs({"PLAYER_LOGIN","PLAYER_ENTERING_WORLD","ADDON_LOADED","DISPLAY_SIZE_CHANGED","UI_SCALE_CHANGED","PLAYER_REGEN_ENABLED","PLAYER_REGEN_DISABLED"}) do event:RegisterEvent(e) end
 local ready=false
+local generation=0
+local function settleWorld()
+    generation=generation+1
+    local token=generation
+    local function run()
+        if token~=generation then return end
+        if combat() then pending=true; return end
+        if applyWorld() then applyNew(false) end
+    end
+    run()
+    -- The game may restore its own anchors after login, reload or zoning.
+    C_Timer.After(.25,run)
+    C_Timer.After(1,run)
+    C_Timer.After(3,function()
+        run()
+        if token==generation and cfg.enabled and worldResult~="split" and not combat() then
+            say("layout could not be applied: "..worldResult.."; use /thorsplit status")
+        end
+    end)
+end
 event:SetScript("OnEvent",function(_,e)
     if e=="PLAYER_LOGIN" then
         ready=true
-        world()
-        C_Timer.After(1,function() applyNew(false) end)
+        settleWorld()
         say("experimental mode active; /thorsplit options or /thorsplit mode legacy")
     elseif not ready then return
     elseif e=="PLAYER_REGEN_DISABLED" then
         if mover and mover:IsShown() then mover:SetScript("OnUpdate",nil); mover:Hide() end
         if panel then panel:Hide() end
     elseif e=="PLAYER_REGEN_ENABLED" then
-        if pending then pending=false; world(); applyNew(true) end
+        if pending then pending=false; settleWorld(); applyNew(true) end
+    elseif e=="PLAYER_ENTERING_WORLD" then
+        settleWorld()
     elseif e=="DISPLAY_SIZE_CHANGED" or e=="UI_SCALE_CHANGED" then
         C_Timer.After(0,function()
             if combat() then pending=true; return end
-            world(); applyNew(true)
+            settleWorld()
+            applyNew(true)
         end)
     else
         C_Timer.After(.5,function() applyNew(false) end)
