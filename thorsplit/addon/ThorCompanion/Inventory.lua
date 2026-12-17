@@ -20,13 +20,61 @@ local function color(q)
     if r then return r.r,r.g,r.b end
     return unpack(fallbackColors[q] or fallbackColors[1])
 end
+-- Class/subclass IDs are the client's taxonomy (KroGamepadBags 5.2.1
+-- uses the same IDs). Keep the touch filters broad, with detailed sections.
+local usableGroups={[1]="Potions",[2]="Elixirs & flasks",[3]="Elixirs & flasks",[4]="Scrolls",
+    [5]="Food & drink",[6]="Enhancements",[7]="Bandages",[15]="Enhancements"}
+local tradeGroups={[1]="Engineering",[2]="Engineering",[3]="Engineering",[5]="Cloth",
+    [6]="Leather",[7]="Metal & stone",[8]="Cooking",[9]="Herbs",[10]="Elemental",[12]="Enchanting"}
+local function questAPI(id)
+    local ps=_G.Polestar
+    local fn=ps and ((ps.API and ps.API.IsItemNeeded) or (ps.QuestDB and ps.QuestDB.IsItemNeeded))
+    if id and type(fn)=="function" then
+        local ok,needed=pcall(fn,id)
+        return ok and C.readable(needed) and needed==true
+    end
+    return false
+end
+local objectiveIDs,objectiveNames={},{}
+local function scanObjectives()
+    objectiveIDs,objectiveNames={},{}
+    local q=C_QuestLog
+    if not (q and q.GetNumQuestLogEntries and q.GetInfo) then return end
+    local ok,n=pcall(q.GetNumQuestLogEntries)
+    n=ok and C.number(n) or 0
+    for i=1,n or 0 do
+        local success,info=pcall(q.GetInfo,i)
+        if success and C.readable(info) and type(info)=="table" and not info.isHeader then
+            local id=C.number(info.questID)
+            if GetQuestLogSpecialItemInfo then
+                local good,link=pcall(GetQuestLogSpecialItemInfo,i)
+                local itemID=good and tonumber(C.text(link):match("item:(%d+)"))
+                if itemID then objectiveIDs[itemID]=true end
+            end
+            if id and q.GetQuestObjectives then
+                local good,goals=pcall(q.GetQuestObjectives,id)
+                if good and C.readable(goals) and type(goals)=="table" then
+                    for _,goal in ipairs(goals) do
+                        if C.text(goal.type)=="item" then
+                            local itemID=C.number(goal.itemID)
+                            if itemID then objectiveIDs[itemID]=true end
+                            local str=C.text(goal.text):gsub("%s*%b()%s*$","")
+                            local name=str:match("^(.-):%s*%d+%s*/%s*%d+%s*$") or str:match("^%s*%d+%s*/%s*%d+%s+(.+)$")
+                            if name and name~="" then objectiveNames[name:lower()]=true end
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
 local function readSlot(bag,slot)
     local api=C_Container
     local item=api and api.GetContainerItemInfo and api.GetContainerItemInfo(bag,slot)
     local o={bag=bag,slot=slot,key=bag..":"..slot}
     if not item then return o end
-    o.id=C.number(item.itemID)
     o.link=C.text(item.hyperlink)
+    o.id=C.number(item.itemID) or tonumber(o.link:match("item:(%d+)"))
     o.count=C.number(item.stackCount) or 1
     o.quality=C.number(item.quality) or 1
     o.icon=item.iconFileID
@@ -36,18 +84,19 @@ local function readSlot(bag,slot)
     -- The link/ID can arrive before the item cache. Avoid permanently caching
     -- an unresolved type; use the full API as a fallback on older clients.
     local meta=o.id and typeCache[o.id]
-    if not meta and o.id then
+    if (not meta or meta.bind==nil) and o.id then
         local instant=C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
-        local ok,_,kind,sub,equip,icon,class
-        if instant then ok,_,kind,sub,equip,icon,class=pcall(instant,o.id) end
+        local ok,_,kind,sub,equip,icon,class,subclass
+        if instant then ok,_,kind,sub,equip,icon,class,subclass=pcall(instant,o.id) end
         meta={kind=ok and C.text(kind) or "",sub=ok and C.text(sub) or "",
-              equip=ok and C.text(equip) or "",class=ok and C.number(class) or nil,icon=ok and icon or nil}
-        if meta.class==nil then
+              equip=ok and C.text(equip) or "",class=ok and C.number(class) or nil,subclass=ok and C.number(subclass) or nil,icon=ok and icon or nil}
+        do
             local full=C_Item and C_Item.GetItemInfo or GetItemInfo
             if full then
-                local good,name,_,_,_,_,k,s,_,e,i,_,c=pcall(full,o.id)
+                local good,name,_,_,_,_,k,s,_,e,i,_,c,sc,bind=pcall(full,o.id)
                 if good then
-                    meta.name=C.text(name); meta.class=C.number(c)
+                    meta.name=C.text(name); meta.class=meta.class or C.number(c)
+                    meta.subclass=meta.subclass or C.number(sc); meta.bind=C.number(bind)
                     if meta.kind=="" then meta.kind=C.text(k) end
                     if meta.sub=="" then meta.sub=C.text(s) end
                     if meta.equip=="" then meta.equip=C.text(e) end
@@ -58,7 +107,7 @@ local function readSlot(bag,slot)
         if meta.class~=nil then typeCache[o.id]=meta end
     end
     if meta then
-        o.kind,o.sub,o.equip,o.class=meta.kind,meta.sub,meta.equip,meta.class
+        o.kind,o.sub,o.equip,o.class,o.subclass,o.bind=meta.kind,meta.sub,meta.equip,meta.class,meta.subclass,meta.bind
         o.icon=o.icon or meta.icon
         if o.link=="" and meta.name and meta.name~="" then o.name=meta.name end
     end
@@ -72,19 +121,38 @@ local function readSlot(bag,slot)
             else o.quest=q==true or (C.number(id) or 0)>0 end
         end
     end
+    o.needed=questAPI(o.id) or (o.id and objectiveIDs[o.id]) or objectiveNames[o.name:lower()] or false
     return o
 end
 local function category(o)
     if not o.occupied then return 8 end
-    local kind=(o.kind or ""):lower()
-    if o.quest or o.class==12 or kind:find("quest",1,true) then return 4 end
+    if o.needed or o.quest or o.bind==4 or o.class==12 then return 4 end
     if o.quality==0 then return 6 end
-    if o.class==1 or o.class==2 or o.class==4 or (o.equip and o.equip~="") or kind=="weapon" or kind=="armor" or kind=="armour" or kind=="container" then return 2 end
-    if o.class==0 or kind:find("consum",1,true) then return 3 end
-    if o.class==3 or o.class==5 or o.class==7 or o.class==8 or o.class==9
-        or kind:find("trade",1,true) or kind=="reagent" or kind=="recipe" or kind=="gem"
-        or kind=="item enhancement" then return 5 end
+    local class=o.class
+    -- Do not use equipLoc as an equipment signal: INVTYPE_NON_EQUIP
+    -- and other non-equippable strings are not empty in this client.
+    if class~=nil then
+        if class==2 or class==4 then return 2 end
+        if class==0 then return 3 end
+        if class==3 or class==5 or class==7 or class==8 or class==9 then return 5 end
+        return 7
+    end
+    local kind=(o.kind or ""):lower()
+    if kind:find("quest",1,true) then return 4 end
+    if kind=="weapon" or kind=="armor" or kind=="armour" then return 2 end
+    if kind:find("consum",1,true) then return 3 end
+    if kind:find("trade",1,true) or kind=="reagent" or kind=="recipe" or kind=="gem" then return 5 end
     return 7
+end
+local function detail(o)
+    local cat=category(o)
+    if cat==3 then return usableGroups[o.subclass] or sections[cat] end
+    if cat==5 then
+        if o.class==9 then return "Recipes" end
+        if o.class==7 then return tradeGroups[o.subclass] or sections[cat] end
+    end
+    if cat==7 and o.class==6 then return "Ammunition" end
+    return sections[cat]
 end
 local function combat() return InCombatLockdown and InCombatLockdown() end
 local function cursorItem() return CursorHasItem and CursorHasItem() end
@@ -239,6 +307,9 @@ function inv:slot(i)
     local icon=b:CreateTexture(nil,"ARTWORK")
     icon:SetPoint("TOPLEFT",b,"TOPLEFT",3,-3); icon:SetSize(49,48)
     local count=C.label(b,15); count:SetPoint("BOTTOMRIGHT",-4,4)
+    local questMark=b:CreateTexture(nil,"OVERLAY",nil,3)
+    questMark:SetSize(17,17); questMark:SetPoint("TOPRIGHT",b,"TOPRIGHT",0,0)
+    questMark:SetTexture("Interface/GossipFrame/ActiveQuestIcon"); questMark:Hide()
     local selected=b:CreateTexture(nil,"OVERLAY")
     selected:SetColorTexture(.3,.85,1,.28); selected:SetAllPoints(b); selected:Hide()
     self:bindDrag(b)
@@ -248,7 +319,7 @@ function inv:slot(i)
         if not b.suppressTap and (not b.downSlot or b.downSlot==key) then self:tap(b.slotData) end
         b.downSlot=nil
     end)
-    r={button=b,bg=bg,icon=icon,count=count,selected=selected}
+    r={button=b,bg=bg,icon=icon,count=count,selected=selected,questMark=questMark}
     self.slots[i]=r
     return r
 end
@@ -367,6 +438,7 @@ function inv:refresh()
         self.summary:SetText("Bags unavailable"); return
     end
     if self.carrying and not cursorItem() then self.carrying=false end
+    scanObjectives()
     for bag=0,(NUM_BAG_SLOTS or 4) do
         local n=C.number(api.GetContainerNumSlots(bag)) or 0
         for slot=1,n do
@@ -380,7 +452,7 @@ function inv:refresh()
         end
     end
     local byBag=self.carrying or self.sort==4
-    local function group(o) return byBag and o.bag or category(o) end
+    local function group(o) return byBag and o.bag or (category(o)..":"..detail(o)) end
     table.sort(items,function(a,b)
         local ga,gb=group(a),group(b)
         if ga~=gb then return ga<gb end
@@ -398,7 +470,9 @@ function inv:refresh()
         t.bg:SetColorTexture(self.filter==i and .23 or .105,self.filter==i and .29 or .13,self.filter==i and .33 or .16,1)
     end
     self.pages=1
-    if self.selected and not same(self.selected,byKey[self.selected.key]) then self.selected=nil end
+    if self.selected then
+        if same(self.selected,byKey[self.selected.key]) then self.selected=byKey[self.selected.key] else self.selected=nil end
+    end
     local y,col,header,lastGroup=0,0,0,nil
     local counts={}
     for _,o in ipairs(items) do local k=group(o); counts[k]=(counts[k] or 0)+1 end
@@ -407,7 +481,7 @@ function inv:refresh()
         if key~=lastGroup then
             if col>0 then y=y+58 end
             col=0; header=header+1
-            local name=byBag and (key==0 and "Backpack" or "Bag "..key) or sections[key]
+            local name=byBag and (key==0 and "Backpack" or "Bag "..key) or detail(o)
             self:section(header,name.."  ("..counts[key]..")",y)
             y=y+28; lastGroup=key
         end
@@ -423,6 +497,15 @@ function inv:refresh()
             r.icon:SetTexture(o.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
             r.icon:SetVertexColor(o.locked and .5 or 1,o.locked and .5 or 1,o.locked and .5 or 1,1)
         end
+        local ps=_G.Polestar
+        local paint=ps and ps.API and ps.API.PaintBagButton
+        local painted=false
+        if type(paint)=="function" then
+            -- Refresh only when the bag panel redraws, including returning to
+            -- it after a Polestar update while the buttons weren't visible.
+            painted=pcall(paint,r.button,o.bag,o.slot,o.link~="" and o.link or nil)
+        end
+        r.questMark:SetShown(not painted and o.needed==true)
         r.count:SetText(o.occupied and o.count>1 and tostring(o.count) or "")
         r.selected:SetShown(self.selected~=nil and self.selected.key==o.key)
         col=col+1
@@ -440,7 +523,7 @@ function inv:refresh()
     local o=self.selected
     self.itemName:SetText(o and (o.name or "Empty slot") or "Select an item")
     self.itemName:SetTextColor(color(o and o.quality or 1))
-    self.itemTag:SetText(o and sections[category(o)] or "")
+    self.itemTag:SetText(o and (detail(o)..(o.needed and " - Needed" or "")) or "")
     local tr,tg,tb=unpack(tagColors[o and category(o) or 7])
     self.itemTag:SetTextColor(tr,tg,tb)
     self.itemInfo:SetText(getTooltip(o))

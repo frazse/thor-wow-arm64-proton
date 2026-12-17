@@ -198,6 +198,15 @@ local function sync()
     updateNative()
     if C.syncControllerDock then C.syncControllerDock(true) end
 end
+local subscribedPS
+local function subscribePolestar()
+    local ps=_G.Polestar
+    if not ps or ps==subscribedPS or type(ps.On)~="function" then return end
+    subscribedPS=ps
+    for _,message in ipairs({"STEP_CHANGED","GUIDE_CHANGED","QUESTDB_UPDATED","QUESTDB_STARTED","QUESTDB_ITEM_QUESTS"}) do
+        pcall(ps.On,message,function() if page=="bags" then dirty=true end end)
+    end
+end
 local events=CreateFrame("Frame")
 events:RegisterEvent("ADDON_LOADED")
 events:RegisterEvent("PLAYER_LOGIN")
@@ -212,6 +221,7 @@ events:SetScript("OnEvent",function(_,event,name)
         db=ThorCompanionDB
         C.db=db
     end
+    if event=="ADDON_LOADED" or event=="PLAYER_ENTERING_WORLD" then subscribePolestar() end
     if event=="MAP_EXPLORATION_UPDATED" then
         C.explorationRevision=C.explorationRevision+1
     end
@@ -248,9 +258,14 @@ SlashCmdList.THORCOMPANION=function(arg)
     elseif cmd=="on" or cmd=="" then
         db.enabled=true; dirty=true; sync()
         if not root or not root:IsVisible() then say("Waiting for the v2 bottom canvas. Use /thorsplit mode v2.") end
+    elseif cmd=="cfreset" and C.resetControllerLayout then
+        local mode=(arg or ""):lower():match("^%s*%S+%s+(%S+)")
+        if mode and mode~="compact" and mode~="cross" then say("cfreset compact | cfreset cross"); return end
+        local ok,msg=C.resetControllerLayout(mode)
+        if not ok then say(msg) end
     elseif modules[cmd] then
         db.enabled=true; dirty=true; sync()
         db.page=cmd
         if root then selectPage(cmd) end
-    else say("on | off | home | map | guide | quests | bags | character") end
+    else say("on | off | home | map | guide | quests | bags | character | cfreset compact/cross") end
 end

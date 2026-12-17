@@ -28,22 +28,32 @@ local function box(parent,x,y,w,h)
     return f
 end
 local function bar(parent,x,y,w,h)
-    local f=CreateFrame("Frame",nil,parent)
+    local f=CreateFrame("StatusBar",nil,parent)
     f:SetSize(w,h); f:SetPoint("TOPLEFT",x,y)
     C.fill(f,.12,.15,.18)
-    local fill=f:CreateTexture(nil,"ARTWORK")
-    fill:SetPoint("TOPLEFT",f,"TOPLEFT"); fill:SetSize(w,h)
+    f:SetStatusBarTexture("Interface/TargetingFrame/UI-StatusBar")
+    f:SetMinMaxValues(0,1); f:SetValue(0)
     local text=C.label(f,16); text:SetPoint("CENTER")
-    return {f=f,fill=fill,text=text,w=w}
+    return {f=f,text=text,w=w}
 end
+-- Forever can return secret health/power numbers. Pass them straight to
+-- native statusbar and font-string setters, never compare or calculate them.
 local function updateBar(b,value,maxValue,name,r,g,blue)
-    local v,m=C.number(value),C.number(maxValue)
-    local good=v and m and m>0
-    local fraction=good and math.max(0,math.min(1,v/m)) or 0
-    b.fill:SetWidth(math.max(.1,b.w*fraction))
-    b.fill:SetColorTexture(r,g,blue,1)
-    b.fill:SetShown(fraction>0)
-    b.text:SetText(good and (name.."  "..math.floor(v).." / "..math.floor(m)) or name)
+    local function present(v)
+        return not C.readable(v) or type(v)=="number"
+    end
+    b.f:SetStatusBarColor(r,g,blue,1)
+    if present(value) and present(maxValue) and (not C.readable(maxValue) or maxValue>0) then
+        local ok=pcall(b.f.SetMinMaxValues,b.f,0,maxValue)
+        if ok then ok=pcall(b.f.SetValue,b.f,value) end
+        local formatted=pcall(b.text.SetFormattedText,b.text,"%s  %.0f / %.0f",name,value,maxValue)
+        if ok and formatted then return end
+        -- If only the count format is rejected, try the current value alone.
+        if ok and pcall(b.text.SetFormattedText,b.text,"%.0f",value) then return end
+        if ok then b.text:SetText(name); return end
+    end
+    b.f:SetMinMaxValues(0,1); b.f:SetValue(0)
+    b.text:SetText(name)
 end
 local powerColors={MANA={.12,.38,.76},RAGE={.72,.18,.18},ENERGY={.75,.58,.13},FOCUS={.72,.43,.14},RUNIC_POWER={.2,.65,.82}}
 local function restore()
@@ -65,6 +75,58 @@ local function restore()
         if pd then pd.placed=nil; call(pd.redrawSoon) end
     end
 end
+-- Persist the original layout across reloads while docked. Only the
+-- visual settings we touch are restored, never binding or per-slot data.
+local options={
+    {"compact","setCompact"}, {"compactInline","setCompactInline"},
+    {"compactSymbolsOn","setCompactSymbols"}, {"compactEmptyOn","setCompactEmpty"},
+    {"compactNameOn","setCompactName"}, {"compactFadeSaved","setCompactFade"},
+}
+local function saveSettings(pd,row)
+    local result={layout=call(pd.layout)}
+    for _,pair in ipairs(options) do
+        local v=call(row[pair[1]])
+        if type(v)=="boolean" then result[pair[1]]=v end
+    end
+    return result
+end
+local function restoreSettings()
+    if not C.db or not C.db.cfPrevious or combat() or home.attached then return end
+    local pd,row=cf()
+    if not pd or not row then return end
+    local settings=C.db.cfPrevious
+    if settings.layout then call(pd.setLayout,settings.layout) end
+    for _,pair in ipairs(options) do
+        local v=settings[pair[1]]
+        if type(v)=="boolean" then call(row[pair[2]],v) end
+    end
+    C.db.cfPrevious=nil; C.db.cfDockVersion=nil
+    call(pd.redrawSoon)
+end
+local function configureDock(pd,row)
+    if combat() then return end
+    call(pd.setLayout,"row"); call(row.setCompact,true)
+    call(row.setCompactInline,false)
+    -- Compact Trigger Bar defaults hide both glyphs and empty slots.
+    -- Explicit labels and a stable eight-slot layout make it readable.
+    call(row.setCompactSymbols,true); call(row.setCompactEmpty,true)
+    call(row.setCompactName,true); call(row.setCompactFade,false)
+    call(pd.redrawSoon)
+    C.db.cfDockVersion=2
+end
+function C.resetControllerLayout(mode)
+    if combat() then return false,"Leave combat to change ControllerForever." end
+    local pd,row=cf()
+    if not pd or not row then return false,"ControllerForever not loaded." end
+    -- Explicit recovery for alpha.1, which did not save the old layout.
+    C.db.dockCF=false; restore(); restoreSettings()
+    if home.attached then return false,"Could not restore the visual holder." end
+    call(row.setCompact,false)
+    call(pd.setLayout,mode=="cross" and "cross" or "compact")
+    call(pd.redrawSoon)
+    C.refresh()
+    return true
+end
 -- Do not hook or replace CF functions. Its layout may redraw after world
 -- changes; reapply only to the known, verified ordinary picture holder.
 function C.syncControllerDock(enabled)
@@ -72,8 +134,10 @@ function C.syncControllerDock(enabled)
     local pd,row=cf()
     local on=enabled and C.db and C.db.dockCF
     local f=_G.ControllerForeverPadDisplay
+    if on and pd and row and C.db.cfDockVersion~=2 and not combat() then configureDock(pd,row) end
     if not on or not pd or not row or not safe(f) or not (call(row.compact) and call(pd.layout)=="row") then
         restore()
+        if C.db and not C.db.dockCF then restoreSettings() end
         return
     end
     if combat() then return end
@@ -108,14 +172,11 @@ function C.syncControllerDock(enabled)
 end
 local function toggleDock()
     if combat() then home.dockText:SetText("Leave combat to change the controller dock."); return end
-    if C.db.dockCF then C.db.dockCF=false; restore(); C.refresh(); return end
+    if C.db.dockCF then C.db.dockCF=false; restore(); restoreSettings(); C.refresh(); return end
     local pd,row=cf()
     if not (pd and row and pd.setLayout and row.setCompact) then return end
-    -- User explicitly requests the compact Trigger Bar. Its true second
-    -- row includes LB/RB; leave CF's saved per-button positions alone.
-    call(pd.setLayout,"row"); call(row.setCompact,true)
-    if row.setCompactInline then call(row.setCompactInline,false) end
-    call(pd.redrawSoon)
+    if not C.db.cfPrevious then C.db.cfPrevious=saveSettings(pd,row) end
+    configureDock(pd,row)
     C.db.dockCF=true
     C.refresh()
 end
@@ -146,6 +207,7 @@ function home:live(dt)
     local h,m=call(UnitHealth,"player"),call(UnitHealthMax,"player")
     updateBar(self.health,h,m,"Health",.19,.56,.33)
     local power,token=call(UnitPowerType,"player")
+    power=C.number(power)
     local color=powerColors[C.text(token)] or {.4,.48,.72}
     local name=C.text(token,"Resource")
     name=name:sub(1,1)..name:sub(2):lower()
@@ -157,10 +219,10 @@ function home:live(dt)
     if C.text(cast)~="" and start and finish and finish>start and now then
         local duration=finish-start
         local value=math.max(0,math.min(duration,channel and finish-now*1000 or now*1000-start))
-        self.cast.fill:SetWidth(math.max(.1,self.cast.w*value/duration))
-        self.cast.fill:SetColorTexture(.75,.53,.2,1); self.cast.fill:Show()
+        self.cast.f:SetMinMaxValues(0,duration); self.cast.f:SetValue(value)
+        self.cast.f:SetStatusBarColor(.75,.53,.2,1)
         self.cast.text:SetText(C.text(cast).."  "..string.format("%.1fs",math.max(0,finish-now*1000)/1000))
-    else self.cast.fill:Hide(); self.cast.text:SetText("No cast") end
+    else self.cast.f:SetMinMaxValues(0,1); self.cast.f:SetValue(0); self.cast.text:SetText("No cast") end
     updateBar(self.xp,call(UnitXP,"player"),call(UnitXPMax,"player"),"XP",.51,.35,.76)
     self.map:live(dt,true)
 end

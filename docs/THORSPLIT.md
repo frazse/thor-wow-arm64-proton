@@ -326,3 +326,30 @@ textures, base artwork is retained. Mouseover-only overlays are omitted.
   take precedence over item class, and full item data/type-name fallbacks
   cover some clients where instant class IDs are absent. Unknown custom items
   still appear in Other, never disappearing from All.
+
+### 0.5 alpha.2 — controller labels, resources and inventory categories
+
+- The compact Trigger Bar now has ControllerForever's own button glyphs,
+  empty slots and current page label enabled, with fade disabled. Its existing
+  D-pad ordering is not changed. Before docking, ThorCompanion records the
+  CF layout and the affected visual options; Undock CF restores them, including
+  across reloads. No binding data is touched. Alpha.1 did not save its original
+  settings: if affected, /thorcompanion cfreset compact selects CF's normal
+  single-set compact layout, or /thorcompanion cfreset cross selects its
+  Final Fantasy layout. Do this before docking again to save that layout.
+- Native StatusBars and formatted font strings consume the game's health and
+  power numbers directly, including secret values where the client permits
+  rendering them. No attempt is made to inspect secret values.
+- Inventory groups use the same game-provided class/subclass taxonomy
+  inspected in KroGamepadBags 5.2.1: e.g. food, potions, bandages, herbs,
+  cloth, metals, recipes and ammunition. Only weapon/armor classes count
+  as equipment; generic non-equip strings are not evidence of equipment.
+  The coarse filter chips remain touch-sized. Detailed sections and the
+  item tag use the subtype. Native quest flags, quest binding and current
+  quest-log item objectives supplement Polestar.API.IsItemNeeded, which can
+  include future guide needs. Polestar.API.PaintBagButton draws its own
+  marks if supported by the installed version. On older versions, a fallback
+  quest mark indicates known needed items. No Kro code, custom rule sets or
+  bundled quest database is redistributed; the taxonomy is independently
+  implemented from client item metadata. Never use lack of a mark as proof
+  that an item is safe to discard.

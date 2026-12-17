@@ -10,6 +10,15 @@ local function new(parent)
     function f:GetWidth() return self.w end
     function f:GetHeight() return self.h end
     function f:SetWidth(w) self.w=w end
+    function f:SetStatusBarTexture() end
+    function f:SetStatusBarColor() end
+    function f:SetMinMaxValues(a,b) self.range={a,b} end
+    function f:SetValue(v) self.value=v end
+    function f:SetFormattedText(fmt,...)
+        local args={...}
+        for i,v in ipairs(args) do if type(v)=="table" and v.secret then args[i]=v.value end end
+        self:SetText(string.format(fmt,unpack(args)))
+    end
     function f:GetParent() return self.parent end
     function f:SetParent(p) self.parent=p end
     function f:GetNumPoints() return self.point and 1 or 0 end
@@ -117,7 +126,7 @@ C_Container={GetContainerNumSlots=function(b) return b==0 and bagCapacity or 0 e
         held={itemID=o.itemID,hyperlink=o.hyperlink,stackCount=n,quality=o.quality,iconFileID=o.iconFileID}
         o.stackCount=o.stackCount-n
     end}
-C_Item={GetItemInfoInstant=function(id) return id,id==1 and "Consumable" or "Armor","Test subtype",id==2 and "INVTYPE_CHEST" or "",1000+id,id==1 and 0 or 4 end}
+C_Item={GetItemInfoInstant=function(id) return id,id==1 and "Consumable" or "Armor","Test subtype",id==2 and "INVTYPE_CHEST" or "INVTYPE_NON_EQUIP",1000+id,id==1 and 0 or 4 end}
 C_TooltipInfo={GetBagItem=function(b,s) return {lines={{leftText="Item"},{leftText="Test tooltip"}}} end}
 local bagsOpened=false
 OpenAllBags=function() bagsOpened=true end
@@ -154,6 +163,8 @@ Polestar={
 }
 C_Map.GetMapInfo=function() return {name="Test map"} end
 local hp,power,powerType=80,60,"ENERGY"
+local function secret(n) return {secret=true,value=n} end
+issecretvalue=function(v) return type(v)=="table" and v.secret==true end
 UnitHealth=function() return hp end
 UnitHealthMax=function() return 100 end
 UnitPowerType=function() return 3,powerType end
@@ -166,8 +177,14 @@ local nativeParent=new()
 local cfPicture=CreateFrame("Frame","ControllerForeverPadDisplay",nativeParent)
 cfPicture:SetPoint("TOPLEFT",nativeParent,"TOPLEFT",5,-5)
 local compact,cfLayout=false,"cross"
+local symbols,empty,inline,fade,name=false,false,true,true,false
 ControllerForever={PadDisplay={layout=function() return cfLayout end,setLayout=function(v) cfLayout=v end,rowRect={-200,200,-50,50}},
-    RowBar={compact=function() return compact end,setCompact=function(v) compact=v end}}
+    RowBar={compact=function() return compact end,setCompact=function(v) compact=v end,
+        compactSymbolsOn=function() return symbols end,setCompactSymbols=function(v) symbols=v end,
+        compactEmptyOn=function() return empty end,setCompactEmpty=function(v) empty=v end,
+        compactInline=function() return inline end,setCompactInline=function(v) inline=v end,
+        compactFadeSaved=function() return fade end,setCompactFade=function(v) fade=v end,
+        compactNameOn=function() return name end,setCompactName=function(v) name=v end}}
 local ns={}
 assert(loadfile("thorsplit/addon/ThorCompanion/Core.lua"))("ThorCompanion",ns)
 local events=frames[#frames]
@@ -200,10 +217,14 @@ local function homeTap(t)
 end
 homeTap("Dock CF")
 tick()
-assert(compact and cfLayout=="row" and cfPicture:GetParent()~=nativeParent and cfPicture:IsVisible())
+assert(compact and cfLayout=="row" and symbols and empty and not inline and not fade and name and cfPicture:GetParent()~=nativeParent and cfPicture:IsVisible())
 powerType="MANA"; power=40; casting=true
 tick()
 assert(visibleText("Mana  40 / 100") and visibleText("Test cast"))
+hp,power=secret(75),secret(30)
+tick()
+assert(visibleText("Health  75 / 100") and visibleText("Mana  30 / 100"))
+hp,power=80,40
 cmd("map")
 assert(not cfPicture:IsVisible())
 cmd("home")
@@ -214,12 +235,15 @@ assert(cfPicture:GetParent()~=nativeParent and ThorCompanionDB.dockCF)
 inCombat=false
 homeTap("Undock CF")
 assert(cfPicture:GetParent()==nativeParent and cfPicture.point[1]=="TOPLEFT" and cfPicture:IsVisible())
+assert(cfLayout=="cross" and not compact and not symbols and not empty and inline and fade and not name)
 cfPicture.IsProtected=function() return true end
 homeTap("Dock CF")
 tick()
 assert(cfPicture:GetParent()==nativeParent)
 homeTap("Undock CF")
 cfPicture.IsProtected=nil
+cmd("cfreset compact"); assert(cfLayout=="compact" and not compact)
+cmd("cfreset cross"); assert(cfLayout=="cross")
 cmd("map")
 assert(visibleText("Test zone"))
 assert(visibleText("40.0, 60.0"))
@@ -377,18 +401,40 @@ local getInstant=C_Item.GetItemInfoInstant
 bagSlots["0:6"]={itemID=3,hyperlink="|h[Herb]|h",stackCount=1,quality=1,iconFileID=1003}
 bagSlots["0:7"]={itemID=4,hyperlink="|h[Quest token]|h",stackCount=1,quality=1,iconFileID=1004}
 C_Item.GetItemInfoInstant=function(id)
-    if id==3 then return id,"Trade Goods","Herb","",1003 end
+    if id==3 then return id,"Trade Goods","Herb","INVTYPE_NON_EQUIP",1003,7,9 end
     if id==4 then return id,"Miscellaneous","","",1004 end
     return getInstant(id)
 end
 C_Container.GetContainerItemQuestInfo=function(b,s) if s==7 then return {isQuestItem=true} end end
 events.scripts.OnEvent(events,"BAG_UPDATE_DELAYED"); tick()
 assert(visibleText("Trade 1") and visibleText("Quest 1"))
-tap("Trade 1"); assert(visibleText("Trade goods  (1)") and visibleText("1 shown"))
+tap("Trade 1"); assert(visibleText("Herbs  (1)") and visibleText("1 shown"))
 tap("Quest 1"); assert(visibleText("Quest items  (1)") and visibleText("1 shown"))
 tap("Junk 0"); assert(visibleText("No matching items"))
 tap("All 64")
-
+-- Kro-like class IDs override nonempty non-equipment equip types;
+-- Polestar may identify even trade goods as needed by a future guide.
+bagSlots["0:8"]={itemID=5,hyperlink="|h[Food]|h",stackCount=1,quality=1,iconFileID=1005}
+bagSlots["0:9"]={itemID=6,hyperlink="|h[Cloth]|h",stackCount=1,quality=1,iconFileID=1006}
+bagSlots["0:10"]={itemID=7,hyperlink="|h[Bound quest item]|h",stackCount=1,quality=1,iconFileID=1007}
+local originalInstant=C_Item.GetItemInfoInstant
+C_Item.GetItemInfoInstant=function(id)
+    if id==5 then return id,"Consumable","Food","INVTYPE_NON_EQUIP",1005,0,5 end
+    if id==6 then return id,"Trade Goods","Cloth","INVTYPE_NON_EQUIP",1006,7,5 end
+    if id==7 then return id,"Miscellaneous","Other","INVTYPE_NON_EQUIP",1007,15,0 end
+    return originalInstant(id)
+end
+C_Item.GetItemInfo=function(id)
+    return "Item",nil,1,1,1,"Miscellaneous","Other",1,"INVTYPE_NON_EQUIP",1007,0,15,0,id==7 and 4 or 0
+end
+local painted={}
+Polestar.API={IsItemNeeded=function(id) return id==6 end,
+    PaintBagButton=function(button,b,s,link) painted[b..":"..s]=link or false end}
+events.scripts.OnEvent(events,"BAG_UPDATE_DELAYED"); tick()
+assert(visibleText("Gear 1") and visibleText("Usable 3") and visibleText("Quest 3"))
+assert(visibleText("Food & drink  (1)") and painted["0:9"]=="|h[Cloth]|h")
+tap("Quest 3"); assert(visibleText("3 shown"))
+tap("All 64")
 assert(not visibleText("Previous") and not visibleText("Next"))
 local function slotFrame(key)
     for _,f in ipairs(frames) do
