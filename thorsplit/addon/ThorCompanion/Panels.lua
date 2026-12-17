@@ -55,8 +55,10 @@ function map:focus(x,y,z,manual)
     if not (x and y) then return end
     z=clamp(z or self.zoom,1,6)
     if self.cx~=x or self.cy~=y or self.zoom~=z then
+        local l,t,s=self:bounds()
         self.cx,self.cy,self.zoom=x,y,z
-        self.dirty=true
+        local nl,nt,ns=self:bounds()
+        if l~=nl or t~=nt or s~=ns then self.dirty=true end
     end
     if manual~=nil then self.manual=manual end
 end
@@ -79,7 +81,7 @@ function map:pan(dx,dy)
         clamp(t+span/2+dy/self.art:GetHeight()*span,span/2,100-span/2),self.zoom,true)
 end
 function C.newMap(parent,maxW,maxH)
-    local self=setmetatable({tiles={},maxW=maxW,maxH=maxH,zoom=1,cx=50,cy=50,dirty=true},{__index=map})
+    local self=setmetatable({tiles={},exploredTiles={},maxW=maxW,maxH=maxH,zoom=1,cx=50,cy=50,dirty=true},{__index=map})
     self.art=CreateFrame("Frame",nil,parent)
     self.art:SetPoint("CENTER",parent,"CENTER")
     self.art:SetSize(maxW,maxH)
@@ -111,7 +113,7 @@ function C.newMap(parent,maxW,maxH)
             local scale=f:GetEffectiveScale()
             if scale>0 and (nx~=x or ny~=y) then
                 self:pan((nx-x)/scale,(ny-y)/scale)
-                C.refresh()
+                self:refreshViewport()
             end
             x,y=nx,ny
         end)
@@ -132,8 +134,48 @@ function map:load(id)
     if not files or #files<cols*rows then return end
     self.data={w=w,h=h,tw=tw,th=th,cols=cols,rows=rows,files=files}
 end
+-- Exploration overlays are separate from base zone art. The final texture
+-- in each row/column can be padded to a power of two by the client.
+local function padded(n)
+    local p=16
+    while p<n do p=p*2 end
+    return p
+end
+function map:loadExploration(id)
+    self.explored={}
+    self.explorationRevision=C.explorationRevision
+    local d=self.data
+    local api=C_MapExplorationInfo and C_MapExplorationInfo.GetExploredMapTextures
+    if not (id and d and api) then return end
+    local ok,regions=pcall(api,id)
+    if not ok or type(regions)~="table" or not C.readable(regions) then return end
+    for _,region in ipairs(regions) do
+        local w,h,x,y=C.number(region.textureWidth),C.number(region.textureHeight),
+            C.number(region.offsetX),C.number(region.offsetY)
+        local files=region.fileDataIDs
+        if w and h and x and y and w>0 and h>0 and type(files)=="table" and not region.isShownByMouseOver then
+            local cols,rows=math.ceil(w/d.tw),math.ceil(h/d.th)
+            if cols*rows<=512 then
+                for j=0,rows-1 do
+                    for i=0,cols-1 do
+                        if #self.explored>=512 then return end
+                        local file=files[j*cols+i+1]
+                        local pw,ph=math.min(d.tw,w-i*d.tw),math.min(d.th,h-j*d.th)
+                        if file and pw>0 and ph>0 then
+                            self.explored[#self.explored+1]={file=file,x=x+i*d.tw,y=y+j*d.th,w=pw,h=ph,
+                                fw=i==cols-1 and padded(pw) or d.tw,fh=j==rows-1 and padded(ph) or d.th,
+                                layer=region.isDrawOnTopLayer and 2 or 1}
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
 function map:draw()
     for _,tile in pairs(self.tiles) do tile:Hide() end
+    for _,tile in pairs(self.exploredTiles) do tile:Hide() end
+    self.markerState=nil
     self.drawn=false
     self.dirty=false
     self.note:SetText("Map artwork unavailable")
@@ -145,23 +187,28 @@ function map:draw()
     self.art:SetSize(aw,ah)
     local l,t,s=self:bounds()
     local vx,vy,vw,vh=l*w/100,t*h/100,s*w/100,s*h/100
+    local function drawTile(pool,i,file,px,py,pw,ph,fw,fh,sublevel)
+        local x0,y0=math.max(px,vx,0),math.max(py,vy,0)
+        local x1,y1=math.min(px+pw,w,vx+vw),math.min(py+ph,h,vy+vh)
+        if x1<=x0 or y1<=y0 then return end
+        local tile=pool[i] or self.art:CreateTexture(nil,"ARTWORK",nil,sublevel)
+        pool[i]=tile
+        if tile.SetDrawLayer then tile:SetDrawLayer("ARTWORK",sublevel) end
+        tile:SetTexture(file)
+        tile:ClearAllPoints()
+        tile:SetPoint("TOPLEFT",self.art,"TOPLEFT",(x0-vx)*aw/vw,-(y0-vy)*ah/vh)
+        tile:SetSize((x1-x0)*aw/vw,(y1-y0)*ah/vh)
+        tile:SetTexCoord((x0-px)/fw,(x1-px)/fw,(y0-py)/fh,(y1-py)/fh)
+        tile:Show()
+    end
     for y=0,d.rows-1 do
         for x=0,d.cols-1 do
-            local px,py=x*tw,y*th
-            local x0,y0=math.max(px,vx),math.max(py,vy)
-            local x1,y1=math.min(px+tw,w,vx+vw),math.min(py+th,h,vy+vh)
-            if x1>x0 and y1>y0 then
-                local i=y*d.cols+x+1
-                local tile=self.tiles[i] or self.art:CreateTexture(nil,"ARTWORK")
-                self.tiles[i]=tile
-                tile:SetTexture(d.files[i])
-                tile:ClearAllPoints()
-                tile:SetPoint("TOPLEFT",self.art,"TOPLEFT",(x0-vx)*aw/vw,-(y0-vy)*ah/vh)
-                tile:SetSize((x1-x0)*aw/vw,(y1-y0)*ah/vh)
-                tile:SetTexCoord((x0-px)/tw,(x1-px)/tw,(y0-py)/th,(y1-py)/th)
-                tile:Show()
-            end
+            local i=y*d.cols+x+1
+            drawTile(self.tiles,i,d.files[i],x*tw,y*th,tw,th,tw,th,0)
         end
+    end
+    for i,region in ipairs(self.explored or {}) do
+        drawTile(self.exploredTiles,i,region.file,region.x,region.y,region.w,region.h,region.fw,region.fh,region.layer)
     end
     self.note:SetText("")
     self.drawn=true
@@ -179,23 +226,31 @@ function map:prepare(id)
         self.lastID=id
         self.attempted=false
         self:load(id)
+        self:loadExploration(id)
         self:reset()
         self.dirty=true
         self.attempted=true
+    elseif self.explorationRevision~=C.explorationRevision then
+        self:loadExploration(id)
+        self.dirty=true
     end
 end
 function map:player(x,y)
-    self.marker:Hide()
-    for _,line in ipairs(self.arrow) do line:Hide() end
     local nx,ny=self:normalized(x,y)
-    if not (self.drawn and nx and ny and nx>=0 and nx<=100 and ny>=0 and ny<=100) then return end
+    local valid=self.drawn and nx and ny and nx>=0 and nx<=100 and ny>=0 and ny<=100
     local w,h=self.art:GetWidth(),self.art:GetHeight()
-    local px,py=nx*w/100,ny*h/100
     local facing
     if GetPlayerFacing then
         local ok,value=pcall(GetPlayerFacing)
         if ok then facing=C.number(value) end
     end
+    local last=self.markerState
+    if last and last.valid==valid and last.x==nx and last.y==ny and last.w==w and last.h==h and last.facing==facing then return end
+    self.markerState={valid=valid,x=nx,y=ny,w=w,h=h,facing=facing}
+    self.marker:Hide()
+    for _,line in ipairs(self.arrow) do line:Hide() end
+    if not valid then return end
+    local px,py=nx*w/100,ny*h/100
     if facing and self.art.CreateLine and px>=10 and py>=10 and px<=w-10 and py<=h-10 then
         local dx,dy=-math.sin(facing),-math.cos(facing)
         local sx,sy=-dy,dx
@@ -225,6 +280,25 @@ function map:update(id)
     local x,y=C.playerPosition(id)
     self:player(x,y)
     return x,y
+end
+-- Repaint only viewport/marker geometry during interaction; no guide reads.
+function map:refreshViewport()
+    local changed=self.dirty
+    if changed then self:draw() end
+    local x,y=C.playerPosition(self.lastID)
+    self:player(x,y)
+    if changed and C.renderMapOverlays then C.renderMapOverlays(self,self.lastID) end
+end
+function map:live(dt,follow)
+    local x,y=C.playerPosition(self.lastID)
+    self.cameraElapsed=(self.cameraElapsed or 0)+dt
+    -- At 1x, focusing changes only the desired zoom center, not the artwork.
+    -- When zoomed, cap costly tile/route repositioning at 10 Hz.
+    if follow and not self.manual and x and self.cameraElapsed>=.1 then
+        self.cameraElapsed=0
+        self:focus(x,y,self.zoom,false)
+    end
+    if self.dirty then self:refreshViewport() else self:player(x,y) end
 end
 function C.playerMap()
     return C_Map and C_Map.GetBestMapForUnit and C.number(C_Map.GetBestMapForUnit("player"))
@@ -257,6 +331,7 @@ function mapPage:refresh()
     self.coords:SetText(x and string.format("Player position: %.1f, %.1f",x,y) or "Player position unavailable")
     self.zoomText:SetText(string.format("%.1fx  •  Drag to pan",self.map.zoom))
 end
+function mapPage:live(dt) self.map:live(dt,true) end
 C.register("map","Map",mapPage)
 
 list("quests","Quests",function()

@@ -260,3 +260,17 @@ Reference: https://github.com/Polestar-Guides/polestar (0.5.0.3).
 - This remains an in-game addon using standard frame and map APIs and the
   installed Polestar's data. No changes were made to ControllerForever,
   the launcher/viewer or ThorSplit's tested geometry.
+
+### 0.3 alpha.2 — live map tracking and explored terrain
+
+The visible map updates the player marker and direction up to 30 times per
+second independently of the 2 Hz guide/route refresh. Zoomed player-follow
+viewport changes are limited to approximately 10 Hz; the 1x artwork remains
+stationary. Stationary marker geometry is cached. This keeps guide and
+route processing away from the fast update path.
+
+Both maps draw the client's explored-area textures above the base terrain
+using `C_MapExplorationInfo.GetExploredMapTextures`, with proper padding
+and viewport clipping. `MAP_EXPLORATION_UPDATED` invalidates the overlay
+cache without resetting zoom or pan. If the game does not expose exploration
+textures, base artwork is retained. Mouseover-only overlays are omitted.

@@ -2,6 +2,8 @@ local addon, C = ...
 local W,H = 600,520
 local root, host, heading, body, buttons, prev, nextButton, counter
 local db, page, elapsed, dirty = nil,nil,0,true
+local liveElapsed=0
+C.explorationRevision=0
 local nativeButton, nativeLabel, nativeFrame, nativeWasShown, nativeWanted
 local modules, order = {}, {}
 local function say(msg) print("|cff80d5eeThorCompanion:|r "..msg) end
@@ -186,7 +188,7 @@ local events=CreateFrame("Frame")
 events:RegisterEvent("ADDON_LOADED")
 events:RegisterEvent("PLAYER_LOGIN")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
-for _,e in ipairs({"QUEST_LOG_UPDATE","BAG_UPDATE_DELAYED","PLAYER_EQUIPMENT_CHANGED","PLAYER_LEVEL_UP","ZONE_CHANGED_NEW_AREA","ZONE_CHANGED","PLAYER_MONEY","PLAYER_AVG_ITEM_LEVEL_UPDATE"}) do
+for _,e in ipairs({"QUEST_LOG_UPDATE","BAG_UPDATE_DELAYED","PLAYER_EQUIPMENT_CHANGED","PLAYER_LEVEL_UP","ZONE_CHANGED_NEW_AREA","ZONE_CHANGED","PLAYER_MONEY","PLAYER_AVG_ITEM_LEVEL_UPDATE","MAP_EXPLORATION_UPDATED"}) do
     -- Different client branches may not implement every event.
     pcall(events.RegisterEvent,events,e)
 end
@@ -195,14 +197,30 @@ events:SetScript("OnEvent",function(_,event,name)
         ThorCompanionDB=ThorCompanionDB or {enabled=false}
         db=ThorCompanionDB
     end
+    if event=="MAP_EXPLORATION_UPDATED" then
+        C.explorationRevision=C.explorationRevision+1
+    end
     dirty=true
 end)
--- Cheap geometry/lifecycle check. Only the visible panel reads data, at most
--- twice per second for live map coordinates and otherwise on game events.
+-- Keep expensive guide/route reads at 2 Hz; player position and facing
+-- alone run up to 30 Hz on the visible map. No extra work on other tabs.
 events:SetScript("OnUpdate",function(_,dt)
     elapsed=elapsed+dt
-    if elapsed<.5 then return end
+    liveElapsed=liveElapsed+dt
+    if elapsed<.5 then
+        if liveElapsed>=1/30 then
+            local interval=liveElapsed
+            liveElapsed=liveElapsed%(1/30)
+            local p=modules[page]
+            if root and root:IsVisible() and p and p.live and p.frame:IsVisible() then
+                local ok=pcall(p.live,p,interval)
+                if not ok then dirty=true end
+            end
+        end
+        return
+    end
     elapsed=0
+    liveElapsed=0
     if (page=="map" or page=="guide") and root and root:IsVisible() then dirty=true end
     sync()
 end)

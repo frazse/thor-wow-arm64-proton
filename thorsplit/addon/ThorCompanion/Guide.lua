@@ -100,7 +100,7 @@ local function shade(m,poly,r,g,b)
             local x0,x1=math.max(0,xs[j]),math.min(100,xs[j+1])
             if x1>x0 and m.fillCount<256 then
                 m.fillCount=m.fillCount+1
-                local t=m.fills[m.fillCount] or m.art:CreateTexture(nil,"ARTWORK",nil,2)
+                local t=m.fills[m.fillCount] or m.art:CreateTexture(nil,"ARTWORK",nil,3)
                 m.fills[m.fillCount]=t
                 t:SetColorTexture(r,g,b,.24)
                 t:ClearAllPoints()
@@ -416,4 +416,5 @@ function guide:refresh()
     renderOverlays(self.map,id)
     self.legend:SetText(string.format("%.1fx %s",self.map.zoom,self.map.manual and "Manual" or self.follow and "Player" or "Goal"))
 end
+function guide:live(dt) self.map:live(dt,self.follow) end
 C.register("guide","Guide",guide)

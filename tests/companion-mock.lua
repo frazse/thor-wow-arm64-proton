@@ -33,6 +33,8 @@ local function new(parent)
         self.text=s
     end
     for _,k in ipairs({"SetFrameStrata","EnableMouse","EnableMouseWheel","SetColorTexture","SetFont","SetTextColor","SetJustifyH","SetJustifyV","SetTexture","RegisterEvent"}) do f[k]=function() end end
+    function f:SetTexture(file) self.file=file end
+    function f:SetDrawLayer(layer,sub) self.drawLayer,self.sublevel=layer,sub end
     function f:SetTexCoord(a,b,c,d)
         assert(a>=-1e-8 and b<=1+1e-8 and c>=-1e-8 and d<=1+1e-8)
         self.texCoord={a,b,c,d}
@@ -59,10 +61,17 @@ local canvas=CreateFrame("Frame","ThorSplitBottom")
 canvas:SetSize(620,540)
 local controller=CreateFrame("Frame","ControllerForeverMockHUD")
 controller:SetPoint("TOPLEFT")
+local playerX,playerY=.4,.6
+local explored=1
+C_MapExplorationInfo={GetExploredMapTextures=function()
+    local t={{textureWidth=300,textureHeight=100,offsetX=20,offsetY=30,fileDataIDs={101,102}}}
+    if explored>1 then t[2]={textureWidth=64,textureHeight=64,offsetX=350,offsetY=100,fileDataIDs={103},isDrawOnTopLayer=true} end
+    return t
+end}
 C_Map={GetBestMapForUnit=function() return 1 end,
        GetMapArtLayers=function() return {{layerWidth=512,layerHeight=256,tileWidth=256,tileHeight=256}} end,
        GetMapArtLayerTextures=function() return {1,2} end,
-       GetPlayerMapPosition=function() return {GetXY=function() return .4,.6 end} end}
+       GetPlayerMapPosition=function() return {GetXY=function() return playerX,playerY end} end}
 GetZoneText=function() return "Test zone" end
 C_QuestLog={GetNumQuestLogEntries=function() return 10 end,
     GetInfo=function(i) return {title="Quest "..i,questID=i} end,
@@ -77,6 +86,7 @@ PolestarGuideFrame=CreateFrame("Frame","PolestarGuideFrame")
 PolestarGuideFrame:SetPoint("TOPRIGHT")
 local active=true
 local step=1
+local guideReads=0
 local guideData={title="Westfall guide"}
 local pins={
     ["nav.target"]={{map=1,x=60,y=40,icon="map:target",color={1,1,0,1}}},
@@ -89,7 +99,7 @@ Polestar={
         GetStepCount=function() return 2 end,
         Next=function() step=math.min(2,step+1) end,
         Prev=function() step=math.max(1,step-1) end,
-        GetStepView=function(i) return {title="Test step "..i,current=1,goals={{index=1,text=i==1 and "Find the target" or string.rep("Long objective text ",35),countText="1/2",map=1,status="active"}}} end,
+        GetStepView=function(i) guideReads=guideReads+1; return {title="Test step "..i,current=1,goals={{index=1,text=i==1 and "Find the target" or string.rep("Long objective text ",35),countText="1/2",map=1,status="active"}}} end,
         GetWhileHereList=function() return {{text="Gather herbs"}} end,
     },
     Pins={GetLayer=function(name) return pins[name] end},
@@ -122,6 +132,18 @@ local function visibleText(s)
 end
 assert(visibleText("Test zone"))
 assert(visibleText("40.0, 60.0"))
+local function texture(file)
+    for _,f in ipairs(frames) do
+        if f:IsVisible() and f.file==file then return f end
+    end
+end
+assert(texture(101) and texture(102),"explored map tiles missing")
+local edge=texture(102)
+assert(math.abs(edge.texCoord[2]-44/64)<1e-8,"padded edge UV incorrect")
+explored=2
+events.scripts.OnEvent(events,"MAP_EXPLORATION_UPDATED")
+tick()
+assert(texture(103) and texture(103).sublevel==2,"exploration event failed")
 assert(not PolestarGuideFrame:IsShown() and visibleText("Show PS"))
 local function tap(text)
     for _,f in ipairs(frames) do
@@ -140,6 +162,19 @@ assert(visibleText("Guide") and visibleText("Test step 1") and visibleText("Find
 local lines=0
 for _,f in ipairs(frames) do if f:IsVisible() and f.start then lines=lines+1 end end
 assert(lines==5,"route and four hull edges missing: "..lines)
+-- Player movement updates the marker without rebuilding Polestar's steps.
+local marker
+for _,f in ipairs(frames) do
+    if f:IsVisible() and f.w==9 and f.h==9 and f.point then marker=f; break end
+end
+assert(marker,"player marker missing")
+local oldX=marker.point[4]
+local reads=guideReads
+playerX=.45
+events.scripts.OnUpdate(events,.04)
+assert(marker.point[4]~=oldX and guideReads==reads,"live marker not independent")
+playerX=.4
+events.scripts.OnUpdate(events,.04)
 tap("Objective")
 assert(visibleText("2.6x Goal"))
 tap("+")
@@ -222,6 +257,12 @@ m:update(1)
 local l,t,span=m:bounds()
 assert(span==25 and l==52.5 and t==27.5)
 for _,tile in pairs(m.tiles) do
+    if tile:IsShown() then
+        local x,y=tile.point[4],-tile.point[5]
+        assert(x>=0 and y>=0 and x+tile.w<=m.art.w+1e-8 and y+tile.h<=m.art.h+1e-8)
+    end
+end
+for _,tile in pairs(m.exploredTiles) do
     if tile:IsShown() then
         local x,y=tile.point[4],-tile.point[5]
         assert(x>=0 and y>=0 and x+tile.w<=m.art.w+1e-8 and y+tile.h<=m.art.h+1e-8)
