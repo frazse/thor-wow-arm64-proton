@@ -12,6 +12,12 @@ local function new(parent)
     function f:SetWidth(w) self.w=w end
     function f:SetScale(s) self.scale=s end
     function f:GetScale() return self.scale end
+    function f:GetEffectiveScale() return self.scale end
+    function f:SetScrollChild(child) self.scrollChild=child end
+    function f:SetVerticalScroll(offset) self.scrollOffset=offset end
+    function f:GetStringHeight() return math.max(16,math.ceil(#(self.text or "")/math.max(1,self.w/8))*16) end
+    function f:SetWordWrap() end
+    function f:SetMaxLines() end
     function f:SetPoint(...) self.point={...} end
     function f:SetAllPoints(p) self.allPoints=p end
     function f:ClearAllPoints() self.point=nil end
@@ -26,7 +32,11 @@ local function new(parent)
             "SetText expects text or a number, got "..type(s))
         self.text=s
     end
-    for _,k in ipairs({"SetFrameStrata","EnableMouse","EnableMouseWheel","SetColorTexture","SetFont","SetTextColor","SetJustifyH","SetJustifyV","SetTexture","SetTexCoord","RegisterEvent"}) do f[k]=function() end end
+    for _,k in ipairs({"SetFrameStrata","EnableMouse","EnableMouseWheel","SetColorTexture","SetFont","SetTextColor","SetJustifyH","SetJustifyV","SetTexture","RegisterEvent"}) do f[k]=function() end end
+    function f:SetTexCoord(a,b,c,d)
+        assert(a>=-1e-8 and b<=1+1e-8 and c>=-1e-8 and d<=1+1e-8)
+        self.texCoord={a,b,c,d}
+    end
     function f:CreateTexture() return new(self) end
     function f:CreateLine()
         local l=new(self)
@@ -79,7 +89,7 @@ Polestar={
         GetStepCount=function() return 2 end,
         Next=function() step=math.min(2,step+1) end,
         Prev=function() step=math.max(1,step-1) end,
-        GetStepView=function(i) return {title="Test step "..i,current=1,goals={{index=1,text="Find the target",countText="1/2",map=1,status="active"}}} end,
+        GetStepView=function(i) return {title="Test step "..i,current=1,goals={{index=1,text=i==1 and "Find the target" or string.rep("Long objective text ",35),countText="1/2",map=1,status="active"}}} end,
         GetWhileHereList=function() return {{text="Gather herbs"}} end,
     },
     Pins={GetLayer=function(name) return pins[name] end},
@@ -130,8 +140,44 @@ assert(visibleText("Guide") and visibleText("Test step 1") and visibleText("Find
 local lines=0
 for _,f in ipairs(frames) do if f:IsVisible() and f.start then lines=lines+1 end end
 assert(lines==5,"route and four hull edges missing: "..lines)
+tap("Objective")
+assert(visibleText("2.6x Goal"))
+tap("+")
+assert(visibleText("3.7x Manual"))
+local art
+for _,f in ipairs(frames) do
+    if f:IsVisible() and f.scripts.OnMouseDown and f.scripts.OnMouseWheel then art=f; break end
+end
+assert(art)
+local cursorX,cursorY=100,100
+GetCursorPosition=function() return cursorX,cursorY end
+art.scripts.OnMouseDown(art,"LeftButton")
+cursorX=130;cursorY=115
+art.scripts.OnUpdate(art,.1)
+art.scripts.OnMouseUp(art)
+assert(not art.scripts.OnUpdate)
+tap("Expand")
+assert(visibleText("Back") and not visibleText("Find the target"))
+tap("Back")
+assert(visibleText("Find the target"))
+tap("Split")
+assert(visibleText("Find the target"))
+tap("Player")
+assert(visibleText("1.0x Player"))
+GetPlayerFacing=function() return 0 end
+tick()
+local arrowLines=0
+for _,f in ipairs(frames) do if f:IsVisible() and f.start then arrowLines=arrowLines+1 end end
+assert(arrowLines==13,"directional arrow not drawn: "..arrowLines)
+GetPlayerFacing=nil
 tap("Step >")
 assert(visibleText("Test step 2"))
+tap("Next")
+local scrolled=false
+for _,f in ipairs(frames) do
+    if f:IsVisible() and f.scrollOffset and f.scrollOffset>0 then scrolled=true end
+end
+assert(scrolled,"long objective text not scrollable")
 tap("< Step")
 assert(visibleText("Test step 1"))
 assert(PolestarGuideFrame.point[1]=="TOPRIGHT")
@@ -167,4 +213,24 @@ assert(visibleText("No active Polestar guide") and PolestarGuideFrame:IsShown())
 cmd("off")
 assert(controller.point[1]=="TOPLEFT" and controller:IsShown())
 assert(#log==0,table.concat(log,"\n"))
-io.write("PASS: opt-in, map tiles/position, quest paging, bags, character, resizing, canvas lifecycle, ControllerForever isolation\n")
+-- Verify actual tile bounds, crop coordinates and clamped pan independent of UI.
+local holder=new()
+local m=ns.newMap(holder,300,200)
+m:update(1)
+m:focus(65,40,4,true)
+m:update(1)
+local l,t,span=m:bounds()
+assert(span==25 and l==52.5 and t==27.5)
+for _,tile in pairs(m.tiles) do
+    if tile:IsShown() then
+        local x,y=tile.point[4],-tile.point[5]
+        assert(x>=0 and y>=0 and x+tile.w<=m.art.w+1e-8 and y+tile.h<=m.art.h+1e-8)
+    end
+end
+m:pan(9999,-9999)
+l,t,span=m:bounds()
+assert(l==0 and t==0)
+m:reset();m:update(1)
+l,t,span=m:bounds()
+assert(l==0 and t==0 and span==100)
+io.write("PASS: companion lifecycle, Guide toggle, long text paging, zoom/crop/pan, directional marker, split/expand, inventory/character and ControllerForever isolation\n")

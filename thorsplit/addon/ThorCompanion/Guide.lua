@@ -57,6 +57,8 @@ local function clip(x1,y1,x2,y2)
 end
 local function stroke(m,x1,y1,x2,y2,r,g,b,a,size)
     if not m.art.CreateLine or m.lineCount>=512 then return end
+    x1,y1=m:normalized(x1,y1)
+    x2,y2=m:normalized(x2,y2)
     x1,y1,x2,y2=clip(x1,y1,x2,y2)
     if not x1 or (x1==x2 and y1==y2) then return end
     m.lineCount=m.lineCount+1
@@ -72,15 +74,56 @@ local function stroke(m,x1,y1,x2,y2,r,g,b,a,size)
     line:SetColorTexture(r,g,b,a)
     line:Show()
 end
+-- Bounded horizontal bands shade only the known Polestar polygon, clipped
+-- to the map viewport. Keep a crisp outline above the translucent fill.
+local function shade(m,poly,r,g,b)
+    if #poly<3 then return end
+    local low,high=100,0
+    for _,p in ipairs(poly) do low=math.min(low,p[2]); high=math.max(high,p[2]) end
+    low,high=math.max(0,low),math.min(100,high)
+    if high<=low then return end
+    local bands=math.max(1,math.min(24,math.ceil((high-low)/3)))
+    local dy=(high-low)/bands
+    local w,h=m.art:GetWidth()/100,m.art:GetHeight()/100
+    for i=0,bands-1 do
+        if m.fillCount>=256 then return end
+        local y=low+(i+.5)*dy
+        local xs={}
+        for j=1,#poly do
+            local a1,a2=poly[j],poly[j%#poly+1]
+            if (a1[2]<=y and a2[2]>y) or (a2[2]<=y and a1[2]>y) then
+                xs[#xs+1]=a1[1]+(y-a1[2])*(a2[1]-a1[1])/(a2[2]-a1[2])
+            end
+        end
+        table.sort(xs)
+        for j=1,#xs-1,2 do
+            local x0,x1=math.max(0,xs[j]),math.min(100,xs[j+1])
+            if x1>x0 and m.fillCount<256 then
+                m.fillCount=m.fillCount+1
+                local t=m.fills[m.fillCount] or m.art:CreateTexture(nil,"ARTWORK",nil,2)
+                m.fills[m.fillCount]=t
+                t:SetColorTexture(r,g,b,.24)
+                t:ClearAllPoints()
+                t:SetPoint("TOPLEFT",m.art,"TOPLEFT",x0*w,-(y-dy/2)*h)
+                t:SetSize((x1-x0)*w,dy*h)
+                t:Show()
+            end
+        end
+    end
+end
 local function outline(m,id,c,points,r,g,b,a)
     local n=math.min(#points,256)
     if n<6 or n%2~=0 then return end
+    local poly={}
     local x,y=worldToMap(id,c,points[n-1],points[n])
     for i=1,n,2 do
         local nx,ny=worldToMap(id,c,points[i],points[i+1])
-        stroke(m,x,y,nx,ny,r,g,b,a,2)
+        local ax,ay=m:normalized(nx,ny)
+        if ax and ay then poly[#poly+1]={ax,ay} end
+        stroke(m,x,y,nx,ny,r,g,b,a,2.5)
         x,y=nx,ny
     end
+    if #poly==n/2 then shade(m,poly,r,g,b) end
 end
 local function drawPin(m,id,layer,pin)
     local r,g,b,a=color(layer,pin)
@@ -103,6 +146,7 @@ local function drawPin(m,id,layer,pin)
     end
     if pin.areaOnly or m.pinCount>=256 then return end
     local x,y=pinPosition(id,pin)
+    x,y=m:normalized(x,y)
     if not inside(x,y) then return end
     m.pinCount=m.pinCount+1
     local t=m.pins[m.pinCount]
@@ -116,7 +160,7 @@ local function drawPin(m,id,layer,pin)
         t:SetColorTexture(r,g,b,a)
         t:SetVertexColor(1,1,1,1)
     end
-    local size=layer=="nav.target" and 20 or layer=="nav.spots" and 8 or 13
+    local size=layer=="nav.target" and 24 or layer=="nav.spots" and 10 or 16
     -- Keep icon edges inside the image.
     local w,h=m.art:GetWidth(),m.art:GetHeight()
     t:SetSize(size,size)
@@ -126,10 +170,11 @@ local function drawPin(m,id,layer,pin)
     t:Show()
 end
 local function renderOverlays(m,id)
-    m.lines,m.pins=m.lines or {},m.pins or {}
-    m.lineCount,m.pinCount=0,0
+    m.lines,m.pins,m.fills=m.lines or {},m.pins or {},m.fills or {}
+    m.lineCount,m.pinCount,m.fillCount=0,0,0
     for _,t in ipairs(m.lines) do t:Hide() end
     for _,t in ipairs(m.pins) do t:Hide() end
+    for _,t in ipairs(m.fills) do t:Hide() end
     if not m.drawn or not id then return end
     local p=ps()
     if not p then return end
@@ -143,7 +188,7 @@ local function renderOverlays(m,id)
                 if last and last.c==pt.c then
                     local x,y=worldToMap(id,last.c,last.wx,last.wy)
                     local nx,ny=worldToMap(id,pt.c,pt.wx,pt.wy)
-                    stroke(m,x,y,nx,ny,1,.92,.57,leg.current and 1 or .55,leg.current and 3 or 2)
+                    stroke(m,x,y,nx,ny,1,.92,.57,leg.current and 1 or .55,leg.current and 4 or 2.5)
                 end
                 last=pt
             end
@@ -167,6 +212,7 @@ local function renderOverlays(m,id)
     end
 end
 
+C.renderMapOverlays=renderOverlays
 local function label(parent,x,y,w,font,color)
     local l=C.label(parent,font,color)
     l:SetPoint("TOPLEFT",x,y)
@@ -181,25 +227,52 @@ local function twoLines(fs)
     if fs.SetMaxLines then fs:SetMaxLines(2) end
     if fs.SetWordWrap then fs:SetWordWrap(true) end
 end
-local guide={index=1,pages=1,follow=true}
+local guide={index=1,pages=1,follow=true,splitIndex=2}
+local splits={204,244,286}
+function guide:layout()
+    local lw=splits[self.splitIndex]
+    local rw=self.expanded and 576 or 570-lw
+    self.left:SetShown(not self.expanded)
+    self.left:SetSize(lw,360)
+    self.stepTitle:SetWidth(lw-16)
+    self.step:SetWidth(lw-16)
+    self.here:SetWidth(lw-16)
+    self.scroll:SetSize(lw-12,190)
+    self.content:SetSize(lw-12,190)
+    for _,q in ipairs(self.rows) do q[2]:SetWidth(lw-24) end
+    for _,b in ipairs(self.stepButtons) do b:SetSize((lw-18)/2,34) end
+    self.right:ClearAllPoints()
+    self.right:SetPoint("TOPLEFT",self.frame,"TOPLEFT",self.expanded and 0 or lw+6,0)
+    self.right:SetSize(rw,360)
+    self.zone:SetWidth(rw-12)
+    self.holder:SetSize(rw-8,244)
+    self.map:setSize(rw-8,244)
+    self.legend:SetWidth(rw-146)
+    self.expandLabel:SetText(self.expanded and "Back" or "Expand")
+    self.splitButton:SetShown(not self.expanded)
+end
 function guide:build(frame)
     local left=CreateFrame("Frame",nil,frame)
+    self.left=left
     left:SetPoint("TOPLEFT",0,0); left:SetSize(244,360)
-    C.fill(left,.085,.12,.16)
+    C.fill(left,.06,.065,.075)
     self.stepTitle=label(left,8,-6,228,18,{.9,.8,.55}); twoLines(self.stepTitle)
     self.step=label(left,8,-46,228,15,{.67,.76,.82})
+    -- The native ScrollFrame clips long goal text. Footer paging uses the
+    -- content height, so every line remains reachable rather than ellipsized.
+    self.scroll=CreateFrame("ScrollFrame",nil,left)
+    self.scroll:SetPoint("TOPLEFT",6,-68)
+    self.scroll:SetSize(232,190)
+    self.content=CreateFrame("Frame",nil,self.scroll)
+    self.content:SetSize(232,190)
+    self.scroll:SetScrollChild(self.content)
+    self.scroll:EnableMouseWheel(true)
+    self.scroll:SetScript("OnMouseWheel",function(_,d)
+        self.index=math.max(1,math.min(self.pages,self.index+(d>0 and -1 or 1)))
+        C.refresh()
+    end)
     self.rows={}
-    for i=1,4 do
-        local row=CreateFrame("Button",nil,left)
-        row:SetPoint("TOPLEFT",6,-68-(i-1)*47); row:SetSize(232,44)
-        local bg=C.fill(row,.12,.18,.23)
-        local l=label(row,6,-3,220,15); twoLines(l)
-        row:SetScript("OnClick",function()
-            if row.map then self.follow=false; self.selectedMap=row.map; C.refresh() end
-        end)
-        self.rows[i]={row,l,bg}
-    end
-    self.here=label(left,8,-260,228,14,{.6,.87,.61}); twoLines(self.here)
+    self.here=label(left,8,-264,228,14,{.6,.87,.61}); twoLines(self.here)
     local prev=C.button(left,"< Step",108,34,function()
         local e=engine()
         if e and e.Prev then e.Prev(); C.refresh() end
@@ -212,19 +285,56 @@ function guide:build(frame)
     next:SetPoint("BOTTOMRIGHT",-6,6)
     self.stepButtons={prev,next}
     local right=CreateFrame("Frame",nil,frame)
-    right:SetPoint("TOPLEFT",250,0); right:SetSize(326,360)
-    C.fill(right,.085,.12,.16)
-    self.zone=label(right,5,-4,316,18); twoLines(self.zone)
-    local player=C.button(right,"Player",96,33,function() self.follow=true; C.refresh() end)
-    player:SetPoint("TOPLEFT",5,-40)
-    local target=C.button(right,"Objective",116,33,function()
-        self.follow=false; self.selectedMap=nil; C.refresh()
+    self.right=right
+    C.fill(right,.06,.065,.075)
+    self.zone=label(right,6,-4,310,18); twoLines(self.zone)
+    local player=C.button(right,"Player",72,34,function()
+        self.follow=true; self.selectedGoal=nil; self.map:reset(); C.refresh()
     end)
-    target:SetPoint("TOPRIGHT",-5,-40)
-    local holder=CreateFrame("Frame",nil,right)
-    holder:SetPoint("TOPLEFT",4,-78); holder:SetSize(318,246)
-    self.map=C.newMap(holder,318,246)
-    self.legend=label(right,6,-328,314,14,{.67,.76,.82})
+    player:SetPoint("TOPLEFT",5,-38)
+    local target=C.button(right,"Objective",98,34,function()
+        self.follow=false; self.selectedGoal=nil; self.map:reset(); C.refresh()
+    end)
+    target:SetPoint("TOPLEFT",81,-38)
+    local plus=C.button(right,"+",36,34,function() self.map:changeZoom(1.4); C.refresh() end)
+    plus:SetPoint("TOPRIGHT",-5,-38)
+    local minus=C.button(right,"-",36,34,function() self.map:changeZoom(1/1.4); C.refresh() end)
+    minus:SetPoint("TOPRIGHT",-45,-38)
+    self.holder=CreateFrame("Frame",nil,right)
+    self.holder:SetPoint("TOPLEFT",4,-76); self.holder:SetSize(318,244)
+    self.map=C.newMap(self.holder,318,244)
+    self.legend=label(right,6,-331,180,14,{.67,.76,.82})
+    local expand,bg,l=C.button(right,"Expand",78,32,function()
+        self.expanded=not self.expanded
+        self:layout(); C.refresh()
+    end)
+    self.expandLabel=l
+    expand:SetPoint("BOTTOMRIGHT",-5,5)
+    self.splitButton=C.button(right,"Split",60,32,function()
+        self.splitIndex=self.splitIndex%#splits+1
+        self.index=1
+        self:layout(); C.refresh()
+    end)
+    self.splitButton:SetPoint("BOTTOMRIGHT",-87,5)
+    self:layout()
+end
+function guide:row(i)
+    local r=self.rows[i]
+    if r then return r end
+    local row=CreateFrame("Button",nil,self.content)
+    local bg=C.fill(row,.095,.105,.12)
+    local l=label(row,6,-5,220,16)
+    if l.SetWordWrap then l:SetWordWrap(true) end
+    row:SetScript("OnClick",function()
+        if row.goal and row.goal.map then
+            self.follow=false
+            self.selectedGoal=row.goal
+            self.map:reset()
+            C.refresh()
+        end
+    end)
+    r={row,l,bg}; self.rows[i]=r
+    return r
 end
 function guide:refresh()
     local e=engine()
@@ -234,7 +344,8 @@ function guide:refresh()
     if idx~=self.lastStep or g~=self.lastGuide then
         self.index=1
         self.lastStep,self.lastGuide=idx,g
-        self.selectedMap=nil
+        self.selectedGoal=nil
+        if not self.follow then self.map:reset() end
     end
     self.stepTitle:SetText(view and limit(view.title or g.title) or "No active Polestar guide")
     local step=idx and (e.StepNumber and e.StepNumber(idx) or idx)
@@ -244,33 +355,65 @@ function guide:refresh()
     local goals={}
     for _,goal in ipairs(view and view.goals or {}) do
         if not goal.folded and goal.status~="na" then goals[#goals+1]=goal end
+        if #goals>=96 then break end
     end
-    self.pages=math.max(1,math.ceil(#goals/4))
+    local lw=splits[self.splitIndex]
+    local height=0
+    for i,goal in ipairs(goals) do
+        local r=self:row(i)
+        r[1].goal=goal
+        r[1]:Show()
+        r[2]:SetWidth(lw-24)
+        local current=goal.index==view.current
+        -- ASCII prefixes also work with the client's limited game font.
+        local prefix=goal.status=="done" and "[Done] " or current and "> " or "- "
+        local message=prefix..limit(goal.text or goal.t)..(goal.countText and ("  "..C.text(goal.countText)) or "")
+        r[2]:SetText(message)
+        local measured=r[2].GetStringHeight and r[2]:GetStringHeight()
+        local rh=math.max(36,(measured and measured>0 and measured or 18)+12)
+        r[1]:ClearAllPoints()
+        r[1]:SetPoint("TOPLEFT",self.content,"TOPLEFT",0,-height)
+        r[1]:SetSize(lw-12,rh)
+        height=height+rh+4
+        r[2]:SetTextColor(goal.status=="done" and .55 or .92,goal.status=="done" and .8 or .94,.82)
+        r[3]:SetColorTexture(current and .15 or .095,current and .22 or .105,current and .26 or .12,1)
+    end
+    for i=#goals+1,#self.rows do self.rows[i][1]:Hide(); self.rows[i][1].goal=nil end
+    local total=math.max(190,height)
+    self.content:SetSize(lw-12,total)
+    self.pages=self.expanded and 1 or math.max(1,math.ceil(total/190))
     self.index=math.min(self.index,self.pages)
-    for i,r in ipairs(self.rows) do
-        local goal=goals[(self.index-1)*4+i]
-        r[1]:SetShown(goal~=nil)
-        r[1].map=goal and C.number(goal.map)
-        if goal then
-            local current=goal.index==view.current
-            local prefix=goal.status=="done" and "✓ " or current and "▶ " or "• "
-            r[2]:SetText(prefix..limit(goal.text or goal.t)..(goal.countText and ("  "..C.text(goal.countText)) or ""))
-            r[2]:SetTextColor(goal.status=="done" and .55 or .92,goal.status=="done" and .8 or .94,.82)
-            r[3]:SetColorTexture(current and .22 or .12,current and .32 or .18,current and .4 or .23,1)
-        end
-    end
+    self.scroll:SetVerticalScroll(math.min((self.index-1)*190,total-190))
     local here=view and e.GetWhileHereList and e.GetWhileHereList()
     local first=here and here[1]
     self.here:SetText(first and ("While here: "..limit(first.text or first.title)..(#here>1 and (" (+"..(#here-1)..")") or "")) or "")
     local playerMap=C.playerMap()
     local target=ps() and ps().Nav and ps().Nav.GetTarget and ps().Nav.GetTarget()
     local waypoint=not target and view and e.GetWaypoint and e.GetWaypoint()
-    target=target or waypoint
-    local id=self.follow and playerMap or self.selectedMap or (target and C.number(target.map)) or playerMap
+    target=self.selectedGoal or target or waypoint
+    local id=self.follow and playerMap or (target and C.number(target.map)) or playerMap
     local info=id and C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(id)
     self.zone:SetText(info and C.text(info.name,"Map") or C.text(GetZoneText and GetZoneText(),"Map"))
+    self.map:prepare(id)
+    if not self.map.manual then
+        local px,py=C.playerPosition(id)
+        if self.follow and px then
+            self.map:focus(px,py,self.map.zoom,false)
+        elseif not self.follow and target then
+            local x,y=pinPosition(id,target)
+            if inside(x,y) then
+                local zoom=2.5
+                if px then
+                    local extent=math.max(math.abs(x-px),math.abs(y-py))+18
+                    zoom=math.max(1,math.min(3.5,100/extent))
+                    x,y=(x+px)/2,(y+py)/2
+                end
+                self.map:focus(x,y,zoom,false)
+            end
+        end
+    end
     self.map:update(id)
     renderOverlays(self.map,id)
-    self.legend:SetText(self.follow and "Player zone • Polestar route & areas" or "Objective zone • tap Player to follow")
+    self.legend:SetText(string.format("%.1fx %s",self.map.zoom,self.map.manual and "Manual" or self.follow and "Player" or "Goal"))
 end
 C.register("guide","Guide",guide)

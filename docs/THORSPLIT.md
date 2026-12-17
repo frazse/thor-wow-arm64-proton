@@ -238,3 +238,25 @@ copy guides, generate routes or replace Polestar's engine.
   polygon fills. Regions are outlined; long/dense geometry is bounded.
 
 Reference: https://github.com/Polestar-Guides/polestar (0.5.0.3).
+
+## ThorCompanion 0.3 alpha — map and guide usability
+
+- Both map screens have + / - zoom buttons, wheel zoom, and left-button
+  dragging (touch drag through the existing viewer). Map textures, route
+  strokes, and pins are clipped mathematically to the visible map.
+- The standalone Map tab follows the player's zone; Center resets the zoom
+  and resumes following. The Guide tab offers Player (follow) and Objective
+  (frame the active target and player if in the same map) modes. Selecting
+  a located goal focuses that goal. Manual zoom/pan suspends automatic
+  framing; choose Player or Objective to resume it.
+- Expand / Back enlarges the Guide map without changing tabs. Split cycles
+  three guide/map widths. These layout choices are session-local.
+- Goal rows wrap, grow with their text, and scroll using the existing
+  Previous/Next footer or mouse wheel. Nearby suggestions remain a summary.
+- The player marker uses the client's facing value when available and
+  falls back to a square when unavailable or next to a map edge. Guide
+  areas have an approximate translucent band fill, and route strokes and
+  pins are larger. The standalone map also reads Polestar's overlays.
+- This remains an in-game addon using standard frame and map APIs and the
+  installed Polestar's data. No changes were made to ControllerForever,
+  the launcher/viewer or ThorSplit's tested geometry.

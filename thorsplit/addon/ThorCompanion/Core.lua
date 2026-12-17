@@ -13,7 +13,7 @@ function C.text(v, fallback)
     return fallback or ""
 end
 function C.number(v)
-    if C.readable(v) and type(v)=="number" then return v end
+    if C.readable(v) and type(v)=="number" and v==v and v~=math.huge and v~=-math.huge then return v end
 end
 function C.label(parent,size,color)
     local f=parent:CreateFontString(nil,"OVERLAY","GameFontNormal")
@@ -32,13 +32,13 @@ end
 local function button(parent,title,w,h,callback)
     local b=CreateFrame("Button",nil,parent)
     b:SetSize(w,h)
-    local bg=C.fill(b,.13,.19,.24)
+    local bg=C.fill(b,.105,.13,.16)
     local label=C.label(b,18)
     label:SetPoint("CENTER")
     label:SetText(title)
     b:SetScript("OnClick",callback)
-    b:SetScript("OnEnter",function() bg:SetColorTexture(.22,.31,.38,1) end)
-    b:SetScript("OnLeave",function() bg:SetColorTexture(.13,.19,.24,1) end)
+    b:SetScript("OnEnter",function() bg:SetColorTexture(.19,.28,.34,1) end)
+    b:SetScript("OnLeave",function() bg:SetColorTexture(.105,.13,.16,1) end)
     return b,bg,label
 end
 C.button=button
@@ -77,7 +77,7 @@ local function selectPage(id)
     db.page=id
     for name,p in pairs(modules) do
         p.frame:SetShown(name==page)
-        buttons[name][3]:SetTextColor(name==page and .49 or .89,name==page and .84 or .93,name==page and .96 or .96)
+        buttons[name][3]:SetTextColor(name==page and .49 or .89,name==page and .84 or .93,.96)
     end
     refresh()
     return true
@@ -117,7 +117,7 @@ local function build()
     root:SetFrameStrata("MEDIUM")
     root:EnableMouse(true)
     root:Hide()
-    C.fill(root,.045,.065,.09)
+    C.fill(root,.035,.04,.05)
     heading=C.label(root,26,{.49,.84,.96})
     heading:SetPoint("TOPLEFT",16,-14)
     local close=button(root,"Hide",80,36,function() db.enabled=false; root:Hide(); releaseNative() end)
