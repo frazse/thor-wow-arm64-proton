@@ -168,3 +168,32 @@ move them. Protected or forbidden frames are excluded. Outside-parent
 hit testing, addon-specific clipping, and game elements that use physical
 screen coordinates require device testing. A transient unsupported resolution
 temporarily disables the split until the expected dimensions return.
+
+## ThorCompanion 0.1 alpha (experimental)
+
+An independent, opt-in WoW addon that draws its own touchscreen dashboard
+inside ThorSplitBottom. Select v2 and enable both addons at character select,
+then use `/thorcompanion on`. No new native process, game-memory access, data
+export, automation, or changes to ControllerForever are introduced.
+
+- Map: zone, player coordinates and the client-provided first map art layer
+  when available. Map artwork and coordinates depend on the client APIs.
+- Quests: paginated quest titles and objective summaries.
+- Bags: read-only list of occupied slots in backpack and normal bags;
+  ControllerForever still manages inventory actions.
+- Character: basic character details, equipped items and money.
+- Large tabs, Previous/Next buttons, and per-character last selected page.
+- `/thorcompanion off` (or Hide) restores the empty bottom canvas; the
+  preference survives reload. `/thorcompanion map|quests|bags|character`
+  opens an individual page. Legacy and selective modes do not show it.
+
+The dashboard occupies the bottom canvas. For now keep Polestar on the top
+screen or hide the dashboard to access pinned bottom windows. No automatic
+ControllerForever/Polestar reparenting, custom chat, interactive bag actions
+or in-game keyboard has been implemented in this alpha. Do not import the
+legacy bottom-screen Edit Mode layout for this design.
+
+Hardware checks: first test `/thorsplit probe`, then turn the dashboard on.
+Switch each tab by touch, check that controller actions and CF layout still
+work, zone/reload, and ensure the dashboard remains on the bottom.
+Test `/thorsplit off` and `/thorcompanion off` for recovery.

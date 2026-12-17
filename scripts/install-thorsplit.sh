@@ -66,7 +66,9 @@ for game in "$HOME"/.local/share/Steam/steamapps/compatdata/*/pfx/drive_c/"Progr
   [[ -d "$game/Interface" || -d "$game/WTF" || -n "$(compgen -G "$game/Wow*.exe")" ]] || continue
   mkdir -p "$game/Interface/AddOns"
   rm -rf -- "$game/Interface/AddOns/ThorSplit"
-  cp -R "$ROOT/thorsplit/addon/ThorSplit" "$game/Interface/AddOns/"
+  cp -R "$ROOT/thorsplit/addon/ThorSplit" "$game/Interface/AddOns/" || fail "Could not install ThorSplit in $game"
+  mkdir -p "$game/Interface/AddOns/ThorCompanion" || fail "Could not create ThorCompanion folder"
+  cp -R "$ROOT/thorsplit/addon/ThorCompanion/." "$game/Interface/AddOns/ThorCompanion/" || fail "Could not install ThorCompanion in $game"
   echo "Installed in $game"
   found=1
 done
@@ -79,6 +81,7 @@ cat <<EOF
 ThorSplit is ready. The first time in the game:
   * Character select > AddOns: make sure ThorSplit is enabled.
   * Type /thorsplit layout import, then /reload, for ThorSplit's screen layout.
+  * For the experimental companion: /thorsplit mode v2, then /thorcompanion on.
 Recommended: Armada Control > the game's profile > Balanced, and a 40 fps cap in WoW
 (Options > System > Graphics > Advanced > Max Foreground FPS). See docs/THORSPLIT.md.
 To play on one screen again: echo normal > ~/thorsplit/mode

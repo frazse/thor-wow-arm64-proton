@@ -10,6 +10,7 @@ function V.initialize()
     full:SetAllPoints()
     bottom = CreateFrame("Frame", "ThorSplitBottom", UIParent)
     bottom:EnableMouse(false)
+    bottom:Hide()
     return full
 end
 

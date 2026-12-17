@@ -1,0 +1,178 @@
+local addon, C = ...
+local W,H = 600,520
+local root, host, heading, body, buttons, prev, nextButton, counter
+local db, page, elapsed, dirty = nil,nil,0,true
+local modules, order = {}, {}
+local function say(msg) print("|cff80d5eeThorCompanion:|r "..msg) end
+function C.readable(value)
+    return not issecretvalue or not issecretvalue(value)
+end
+function C.text(v, fallback)
+    if C.readable(v) and (type(v)=="string" or type(v)=="number") then return tostring(v) end
+    return fallback or ""
+end
+function C.number(v)
+    if C.readable(v) and type(v)=="number" then return v end
+end
+function C.label(parent,size,color)
+    local f=parent:CreateFontString(nil,"OVERLAY","GameFontNormal")
+    f:SetFont(STANDARD_TEXT_FONT,size)
+    f:SetTextColor(unpack(color or {0.89,0.93,0.96}))
+    f:SetJustifyH("LEFT")
+    f:SetJustifyV("TOP")
+    return f
+end
+function C.fill(parent,r,g,b,a)
+    local t=parent:CreateTexture(nil,"BACKGROUND")
+    t:SetAllPoints(parent)
+    t:SetColorTexture(r,g,b,a or 1)
+    return t
+end
+local function button(parent,title,w,h,callback)
+    local b=CreateFrame("Button",nil,parent)
+    b:SetSize(w,h)
+    local bg=C.fill(b,.13,.19,.24)
+    local label=C.label(b,18)
+    label:SetPoint("CENTER")
+    label:SetText(title)
+    b:SetScript("OnClick",callback)
+    b:SetScript("OnEnter",function() bg:SetColorTexture(.22,.31,.38,1) end)
+    b:SetScript("OnLeave",function() bg:SetColorTexture(.13,.19,.24,1) end)
+    return b,bg,label
+end
+function C.register(id,title,panel)
+    assert(not modules[id], "duplicate panel")
+    modules[id]=panel
+    panel.title=title
+    order[#order+1]=id
+end
+local function refresh()
+    if not root or not root:IsVisible() or not page then return end
+    local panel=modules[page]
+    local ok,err=pcall(panel.refresh,panel)
+    if not ok then
+        panel.frame:Hide()
+        heading:SetText(panel.title.." — data unavailable")
+        if panel.lastError~=tostring(err) then
+            panel.lastError=tostring(err)
+            say(panel.title.." data unavailable; "..panel.lastError)
+        end
+    else
+        panel.frame:Show()
+        heading:SetText(panel.title)
+        panel.lastError=nil
+    end
+    local total=ok and (panel.pages or 1) or 1
+    prev:SetShown(total>1)
+    nextButton:SetShown(total>1)
+    counter:SetText(total>1 and ((panel.index or 1).." / "..total) or "")
+end
+local function selectPage(id)
+    if not modules[id] then return false end
+    page=id
+    db.page=id
+    for name,p in pairs(modules) do
+        p.frame:SetShown(name==page)
+        buttons[name][3]:SetTextColor(name==page and .49 or .89,name==page and .84 or .93,name==page and .96 or .96)
+    end
+    refresh()
+    return true
+end
+local function build()
+    root=CreateFrame("Frame","ThorCompanionDashboard",host)
+    root:SetSize(W,H)
+    root:SetPoint("CENTER",host,"CENTER")
+    root:SetFrameStrata("MEDIUM")
+    root:EnableMouse(true)
+    root:Hide()
+    C.fill(root,.045,.065,.09)
+    heading=C.label(root,26,{.49,.84,.96})
+    heading:SetPoint("TOPLEFT",16,-14)
+    local close=button(root,"Hide",80,36,function() db.enabled=false; root:Hide() end)
+    close:SetPoint("TOPRIGHT",-12,-9)
+    body=CreateFrame("Frame",nil,root)
+    body:SetPoint("TOPLEFT",12,-58)
+    body:SetSize(576,360)
+    buttons={}
+    for i,id in ipairs(order) do
+        local p=modules[id]
+        p.frame=CreateFrame("Frame",nil,body)
+        p.frame:SetAllPoints(body)
+        p:build(p.frame)
+        p.frame:Hide()
+        local w=(W-24-(#order-1)*6)/#order
+        local b,bg,l=button(root,p.title,w,48,function() selectPage(id) end)
+        b:SetPoint("BOTTOMLEFT",12+(i-1)*(w+6),10)
+        buttons[id]={b,bg,l}
+    end
+    local function step(delta)
+        local p=modules[page]
+        p.index=math.max(1,math.min(p.pages or 1,(p.index or 1)+delta))
+        refresh()
+    end
+    prev=button(root,"Previous",110,34,function() step(-1) end)
+    prev:SetPoint("BOTTOMLEFT",12,66)
+    nextButton=button(root,"Next",110,34,function() step(1) end)
+    nextButton:SetPoint("BOTTOMRIGHT",-12,66)
+    counter=C.label(root,17)
+    counter:SetPoint("CENTER",root,"BOTTOM",0,83)
+    body:EnableMouseWheel(true)
+    body:SetScript("OnMouseWheel",function(_,d) step(d>0 and -1 or 1) end)
+    selectPage(modules[db.page] and db.page or order[1])
+end
+local function sync()
+    local candidate=_G.ThorSplitBottom
+    if not db or not db.enabled or not candidate or not candidate:IsVisible() then
+        if root then root:Hide() end
+        return
+    end
+    local w,h=candidate:GetWidth(),candidate:GetHeight()
+    if not w or not h or w<1 or h<1 then
+        if root then root:Hide() end
+        return
+    end
+    host=candidate
+    if not root then build() end
+    local k=math.min(w/W,h/H)
+    if root:GetScale()~=k then root:SetScale(k) end
+    if not root:IsShown() then root:Show(); dirty=true end
+    if dirty then dirty=false; refresh() end
+end
+local events=CreateFrame("Frame")
+events:RegisterEvent("ADDON_LOADED")
+events:RegisterEvent("PLAYER_LOGIN")
+events:RegisterEvent("PLAYER_ENTERING_WORLD")
+for _,e in ipairs({"QUEST_LOG_UPDATE","BAG_UPDATE_DELAYED","PLAYER_EQUIPMENT_CHANGED","PLAYER_LEVEL_UP","ZONE_CHANGED_NEW_AREA","ZONE_CHANGED","PLAYER_MONEY","PLAYER_AVG_ITEM_LEVEL_UPDATE"}) do
+    -- Different client branches may not implement every event.
+    pcall(events.RegisterEvent,events,e)
+end
+events:SetScript("OnEvent",function(_,event,name)
+    if event=="ADDON_LOADED" and name==addon then
+        ThorCompanionDB=ThorCompanionDB or {enabled=false}
+        db=ThorCompanionDB
+    end
+    dirty=true
+end)
+-- Cheap geometry/lifecycle check. Only the visible panel reads data, at most
+-- twice per second for live map coordinates and otherwise on game events.
+events:SetScript("OnUpdate",function(_,dt)
+    elapsed=elapsed+dt
+    if elapsed<.5 then return end
+    elapsed=0
+    if page=="map" and root and root:IsVisible() then dirty=true end
+    sync()
+end)
+SLASH_THORCOMPANION1="/thorcompanion"
+SlashCmdList.THORCOMPANION=function(arg)
+    if not db then return end
+    local cmd=(arg or ""):lower():match("^%s*(%S*)")
+    if cmd=="off" then db.enabled=false; sync()
+    elseif cmd=="on" or cmd=="" then
+        db.enabled=true; dirty=true; sync()
+        if not root or not root:IsVisible() then say("Waiting for the v2 bottom canvas. Use /thorsplit mode v2.") end
+    elseif modules[cmd] then
+        db.enabled=true; dirty=true; sync()
+        db.page=cmd
+        if root then selectPage(cmd) end
+    else say("on | off | map | quests | bags | character") end
+end

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Removes ThorSplit: ~/thorsplit, the ThorSplit addon from WoW's game folders, and the helper
+# Removes ThorSplit: ~/thorsplit, the ThorSplit and ThorCompanion addons from WoW's game folders, and the helper
 # container. The launcher (~/wow-arm64-work/wow-launch) stays and starts the game on one screen.
 set -euo pipefail
 [[ -n "${HOME:-}" && "${HOME#/}" != "$HOME" ]] || { echo "HOME must be an absolute user-home path" >&2; exit 2; }
@@ -9,6 +9,7 @@ targets=()
 [[ -d "$HOME/thorsplit" ]] && targets+=("$HOME/thorsplit")
 for a in "$HOME"/.local/share/Steam/steamapps/compatdata/*/pfx/drive_c/"Program Files (x86)"/"World of Warcraft"/_*_/Interface/AddOns/ThorSplit; do
   targets+=("$a")
+  [[ ! -d "${a%/ThorSplit}/ThorCompanion" ]] || targets+=("${a%/ThorSplit}/ThorCompanion")
 done
 (( ${#targets[@]} )) || { echo "Nothing to remove"; exit 0; }
 printf 'Will remove:\n'; printf '  %s\n' "${targets[@]}"
