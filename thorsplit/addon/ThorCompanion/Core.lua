@@ -19,7 +19,7 @@ function C.number(v)
 end
 function C.label(parent,size,color)
     local f=parent:CreateFontString(nil,"OVERLAY","GameFontNormal")
-    f:SetFont(STANDARD_TEXT_FONT,size)
+    f:SetFont(STANDARD_TEXT_FONT,size,"")
     f:SetTextColor(unpack(color or {0.89,0.93,0.96}))
     f:SetJustifyH("LEFT")
     f:SetJustifyV("TOP")
@@ -69,7 +69,7 @@ local function refresh()
         end
     else
         panel.frame:Show()
-        heading:SetFont(STANDARD_TEXT_FONT,panel.headingSize or 26)
+        heading:SetFont(STANDARD_TEXT_FONT,panel.headingSize or 26,"")
         heading:SetText(panel.displayTitle or panel.tabTitle)
         panel.lastError=nil
     end

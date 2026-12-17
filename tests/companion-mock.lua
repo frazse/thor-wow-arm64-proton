@@ -35,12 +35,18 @@ local function new(parent)
             "SetText expects text or a number, got "..type(s))
         self.text=s
     end
-    for _,k in ipairs({"SetFrameStrata","EnableMouse","EnableMouseWheel","SetColorTexture","SetFont","SetTextColor","SetJustifyH","SetJustifyV","SetTexture","RegisterEvent"}) do f[k]=function() end end
+    for _,k in ipairs({"SetFrameStrata","EnableMouse","EnableMouseWheel","SetColorTexture","SetTextColor","SetJustifyH","SetJustifyV","SetTexture","RegisterEvent"}) do f[k]=function() end end
     function f:SetTexture(file) self.file=file end
     function f:SetDrawLayer(layer,sub) self.drawLayer,self.sublevel=layer,sub end
     function f:SetTexCoord(a,b,c,d)
         assert(a>=-1e-8 and b<=1+1e-8 and c>=-1e-8 and d<=1+1e-8)
         self.texCoord={a,b,c,d}
+    end
+    function f:SetFont(path,size,flags)
+        assert(type(path)=="string" and type(size)=="number" and type(flags)=="string",
+            "SetFont requires font path, height and flags")
+        self.font={path,size,flags}
+        return true
     end
     function f:CreateTexture() return new(self) end
     function f:CreateLine()
