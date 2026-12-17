@@ -10,6 +10,14 @@ local function new(parent)
     function f:GetWidth() return self.w end
     function f:GetHeight() return self.h end
     function f:SetWidth(w) self.w=w end
+    function f:GetParent() return self.parent end
+    function f:SetParent(p) self.parent=p end
+    function f:GetNumPoints() return self.point and 1 or 0 end
+    function f:GetPoint() return unpack(self.point or {}) end
+    function f:GetFrameStrata() return self.strata or "MEDIUM" end
+    function f:SetFrameStrata(v) self.strata=v end
+    function f:GetFrameLevel() return self.level or 1 end
+    function f:SetFrameLevel(v) self.level=v end
     function f:SetScale(s) self.scale=s end
     function f:GetScale() return self.scale end
     function f:GetEffectiveScale() return self.scale end
@@ -145,12 +153,28 @@ Polestar={
     },
 }
 C_Map.GetMapInfo=function() return {name="Test map"} end
+local hp,power,powerType=80,60,"ENERGY"
+UnitHealth=function() return hp end
+UnitHealthMax=function() return 100 end
+UnitPowerType=function() return 3,powerType end
+UnitPower=function() return power end
+UnitPowerMax=function() return 100 end
+GetTime=function() return 1 end
+local casting=false
+UnitCastingInfo=function() if casting then return "Test cast",nil,nil,0,2000 end end
+local nativeParent=new()
+local cfPicture=CreateFrame("Frame","ControllerForeverPadDisplay",nativeParent)
+cfPicture:SetPoint("TOPLEFT",nativeParent,"TOPLEFT",5,-5)
+local compact,cfLayout=false,"cross"
+ControllerForever={PadDisplay={layout=function() return cfLayout end,setLayout=function(v) cfLayout=v end,rowRect={-200,200,-50,50}},
+    RowBar={compact=function() return compact end,setCompact=function(v) compact=v end}}
 local ns={}
 assert(loadfile("thorsplit/addon/ThorCompanion/Core.lua"))("ThorCompanion",ns)
 local events=frames[#frames]
 assert(loadfile("thorsplit/addon/ThorCompanion/Panels.lua"))("ThorCompanion",ns)
 assert(loadfile("thorsplit/addon/ThorCompanion/Inventory.lua"))("ThorCompanion",ns)
 assert(loadfile("thorsplit/addon/ThorCompanion/Guide.lua"))("ThorCompanion",ns)
+assert(loadfile("thorsplit/addon/ThorCompanion/Home.lua"))("ThorCompanion",ns)
 events.scripts.OnEvent(events,"ADDON_LOADED","ThorCompanion")
 local function tick() events.scripts.OnUpdate(events,.5) end
 local cmd=SlashCmdList.THORCOMPANION
@@ -166,6 +190,37 @@ local function visibleText(s)
     end
     return false
 end
+assert(ThorCompanionDB.page=="home" and visibleText("Health  80 / 100") and visibleText("Energy  60 / 100"))
+assert(visibleText("Find the target"))
+local function homeTap(t)
+    for _,f in ipairs(frames) do
+        if f:IsVisible() and f.text==t and f.parent.scripts.OnClick then f.parent.scripts.OnClick(); return end
+    end
+    error("No Home button "..t)
+end
+homeTap("Dock CF")
+tick()
+assert(compact and cfLayout=="row" and cfPicture:GetParent()~=nativeParent and cfPicture:IsVisible())
+powerType="MANA"; power=40; casting=true
+tick()
+assert(visibleText("Mana  40 / 100") and visibleText("Test cast"))
+cmd("map")
+assert(not cfPicture:IsVisible())
+cmd("home")
+assert(cfPicture:IsVisible())
+inCombat=true
+homeTap("Undock CF")
+assert(cfPicture:GetParent()~=nativeParent and ThorCompanionDB.dockCF)
+inCombat=false
+homeTap("Undock CF")
+assert(cfPicture:GetParent()==nativeParent and cfPicture.point[1]=="TOPLEFT" and cfPicture:IsVisible())
+cfPicture.IsProtected=function() return true end
+homeTap("Dock CF")
+tick()
+assert(cfPicture:GetParent()==nativeParent)
+homeTap("Undock CF")
+cfPicture.IsProtected=nil
+cmd("map")
 assert(visibleText("Test zone"))
 assert(visibleText("40.0, 60.0"))
 local function texture(file)
@@ -291,9 +346,9 @@ events.scripts.OnEvent(events,"PLAYER_REGEN_ENABLED")
 tick()
 tap("Game / CF bags")
 assert(bagsOpened)
-tap("Gear")
+tap("Gear 1")
 assert(visibleText("Equipment  (1)") and visibleText("1 shown"))
-tap("Usable")
+tap("Usable 2")
 assert(visibleText("Consumables  (2)") and visibleText("2 shown"))
 -- Stale selections must never perform a move on a changed bag slot.
 tapSlot("0:3")
@@ -312,11 +367,28 @@ for _,f in ipairs(frames) do
     end
 end
 -- Every slot is in the continuous scroll canvas, not on separate pages.
-tap("All")
+tap("All 4")
 bagCapacity=64
 events.scripts.OnEvent(events,"BAG_UPDATE_DELAYED")
 tick()
 assert(visibleText("64 shown") and visibleText("Empty slots  (61)"))
+-- Class unavailable in Instant: fall back to type names/full info.
+local getInstant=C_Item.GetItemInfoInstant
+bagSlots["0:6"]={itemID=3,hyperlink="|h[Herb]|h",stackCount=1,quality=1,iconFileID=1003}
+bagSlots["0:7"]={itemID=4,hyperlink="|h[Quest token]|h",stackCount=1,quality=1,iconFileID=1004}
+C_Item.GetItemInfoInstant=function(id)
+    if id==3 then return id,"Trade Goods","Herb","",1003 end
+    if id==4 then return id,"Miscellaneous","","",1004 end
+    return getInstant(id)
+end
+C_Container.GetContainerItemQuestInfo=function(b,s) if s==7 then return {isQuestItem=true} end end
+events.scripts.OnEvent(events,"BAG_UPDATE_DELAYED"); tick()
+assert(visibleText("Trade 1") and visibleText("Quest 1"))
+tap("Trade 1"); assert(visibleText("Trade goods  (1)") and visibleText("1 shown"))
+tap("Quest 1"); assert(visibleText("Quest items  (1)") and visibleText("1 shown"))
+tap("Junk 0"); assert(visibleText("No matching items"))
+tap("All 64")
+
 assert(not visibleText("Previous") and not visibleText("Next"))
 local function slotFrame(key)
     for _,f in ipairs(frames) do
@@ -337,7 +409,10 @@ local function swipe(f,dy)
     f.scripts.OnClick(f,"LeftButton")
 end
 swipe(slot,100)
-assert(scroll.scrollOffset>0 and not held)
+assert(scroll.scrollOffset>=150 and not held)
+local swipeEnd=scroll.scrollOffset
+scroll.scripts.OnUpdate(scroll,.016)
+assert(scroll.scrollOffset>swipeEnd,"flick did not coast")
 slot.scripts.OnMouseWheel(slot,100)
 assert(scroll.scrollOffset==0)
 -- Reset selection before checking a tap and intentional placement.
@@ -401,4 +476,4 @@ assert(l==0 and t==0)
 m:reset();m:update(1)
 l,t,span=m:bounds()
 assert(l==0 and t==0 and span==100)
-io.write("PASS: companion lifecycle, Guide toggle, long text paging, zoom/crop/pan, directional marker, split/expand, inventory/character and ControllerForever isolation\n")
+io.write("PASS: companion lifecycle, Guide toggle, long text paging, zoom/crop/pan, directional marker, split/expand, inventory flick/filter, Home resources/cast, and safe ControllerForever visual dock/restore\n")

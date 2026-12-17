@@ -49,7 +49,8 @@ function C.register(id,title,panel)
     modules[id]=panel
     assert(type(title)=="string", "panel title must be text")
     panel.tabTitle=title
-    if id=="guide" then table.insert(order,2,id)
+    if id=="home" then table.insert(order,1,id)
+    elseif id=="guide" then table.insert(order,2,id)
     elseif id=="bags" then
         local pos=#order+1
         for i,name in ipairs(order) do if name=="character" then pos=i; break end end
@@ -90,6 +91,7 @@ local function selectPage(id)
     refresh()
     return true
 end
+C.selectPage=selectPage
 -- Hide only the live guide frame, not Polestar's engine, arrow or settings.
 -- Do not change third-party SavedVariables, reparent or move its frames.
 local function canChange(f)
@@ -176,12 +178,14 @@ local function sync()
     local candidate=_G.ThorSplitBottom
     if not db or not db.enabled or not candidate or not candidate:IsVisible() then
         if root then root:Hide() end
+        if C.syncControllerDock then C.syncControllerDock(false) end
         releaseNative()
         return
     end
     local w,h=candidate:GetWidth(),candidate:GetHeight()
     if not w or not h or w<1 or h<1 then
         if root then root:Hide() end
+        if C.syncControllerDock then C.syncControllerDock(false) end
         releaseNative()
         return
     end
@@ -192,6 +196,7 @@ local function sync()
     if not root:IsShown() then root:Show(); dirty=true end
     if dirty then dirty=false; refresh() end
     updateNative()
+    if C.syncControllerDock then C.syncControllerDock(true) end
 end
 local events=CreateFrame("Frame")
 events:RegisterEvent("ADDON_LOADED")
@@ -205,6 +210,7 @@ events:SetScript("OnEvent",function(_,event,name)
     if event=="ADDON_LOADED" and name==addon then
         ThorCompanionDB=ThorCompanionDB or {enabled=false}
         db=ThorCompanionDB
+        C.db=db
     end
     if event=="MAP_EXPLORATION_UPDATED" then
         C.explorationRevision=C.explorationRevision+1
@@ -220,6 +226,7 @@ events:SetScript("OnUpdate",function(_,dt)
         if liveElapsed>=1/30 then
             local interval=liveElapsed
             liveElapsed=liveElapsed%(1/30)
+            if C.syncControllerDock and root and root:IsVisible() then C.syncControllerDock(true) end
             local p=modules[page]
             if root and root:IsVisible() and p and p.live and p.frame:IsVisible() then
                 local ok=pcall(p.live,p,interval)
@@ -230,7 +237,7 @@ events:SetScript("OnUpdate",function(_,dt)
     end
     elapsed=0
     liveElapsed=0
-    if (page=="map" or page=="guide") and root and root:IsVisible() then dirty=true end
+    if (page=="map" or page=="guide" or page=="home") and root and root:IsVisible() then dirty=true end
     sync()
 end)
 SLASH_THORCOMPANION1="/thorcompanion"
@@ -245,5 +252,5 @@ SlashCmdList.THORCOMPANION=function(arg)
         db.enabled=true; dirty=true; sync()
         db.page=cmd
         if root then selectPage(cmd) end
-    else say("on | off | map | guide | quests | bags | character") end
+    else say("on | off | home | map | guide | quests | bags | character") end
 end

@@ -302,3 +302,27 @@ textures, base artwork is retained. Mouseover-only overlays are omitted.
   ControllerForever files, bindings or settings are modified.
 - Inventory filters use the client's item type IDs and may not recognize
   every custom Forever item. This is a backpack/normal bag inventory only.
+
+## ThorCompanion 0.5 alpha.1 — Home and touch inventory
+
+- Home is the initial tab for new settings. Existing characters can tap Home
+  or use /thorcompanion home. Health, active class power, cast/channel progress
+  and a thin XP bar are read from the game. The lower section shows the active
+  Polestar objective and a zoomed, following zone-map preview (not a clone of
+  the native minimap). Tap the preview to open Map or Open Guide for the guide.
+- Dock CF is an explicit opt-in, outside combat. It selects ControllerForever's
+  Trigger Bar / Compact Bar and second-row options through CF's own functions,
+  then fits its ordinary ControllerForeverPadDisplay picture holder into Home.
+  It never relocates secure action buttons or installs new bindings. The
+  picture is hidden by the Home panel when another tab is selected, while
+  the game's existing input paths remain unchanged. Actual CF layout and
+  shoulder-button placement depend on the installed version and settings.
+  Undock CF or /thorcompanion off restores the picture holder's native
+  placement (deferred until combat ends if needed). The chosen CF compact
+  settings remain in ControllerForever. This integration is experimental.
+- Swipe scrolling has increased travel and bounded flick momentum. Wheel and
+  new touch gestures interrupt momentum; a swiped slot cannot be clicked.
+  Category chips show matching counts and a zero-result message. Quest flags
+  take precedence over item class, and full item data/type-name fallbacks
+  cover some clients where instant class IDs are absent. Unknown custom items
+  still appear in Other, never disappearing from All.

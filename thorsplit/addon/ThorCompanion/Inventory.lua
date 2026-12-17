@@ -8,6 +8,8 @@ local sections={[2]="Equipment",[3]="Consumables",[4]="Quest items",[5]="Trade g
 local tagColors={[2]={.52,.72,.95},[3]={.64,.86,.48},[4]={1,.78,.34},[5]={.79,.66,.92},[6]={.68,.7,.74},[7]={.71,.78,.83},[8]={.5,.55,.6}}
 local sorts={"Sections","Name","Quality","Bag"}
 local VIEW_HEIGHT=228
+local SWIPE_GAIN=1.65
+local typeCache={}
 local function clamp(v,low,high) return math.max(low,math.min(high,v)) end
 local fallbackColors={
     [0]={.55,.55,.55},[1]={.86,.86,.86},[2]={.2,.8,.25},
@@ -31,23 +33,57 @@ local function readSlot(bag,slot)
     o.locked=item.isLocked
     o.occupied=true
     o.name=o.link:match("|h%[(.-)%]|h") or ("Item "..C.text(o.id,"?"))
-    local instant=C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
-    if instant and o.id then
-        local ok,_,kind,sub,equip,icon,class=pcall(instant,o.id)
-        if ok then
-            o.kind,o.sub,o.equip,o.class=C.text(kind),C.text(sub),C.text(equip),C.number(class)
-            o.icon=o.icon or icon
+    -- The link/ID can arrive before the item cache. Avoid permanently caching
+    -- an unresolved type; use the full API as a fallback on older clients.
+    local meta=o.id and typeCache[o.id]
+    if not meta and o.id then
+        local instant=C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
+        local ok,_,kind,sub,equip,icon,class
+        if instant then ok,_,kind,sub,equip,icon,class=pcall(instant,o.id) end
+        meta={kind=ok and C.text(kind) or "",sub=ok and C.text(sub) or "",
+              equip=ok and C.text(equip) or "",class=ok and C.number(class) or nil,icon=ok and icon or nil}
+        if meta.class==nil then
+            local full=C_Item and C_Item.GetItemInfo or GetItemInfo
+            if full then
+                local good,name,_,_,_,_,k,s,_,e,i,_,c=pcall(full,o.id)
+                if good then
+                    meta.name=C.text(name); meta.class=C.number(c)
+                    if meta.kind=="" then meta.kind=C.text(k) end
+                    if meta.sub=="" then meta.sub=C.text(s) end
+                    if meta.equip=="" then meta.equip=C.text(e) end
+                    meta.icon=meta.icon or i
+                end
+            end
+        end
+        if meta.class~=nil then typeCache[o.id]=meta end
+    end
+    if meta then
+        o.kind,o.sub,o.equip,o.class=meta.kind,meta.sub,meta.equip,meta.class
+        o.icon=o.icon or meta.icon
+        if o.link=="" and meta.name and meta.name~="" then o.name=meta.name end
+    end
+    local quest=api.GetContainerItemQuestInfo
+    if quest then
+        local ok,q,id=pcall(quest,bag,slot)
+        if ok and C.readable(q) then
+            if type(q)=="table" then
+                o.quest=C.readable(q.isQuestItem) and q.isQuestItem==true
+                o.quest=o.quest or (C.number(q.questID) or 0)>0
+            else o.quest=q==true or (C.number(id) or 0)>0 end
         end
     end
     return o
 end
 local function category(o)
     if not o.occupied then return 8 end
+    local kind=(o.kind or ""):lower()
+    if o.quest or o.class==12 or kind:find("quest",1,true) then return 4 end
     if o.quality==0 then return 6 end
-    if o.class==2 or o.class==4 or (o.equip and o.equip~="") then return 2 end
-    if o.class==0 then return 3 end
-    if o.class==12 then return 4 end
-    if o.class==7 then return 5 end
+    if o.class==1 or o.class==2 or o.class==4 or (o.equip and o.equip~="") or kind=="weapon" or kind=="armor" or kind=="armour" or kind=="container" then return 2 end
+    if o.class==0 or kind:find("consum",1,true) then return 3 end
+    if o.class==3 or o.class==5 or o.class==7 or o.class==8 or o.class==9
+        or kind:find("trade",1,true) or kind=="reagent" or kind=="recipe" or kind=="gem"
+        or kind=="item enhancement" then return 5 end
     return 7
 end
 local function combat() return InCombatLockdown and InCombatLockdown() end
@@ -80,6 +116,7 @@ local function useSlot(self,split)
     else ok=pcall(fn,o.bag,o.slot) end
     self.carrying=ok and not not cursorItem()
     self.message=self.carrying and "Tap a destination slot, or Cancel." or "No item picked up."
+    self:stopScroll()
     if self.carrying then self.filter=1; self.query=""; self.offset=0; self.search:SetText("") end
     C.refresh()
 end
@@ -123,7 +160,9 @@ local function control(parent,title,w,h,x,y,fn)
 end
 function inv:setOffset(y)
     self.offset=clamp(y,0,math.max(0,(self.contentHeight or 0)-VIEW_HEIGHT))
-    self.scroll:SetVerticalScroll(self.offset)
+    if self.appliedOffset~=self.offset then
+        self.scroll:SetVerticalScroll(self.offset); self.appliedOffset=self.offset
+    end
     if self.scrollThumb then
         local total=math.max(VIEW_HEIGHT,self.contentHeight or 0)
         local thumb=math.max(24,VIEW_HEIGHT*VIEW_HEIGHT/total)
@@ -138,15 +177,16 @@ end
 function inv:startDrag(owner,button)
     if button~="LeftButton" or not GetCursorPosition then return end
     local x,y=GetCursorPosition()
-    self.drag={owner=owner,x=x,y=y,offset=self.offset,slot=owner.slotData and owner.slotData.key,moved=false}
+    self.velocity=0
+    self.drag={owner=owner,x=x,y=y,lastY=y,offset=self.offset,slot=owner.slotData and owner.slotData.key,moved=false,velocity=0}
     owner.suppressTap=false
     owner.downSlot=self.drag.slot
-    self.scroll:SetScript("OnUpdate",function()
+    self.scroll:SetScript("OnUpdate",function(_,dt)
         if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then self:endDrag(); return end
-        self:updateDrag()
+        self:updateDrag(dt)
     end)
 end
-function inv:updateDrag()
+function inv:updateDrag(dt)
     local d=self.drag
     if not d or not GetCursorPosition then return end
     local x,y=GetCursorPosition()
@@ -156,18 +196,37 @@ function inv:updateDrag()
     if math.abs(dy)>7 or math.abs(x-d.x)/scale>7 then d.moved=true end
     if d.moved then
         d.owner.suppressTap=true
-        self:setOffset(d.offset+dy)
+        self:setOffset(d.offset+dy*SWIPE_GAIN)
+        if dt and dt>0 then
+            local speed=clamp((y-d.lastY)/scale*SWIPE_GAIN/dt,-1800,1800)
+            d.velocity=d.velocity*.55+speed*.45
+        end
     end
+    d.lastY=y
+end
+function inv:stopScroll()
+    self.drag=nil; self.velocity=0
+    self.scroll:SetScript("OnUpdate",nil)
 end
 function inv:endDrag()
+    local d=self.drag
+    if not d then return end
     self:updateDrag()
     self.drag=nil
-    self.scroll:SetScript("OnUpdate",nil)
+    self.velocity=d.moved and d.velocity or 0
+    if math.abs(self.velocity)<60 then self:stopScroll(); return end
+    self.scroll:SetScript("OnUpdate",function(_,dt)
+        dt=math.min(dt,.05)
+        local old=self.offset
+        self:setOffset(old+self.velocity*dt)
+        self.velocity=self.velocity*math.exp(-7*dt)
+        if self.offset==old or math.abs(self.velocity)<25 then self:stopScroll() end
+    end)
 end
 function inv:bindDrag(frame)
     frame:EnableMouse(true)
     frame:EnableMouseWheel(true)
-    frame:SetScript("OnMouseWheel",function(_,d) self:setOffset(self.offset-d*116) end)
+    frame:SetScript("OnMouseWheel",function(_,d) self:stopScroll(); self:setOffset(self.offset-d*174) end)
     frame:SetScript("OnMouseDown",function(f,b) self:startDrag(f,b) end)
     frame:SetScript("OnMouseUp",function() self:endDrag() end)
 end
@@ -220,13 +279,13 @@ function inv:build(frame)
     self.search:SetScript("OnEditFocusGained",function() self.searchHint:Hide() end)
     self.search:SetScript("OnEditFocusLost",function() self.searchHint:SetShown(self.query=="") end)
     self.search:SetScript("OnTextChanged",function(f)
-        self.query=C.text(f:GetText()):lower(); self.offset=0
+        self.query=C.text(f:GetText()):lower(); self.offset=0; if self.scroll then self:stopScroll() end
         self.searchHint:SetShown(self.query=="" and not (f.HasFocus and f:HasFocus()))
         C.refresh()
     end)
     local _,sort=control(frame,"Sections",102,30,255,-24,function()
         if self.carrying then return end
-        self.sort=self.sort%#sorts+1; self.offset=0; C.refresh()
+        self.sort=self.sort%#sorts+1; self.offset=0; self:stopScroll(); C.refresh()
     end)
     self.sortLabel=sort
     self.tags={}
@@ -234,7 +293,7 @@ function inv:build(frame)
         local id=i
         local b,bg,l=C.button(frame,name,84,29,function()
             if self.carrying then return end
-            self.filter=id; self.offset=0; C.refresh()
+            self.filter=id; self.offset=0; self:stopScroll(); C.refresh()
         end)
         b:SetPoint("TOPLEFT",(i-1)%4*89,-60-math.floor((i-1)/4)*33)
         l:SetFont(STANDARD_TEXT_FONT,15,"")
@@ -249,7 +308,7 @@ function inv:build(frame)
     self.content=CreateFrame("Frame",nil,self.scroll); self.content:SetSize(350,VIEW_HEIGHT)
     self.scroll:SetScrollChild(self.content)
     self:bindDrag(self.scroll); self:bindDrag(self.content)
-    self.scroll:SetScript("OnHide",function() self:endDrag() end)
+    self.scroll:SetScript("OnHide",function() self:stopScroll() end)
     self.scrollTrack=box(frame,352,-127,5,VIEW_HEIGHT)
     self.scrollThumb=self.scrollTrack:CreateTexture(nil,"OVERLAY")
     self.scrollThumb:SetColorTexture(.46,.79,.87,.85)
@@ -302,6 +361,7 @@ local function getTooltip(o)
 end
 function inv:refresh()
     local items,byKey,total,used={}, {},0,0
+    local totals={0,0,0,0,0,0,0,0}
     local api=C_Container
     if not (api and api.GetContainerNumSlots and api.GetContainerItemInfo) then
         self.summary:SetText("Bags unavailable"); return
@@ -313,8 +373,10 @@ function inv:refresh()
             local o=readSlot(bag,slot)
             total=total+1; if o.occupied then used=used+1 end
             byKey[o.key]=o
-            if self.carrying or ((self.filter==1 or category(o)==self.filter)
-                and (self.query=="" or (o.name and o.name:lower():find(self.query,1,true)))) then items[#items+1]=o end
+            local cat=category(o)
+            local matches=self.query=="" or (o.name and o.name:lower():find(self.query,1,true))
+            if matches then totals[1]=totals[1]+1; totals[cat]=totals[cat]+1 end
+            if self.carrying or (matches and (self.filter==1 or cat==self.filter)) then items[#items+1]=o end
         end
     end
     local byBag=self.carrying or self.sort==4
@@ -330,6 +392,8 @@ function inv:refresh()
     self.sortLabel:SetText(self.carrying and "Bag" or sorts[self.sort])
     for i,t in ipairs(self.tags) do
         local r,g,b=unpack(tagColors[i] or {.49,.84,.96})
+        t.label:SetText(filters[i].." "..totals[i])
+        if totals[i]==0 and self.filter~=i then r,g,b=.45,.49,.53 end
         t.label:SetTextColor(r,g,b)
         t.bg:SetColorTexture(self.filter==i and .23 or .105,self.filter==i and .29 or .13,self.filter==i and .33 or .16,1)
     end
@@ -368,7 +432,9 @@ function inv:refresh()
     for i=#items+1,#self.slots do self.slots[i].button:Hide(); self.slots[i].button.slotData=nil end
     for i=header+1,#self.headers do self.headers[i]:Hide() end
     self.contentHeight=math.max(VIEW_HEIGHT,y)
+    if #items==0 then self:section(1,"No matching items",0) end
     self.content:SetSize(350,self.contentHeight)
+    self.appliedOffset=nil
     if self.scroll.UpdateScrollChildRect then self.scroll:UpdateScrollChildRect() end
     self:setOffset(self.offset)
     local o=self.selected
