@@ -187,10 +187,10 @@ export, automation, or changes to ControllerForever are introduced.
   preference survives reload. `/thorcompanion map|quests|bags|character`
   opens an individual page. Legacy and selective modes do not show it.
 
-The dashboard occupies the bottom canvas. For now keep Polestar on the top
-screen or hide the dashboard to access pinned bottom windows. No automatic
-ControllerForever/Polestar reparenting, custom chat, interactive bag actions
-or in-game keyboard has been implemented in this alpha. Do not import the
+The dashboard occupies the bottom canvas. Keep other pinned windows outside
+it. No automatic ControllerForever/Polestar reparenting, custom chat,
+interactive bag actions or in-game keyboard was implemented in 0.1.
+See the 0.2 notes for the new Guide tab. Do not import the
 legacy bottom-screen Edit Mode layout for this design.
 
 Hardware checks: first test `/thorsplit probe`, then turn the dashboard on.
@@ -207,3 +207,34 @@ rather than the measuring frame, and both bottom-canvas anchors use
 UIParent's hierarchy. The old failure could leave the viewer in its
 unsplit preview. If the split still fails, report `/thorsplit status`
 and any layout error printed in chat.
+
+## ThorCompanion 0.2 alpha — Polestar Guide tab
+
+The standalone Map tab remains available. The new Guide tab uses the left
+side for the active Polestar step, goal status/counters, nearby suggestions
+and step navigation, and the right side for map artwork, live player
+position, Polestar objective/route/spawn/nearby pins and area outlines.
+It reads the installed Polestar engine and navigation layers; it does not
+copy guides, generate routes or replace Polestar's engine.
+
+- `/thorcompanion guide` or tap Guide. The Player button follows your zone;
+  Objective selects the navigation target's map. Tapping a located goal
+  selects that goal's map without changing the engine's active objective.
+- Previous/Next below the left pane changes the Polestar step you are viewing;
+  the dashboard footer pages through the current step's goals.
+- When a compatible Polestar guide is active, ThorCompanion hides only
+  PolestarGuideFrame by default. **Show PS** / **Hide PS**, in the dashboard's
+  upper-right corner, toggles it in its existing location. The native
+  frame's previous visibility is restored when the companion is disabled
+  or the bottom canvas disappears. No saved Polestar settings are changed.
+  Visibility changes wait until out of combat.
+- The integration targets Polestar 0.5.0.3's existing Lua interfaces. It
+  depends on what that installed version exposes and its map-layer settings.
+  If Polestar has no guide open or the integration fails, the original
+  guide is not suppressed. If route layers vanish while the native guide
+  is hidden, disable Polestar's hide-pins-with-guide setting.
+- This is not a full replacement for Polestar's map: it does not yet include
+  map zoom/pan, every optional map overlay, interactive map pins or shaded
+  polygon fills. Regions are outlined; long/dense geometry is bounded.
+
+Reference: https://github.com/Polestar-Guides/polestar (0.5.0.3).

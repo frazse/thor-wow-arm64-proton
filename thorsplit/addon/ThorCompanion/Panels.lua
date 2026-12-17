@@ -36,27 +36,29 @@ local function list(id,title,collect)
     C.register(id,title,p)
 end
 
-local map={tiles={}}
-function map:build(frame)
-    self.zone=textAt(frame,20,6,-2,564)
-    self.coords=textAt(frame,16,6,-30,564,{.66,.74,.80})
-    self.art=CreateFrame("Frame",nil,frame)
-    self.art:SetPoint("TOP",frame,"TOP",0,-64)
-    self.art:SetSize(564,290)
+-- Shared map renderer: both tabs own their own artwork and player marker.
+local map={}
+function C.newMap(parent,maxW,maxH)
+    local self=setmetatable({tiles={},maxW=maxW,maxH=maxH},{__index=map})
+    self.art=CreateFrame("Frame",nil,parent)
+    self.art:SetPoint("CENTER",parent,"CENTER")
+    self.art:SetSize(maxW,maxH)
     C.fill(self.art,.085,.12,.16)
-    self.note=C.label(self.art,18)
+    self.note=C.label(self.art,15)
     self.note:SetPoint("CENTER")
-    self.marker=self.art:CreateTexture(nil,"OVERLAY")
+    self.note:SetText("Map unavailable")
+    self.marker=self.art:CreateTexture(nil,"OVERLAY",nil,7)
     self.marker:SetColorTexture(.3,.88,1,1)
     self.marker:SetSize(9,9)
     self.marker:Hide()
+    return self
 end
 function map:draw(id)
     for _,tile in ipairs(self.tiles) do tile:Hide() end
     self.marker:Hide()
     self.drawn=false
     self.note:SetText("Map artwork unavailable")
-    if not id or not C_Map.GetMapArtLayers or not C_Map.GetMapArtLayerTextures then return end
+    if not id or not C_Map or not C_Map.GetMapArtLayers or not C_Map.GetMapArtLayerTextures then return end
     local layers=C_Map.GetMapArtLayers(id)
     local layer=layers and layers[1]
     if not layer then return end
@@ -66,7 +68,7 @@ function map:draw(id)
     if cols*rows>64 then return end
     local files=C_Map.GetMapArtLayerTextures(id,1)
     if not files or #files<cols*rows then return end
-    local k=math.min(564/w,290/h)
+    local k=math.min(self.maxW/w,self.maxH/h)
     self.art:SetSize(w*k,h*k)
     for y=0,rows-1 do
         for x=0,cols-1 do
@@ -85,9 +87,7 @@ function map:draw(id)
     self.note:SetText("")
     self.drawn=true
 end
-function map:refresh()
-    local id=C_Map and C_Map.GetBestMapForUnit and C.number(C_Map.GetBestMapForUnit("player"))
-    self.zone:SetText(C.text(GetZoneText and GetZoneText(),"Unknown zone"))
+function map:update(id)
     if id~=self.lastID or not self.attempted then
         self.lastID=id
         self.attempted=false
@@ -100,18 +100,33 @@ function map:refresh()
         local x,y=pos:GetXY()
         x,y=C.number(x),C.number(y)
         if x and y and x>=0 and x<=1 and y>=0 and y<=1 then
-            self.coords:SetText(string.format("Player position: %.1f, %.1f",x*100,y*100))
             if self.drawn then
                 self.marker:ClearAllPoints()
                 self.marker:SetPoint("CENTER",self.art,"TOPLEFT",x*self.art:GetWidth(),-y*self.art:GetHeight())
                 self.marker:Show()
             end
-            return
+            return x*100,y*100
         end
     end
-    self.coords:SetText("Player position unavailable")
 end
-C.register("map","Map",map)
+function C.playerMap()
+    return C_Map and C_Map.GetBestMapForUnit and C.number(C_Map.GetBestMapForUnit("player"))
+end
+local mapPage={}
+function mapPage:build(frame)
+    self.zone=textAt(frame,20,6,-2,564)
+    self.coords=textAt(frame,16,6,-30,564,{.66,.74,.80})
+    local holder=CreateFrame("Frame",nil,frame)
+    holder:SetPoint("TOPLEFT",6,-64)
+    holder:SetSize(564,290)
+    self.map=C.newMap(holder,564,290)
+end
+function mapPage:refresh()
+    self.zone:SetText(C.text(GetZoneText and GetZoneText(),"Unknown zone"))
+    local x,y=self.map:update(C.playerMap())
+    self.coords:SetText(x and string.format("Player position: %.1f, %.1f",x,y) or "Player position unavailable")
+end
+C.register("map","Map",mapPage)
 
 list("quests","Quests",function()
     local items={}

@@ -24,6 +24,14 @@ local function new(parent)
     function f:SetText(s) self.text=s end
     for _,k in ipairs({"SetFrameStrata","EnableMouse","EnableMouseWheel","SetColorTexture","SetFont","SetTextColor","SetJustifyH","SetJustifyV","SetTexture","SetTexCoord","RegisterEvent"}) do f[k]=function() end end
     function f:CreateTexture() return new(self) end
+    function f:CreateLine()
+        local l=new(self)
+        function l:SetStartPoint(...) self.start={...} end
+        function l:SetEndPoint(...) self.finish={...} end
+        function l:SetThickness() end
+        return l
+    end
+    function f:SetVertexColor() end
     function f:CreateFontString() return new(self) end
     frames[#frames+1]=f
     return f
@@ -51,10 +59,38 @@ UnitName=function() return "Test character" end
 UnitLevel=function() return 20 end
 GetMoney=function() return 12345 end
 C_AddOns={IsAddOnLoaded=function() return true end}
+PolestarGuideFrame=CreateFrame("Frame","PolestarGuideFrame")
+PolestarGuideFrame:SetPoint("TOPRIGHT")
+local active=true
+local step=1
+local guideData={title="Westfall guide"}
+local pins={
+    ["nav.target"]={{map=1,x=60,y=40,icon="map:target",color={1,1,0,1}}},
+    ["nav.areas"]={{c=1,hull={40,40,50,40,50,50,40,50},areaOnly=true}},
+}
+Polestar={
+    Engine={
+        GetGuide=function() return active and guideData or nil end,
+        GetStepIndex=function() return step end,
+        GetStepCount=function() return 2 end,
+        Next=function() step=math.min(2,step+1) end,
+        Prev=function() step=math.max(1,step-1) end,
+        GetStepView=function(i) return {title="Test step "..i,current=1,goals={{index=1,text="Find the target",countText="1/2",map=1,status="active"}}} end,
+        GetWhileHereList=function() return {{text="Gather herbs"}} end,
+    },
+    Pins={GetLayer=function(name) return pins[name] end},
+    Compat={WorldToMap=function(c,x,y,id) if c==id then return x,y end end},
+    Nav={
+        GetTarget=function() return {map=1,x=60,y=40} end,
+        GetRouteGeometry=function() return {legs={{kind="walk",current=true,pts={{c=1,wx=40,wy=50},{c=1,wx=60,wy=40}}}}} end,
+    },
+}
+C_Map.GetMapInfo=function() return {name="Test map"} end
 local ns={}
 assert(loadfile("thorsplit/addon/ThorCompanion/Core.lua"))("ThorCompanion",ns)
 local events=frames[#frames]
 assert(loadfile("thorsplit/addon/ThorCompanion/Panels.lua"))("ThorCompanion",ns)
+assert(loadfile("thorsplit/addon/ThorCompanion/Guide.lua"))("ThorCompanion",ns)
 events.scripts.OnEvent(events,"ADDON_LOADED","ThorCompanion")
 local function tick() events.scripts.OnUpdate(events,.5) end
 local cmd=SlashCmdList.THORCOMPANION
@@ -66,12 +102,39 @@ assert(root:IsVisible() and root.parent==canvas)
 assert(root:GetScale()==math.min(620/600,540/520))
 local function visibleText(s)
     for _,f in ipairs(frames) do
-        if f:IsVisible() and f.text and f.text:find(s,1,true) then return true end
+        if f:IsVisible() and type(f.text)=="string" and string.find(f.text,s,1,true) then return true end
     end
     return false
 end
 assert(visibleText("Test zone"))
 assert(visibleText("40.0, 60.0"))
+assert(not PolestarGuideFrame:IsShown() and visibleText("Show PS"))
+local function tap(text)
+    for _,f in ipairs(frames) do
+        if f:IsVisible() and f.text==text and f.parent.scripts.OnClick then f.parent.scripts.OnClick(); return end
+    end
+    error("button not found: "..text)
+end
+tap("Show PS")
+assert(PolestarGuideFrame:IsShown() and visibleText("Hide PS"))
+tick()
+assert(PolestarGuideFrame:IsShown())
+tap("Hide PS")
+assert(not PolestarGuideFrame:IsShown())
+cmd("guide")
+assert(visibleText("Test step 1") and visibleText("Find the target") and visibleText("Gather herbs"))
+local lines=0
+for _,f in ipairs(frames) do if f:IsVisible() and f.start then lines=lines+1 end end
+assert(lines==5,"route and four hull edges missing: "..lines)
+tap("Step >")
+assert(visibleText("Test step 2"))
+tap("< Step")
+assert(visibleText("Test step 1"))
+assert(PolestarGuideFrame.point[1]=="TOPRIGHT")
+cmd("off")
+assert(PolestarGuideFrame:IsShown())
+cmd("guide")
+assert(not PolestarGuideFrame:IsShown())
 cmd("quests")
 assert(visibleText("Quest 1") and visibleText("1 / 2"))
 for _,f in ipairs(frames) do
@@ -93,6 +156,11 @@ tick()
 assert(root:IsVisible() and ThorCompanionDB.page=="character")
 cmd("off")
 assert(not root:IsShown() and ThorCompanionDB.enabled==false)
+assert(PolestarGuideFrame:IsShown())
+active=false
+cmd("guide")
+assert(visibleText("No active Polestar guide") and PolestarGuideFrame:IsShown())
+cmd("off")
 assert(controller.point[1]=="TOPLEFT" and controller:IsShown())
 assert(#log==0,table.concat(log,"\n"))
 io.write("PASS: opt-in, map tiles/position, quest paging, bags, character, resizing, canvas lifecycle, ControllerForever isolation\n")

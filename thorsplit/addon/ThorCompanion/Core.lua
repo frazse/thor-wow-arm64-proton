@@ -2,6 +2,7 @@ local addon, C = ...
 local W,H = 600,520
 local root, host, heading, body, buttons, prev, nextButton, counter
 local db, page, elapsed, dirty = nil,nil,0,true
+local nativeButton, nativeLabel, nativeFrame, nativeWasShown, nativeWanted
 local modules, order = {}, {}
 local function say(msg) print("|cff80d5eeThorCompanion:|r "..msg) end
 function C.readable(value)
@@ -40,11 +41,12 @@ local function button(parent,title,w,h,callback)
     b:SetScript("OnLeave",function() bg:SetColorTexture(.13,.19,.24,1) end)
     return b,bg,label
 end
+C.button=button
 function C.register(id,title,panel)
     assert(not modules[id], "duplicate panel")
     modules[id]=panel
     panel.title=title
-    order[#order+1]=id
+    if id=="guide" then table.insert(order,2,id) else order[#order+1]=id end
 end
 local function refresh()
     if not root or not root:IsVisible() or not page then return end
@@ -67,6 +69,7 @@ local function refresh()
     nextButton:SetShown(total>1)
     counter:SetText(total>1 and ((panel.index or 1).." / "..total) or "")
 end
+C.refresh=refresh
 local function selectPage(id)
     if not modules[id] then return false end
     page=id
@@ -78,6 +81,34 @@ local function selectPage(id)
     refresh()
     return true
 end
+-- Hide only the live guide frame, not Polestar's engine, arrow or settings.
+-- Do not change third-party SavedVariables, reparent or move its frames.
+local function canChange(f)
+    return f and not (InCombatLockdown and InCombatLockdown())
+        and not (f.IsForbidden and f:IsForbidden())
+        and not (f.IsProtected and f:IsProtected())
+end
+local function releaseNative()
+    if nativeFrame and canChange(nativeFrame) then
+        nativeFrame:SetShown(nativeWasShown)
+        nativeFrame,nativeWasShown,nativeWanted=nil,nil,nil
+    end
+end
+local function updateNative()
+    local f=_G.PolestarGuideFrame
+    local usable=C.guideReady and C.guideReady() and modules.guide and not modules.guide.lastError
+    if not usable or not f then
+        releaseNative()
+        if nativeButton then nativeButton:Hide() end
+        return
+    end
+    nativeButton:Show()
+    if nativeFrame~=f and canChange(f) then
+        nativeFrame,nativeWasShown,nativeWanted=f,f:IsShown(),false
+    end
+    if nativeFrame==f and canChange(f) and not nativeWanted and f:IsShown() then f:Hide() end
+    nativeLabel:SetText(nativeWanted and "Hide PS" or "Show PS")
+end
 local function build()
     root=CreateFrame("Frame","ThorCompanionDashboard",host)
     root:SetSize(W,H)
@@ -88,8 +119,17 @@ local function build()
     C.fill(root,.045,.065,.09)
     heading=C.label(root,26,{.49,.84,.96})
     heading:SetPoint("TOPLEFT",16,-14)
-    local close=button(root,"Hide",80,36,function() db.enabled=false; root:Hide() end)
+    local close=button(root,"Hide",80,36,function() db.enabled=false; root:Hide(); releaseNative() end)
     close:SetPoint("TOPRIGHT",-12,-9)
+    local nativeBg
+    nativeButton,nativeBg,nativeLabel=button(root,"Show PS",100,36,function()
+        if not canChange(nativeFrame) then return end
+        nativeWanted=not nativeWanted
+        nativeFrame:SetShown(nativeWanted)
+        nativeLabel:SetText(nativeWanted and "Hide PS" or "Show PS")
+    end)
+    nativeButton:SetPoint("TOPRIGHT",close,"TOPLEFT",-6,0)
+    nativeButton:Hide()
     body=CreateFrame("Frame",nil,root)
     body:SetPoint("TOPLEFT",12,-58)
     body:SetSize(576,360)
@@ -124,11 +164,13 @@ local function sync()
     local candidate=_G.ThorSplitBottom
     if not db or not db.enabled or not candidate or not candidate:IsVisible() then
         if root then root:Hide() end
+        releaseNative()
         return
     end
     local w,h=candidate:GetWidth(),candidate:GetHeight()
     if not w or not h or w<1 or h<1 then
         if root then root:Hide() end
+        releaseNative()
         return
     end
     host=candidate
@@ -137,6 +179,7 @@ local function sync()
     if root:GetScale()~=k then root:SetScale(k) end
     if not root:IsShown() then root:Show(); dirty=true end
     if dirty then dirty=false; refresh() end
+    updateNative()
 end
 local events=CreateFrame("Frame")
 events:RegisterEvent("ADDON_LOADED")
@@ -159,7 +202,7 @@ events:SetScript("OnUpdate",function(_,dt)
     elapsed=elapsed+dt
     if elapsed<.5 then return end
     elapsed=0
-    if page=="map" and root and root:IsVisible() then dirty=true end
+    if (page=="map" or page=="guide") and root and root:IsVisible() then dirty=true end
     sync()
 end)
 SLASH_THORCOMPANION1="/thorcompanion"
@@ -174,5 +217,5 @@ SlashCmdList.THORCOMPANION=function(arg)
         db.enabled=true; dirty=true; sync()
         db.page=cmd
         if root then selectPage(cmd) end
-    else say("on | off | map | quests | bags | character") end
+    else say("on | off | map | guide | quests | bags | character") end
 end
