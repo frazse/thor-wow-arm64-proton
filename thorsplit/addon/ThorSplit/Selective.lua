@@ -1,6 +1,7 @@
 -- Experimental opt-in mode. Keep the base UI at its normal size and origin,
 -- and move only explicitly managed frames. No global method replacement.
-if not ThorSplitDB or ThorSplitDB.mode ~= "selective" then return end
+local _, bootstrap = ...
+function bootstrap.StartSelective(...)
 local _, ns = ...
 local db = ThorSplitDB
 db.selective = db.selective or {}
@@ -465,3 +466,5 @@ event:SetScript("OnEvent",function(_,e)
         C_Timer.After(.5,function() applyNew(false) end)
     end
 end)
+
+end -- StartSelective

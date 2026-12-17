@@ -1,6 +1,6 @@
--- Selective mode is loaded separately; never install legacy layout hooks in that mode.
-if ThorSplitDB and ThorSplitDB.mode == "selective" then return end
-
+-- Initialization is deferred until the addon's SavedVariables are available.
+local _, bootstrap = ...
+function bootstrap.StartLegacy(...)
 -- ThorSplit: the 3D world in one box of the game's window (the Thor's top screen) and the
 -- whole UI in another (the bottom screen). Uses only the UI API, out of combat.
 --   /thorsplit on | off        turn the split on or off
@@ -2210,3 +2210,5 @@ optionsEv:SetScript("OnEvent", function()
     pcall(buildOptions)
     pcall(buildMinimapButton)
 end)
+
+end -- StartLegacy

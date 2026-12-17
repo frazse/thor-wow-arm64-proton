@@ -30,6 +30,7 @@ local function newFrame(w,h,scale,parent)
     function f:SetShown(v) self.shown=v end
     function f:IsShown() return self.shown end
     function f:RegisterEvent() end
+    function f:UnregisterEvent() end
     function f:SetScript(n,fn) self.scripts[n]=fn end
     function f:CreateTexture()
         local t=newFrame(0,0)
@@ -55,8 +56,18 @@ C_Timer={After=function(_,f) f() end}
 SlashCmdList={}
 ReloadUI=function() mode=true end
 local ns={}
-ThorSplitDB={mode="selective"}
+-- Simulate SavedVariables appearing only after the Lua files execute.
+ThorSplitDB=nil
+ns.StartLegacy=function() error("wrong mode chosen") end
 assert(loadfile("thorsplit/addon/ThorSplit/Selective.lua"))("ThorSplit",ns)
+assert(not SlashCmdList.THORSPLIT)
+assert(loadfile("thorsplit/addon/ThorSplit/Bootstrap.lua"))("ThorSplit",ns)
+local loader=event
+loader.scripts.OnEvent(loader,"ADDON_LOADED","OtherAddon")
+assert(not SlashCmdList.THORSPLIT)
+ThorSplitDB={mode="selective"}
+loader.scripts.OnEvent(loader,"ADDON_LOADED","ThorSplit")
+assert(SlashCmdList.THORSPLIT)
 local handler=event.scripts.OnEvent
 handler(event,"PLAYER_LOGIN")
 assert(WorldFrame.points[2][4]==-620)
@@ -107,3 +118,12 @@ assert(splitMarker:IsShown())
 SlashCmdList.THORSPLIT("mode legacy")
 assert(ThorSplitDB.mode==nil and mode)
 io.write("PASS: side/stacked geometry, root isolation, placement, fit, profiles, native restore, protected/combat refusal, on/off and legacy switch\n")
+
+local legacyCalled=false
+local classic={StartLegacy=function() legacyCalled=true end,
+    StartSelective=function() error("wrong mode chosen") end}
+ThorSplitDB=nil
+assert(loadfile("thorsplit/addon/ThorSplit/Bootstrap.lua"))("ThorSplit",classic)
+event.scripts.OnEvent(event,"ADDON_LOADED","ThorSplit")
+assert(legacyCalled and ThorSplitDB)
+io.write("PASS: delayed SavedVariables initialisation and exclusive mode dispatch\n")
