@@ -1,3 +1,6 @@
+-- Selective mode is loaded separately; never install legacy layout hooks in that mode.
+if ThorSplitDB and ThorSplitDB.mode == "selective" then return end
+
 -- ThorSplit: the 3D world in one box of the game's window (the Thor's top screen) and the
 -- whole UI in another (the bottom screen). Uses only the UI API, out of combat.
 --   /thorsplit on | off        turn the split on or off
@@ -1753,7 +1756,16 @@ SLASH_THORSPLIT1 = "/thorsplit"
 SlashCmdList.THORSPLIT = function(arg)
     local db = settings()
     local cmd, rest = (arg or ""):lower():match("^(%S*)%s*(.-)$")
-    if cmd == "off" then db.on = false
+    if cmd == "mode" then
+        if rest ~= "selective" then say("usage: /thorsplit mode selective"); return end
+        if InCombatLockdown() then say("not during combat"); return end
+        db.legacyWasOn = db.on
+        db.on = false
+        apply(true) -- restore legacy controller CVars and layout before switching
+        db.mode = "selective"
+        ReloadUI()
+        return
+    elseif cmd == "off" then db.on = false
     elseif cmd == "on" then db.on = true
     elseif cmd == "scale" then
         local n = tonumber(rest)
@@ -2009,7 +2021,7 @@ SlashCmdList.THORSPLIT = function(arg)
         db[cmd] = rest
     else
         -- anything else (a typo) only shows the commands: it never switches the layout
-        say("commands: /thorsplit on | off | scale 1.3 | text 1.4 | menutext 1.3 | menubar on|off | bags one|all | bagsize 1.5 | radial 1.2 | radialtext 1.3 | xpbar above|game | grips on|off | windows reset | layout import | chat top|bottom | target top|bottom | player top|bottom | tooltip top|bottom | aim soft|wow | gamemenu top|bottom | minimap on|off | options" ..
+        say("commands: /thorsplit mode selective | on | off | scale 1.3 | text 1.4 | menutext 1.3 | menubar on|off | bags one|all | bagsize 1.5 | radial 1.2 | radialtext 1.3 | xpbar above|game | grips on|off | windows reset | layout import | chat top|bottom | target top|bottom | player top|bottom | tooltip top|bottom | aim soft|wow | gamemenu top|bottom | minimap on|off | options" ..
             "  (now " .. (db.on and "ON" or "OFF") .. ")")
         return
     end

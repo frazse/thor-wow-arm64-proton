@@ -90,3 +90,44 @@ scripts/uninstall-thorsplit.sh
 ```
 
 It removes `~/thorsplit`, the addon and the `thorsplit-helpers` container, after asking first. The launcher stays and starts the game on one screen.
+
+## Experimental selective layout
+
+This fork adds an opt-in alternative to the original layout. Start the game using
+the same ThorSplit launcher, leave combat and type `/thorsplit mode selective`.
+The UI reloads. The world still renders in the top box, but UIParent remains
+the full game window. Unlike classic ThorSplit, this does not automatically
+move every UI frame, or install the legacy window-fitting, menu, aim or tooltip
+hooks. An existing ThorSplit Edit Mode layout may not be suitable; select or
+create a separate layout in WoW Edit Mode.
+
+- `/thorsplit options` opens the placement panel. Enter a named frame, e.g.
+  `PolestarGuideFrame`, or press **Pick** and hover the frame in four seconds.
+  Pick selects the first eligible named frame under the cursor; it may be a
+  child rather than the whole window, so naming the root is more reliable.
+- Select Top or Bottom, choose normalized X/Y (0 = left/bottom,
+  1 = right/top), and a scale relative to native scale. Oversized managed
+  frames fit within the chosen screen. **Drag frame** moves an outline;
+  release to save the position or right-click to cancel.
+- **Native** relinquishes ownership of the frame. Unmanaged third-party
+  addons can use their normal movers; the full-size UIParent should avoid
+  the offset issue with Polestar's drag logic.
+- Profiles store only explicit assignments. Enter a name and choose
+  **Use / create** to select or create one.
+- Protected Blizzard frames are deliberately not moved by the selective
+  manager. Use native Edit Mode for the player, target, minimap and action bars.
+  Native Edit Mode and unassigned windows can span the seam until you move
+  them. Addon-owned frames can also reposition themselves after an assignment:
+  ThorSplit does not fight them; use **Reapply** when needed.
+
+Examples (outside combat):
+
+    /thorsplit frame PolestarGuideFrame bottom 0.5 0.7 1
+    /thorsplit frame PolestarNavArrow top 0.5 0.85 1
+    /thorsplit frame PolestarGuideFrame native
+    /thorsplit profile Questing
+    /thorsplit list
+    /thorsplit mode legacy
+
+Returning to legacy reloads the UI and restores its previous on/off setting.
+The selective mode is experimental and needs testing on the actual device.
