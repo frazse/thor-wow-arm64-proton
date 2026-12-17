@@ -84,6 +84,7 @@ local function new(parent)
         return l
     end
     function f:SetVertexColor() end
+    function f:SetColorTexture(...) self.colorTexture={...} end
     function f:CreateFontString() return new(self) end
     frames[#frames+1]=f
     return f
@@ -177,6 +178,15 @@ Polestar={
 }
 C_Map.GetMapInfo=function() return {name="Test map"} end
 local hp,power,powerType=80,60,"ENERGY"
+local xp,xpMax,restedXP=400,1000,250
+local questXPEnabled=true
+UnitXP=function() return xp end
+UnitXPMax=function() return xpMax end
+GetXPExhaustion=function() return restedXP end
+IsResting=function() return true end
+GetMaxPlayerLevel=function() return 60 end
+Polestar.QoL={On=function(key) return key=="questXPOverlay" and questXPEnabled end,
+    QuestXP={total=300,count=2,left=1}}
 local function secret(n) return {secret=true,value=n} end
 issecretvalue=function(v) return type(v)=="table" and v.secret==true end
 local playerClass="DRUID"
@@ -282,6 +292,41 @@ for _,f in ipairs(frames) do
     end
 end
 assert(flatBars==4,"health, resource, cast and XP bars must be flat")
+assert(not visibleText("Show PS") and not visibleText("Hide"),"Home utility controls must stay hidden")
+local xpBar=barWithText("Lv 20")
+assert(xpBar.w==576 and xpBar.h==22 and xpBar.point[3]==-428)
+assert(xpBar.value==400 and visibleText("40.0% XP"))
+assert(visibleText("Rested +25.0%") and visibleText("Turn-ins +30.0%"))
+local restSegment,questSegment
+for _,f in ipairs(frames) do
+    if f.parent==xpBar and f.colorTexture then
+        if f.colorTexture[1]==.38 then restSegment=f end
+        if f.colorTexture[1]==91/255 then questSegment=f end
+    end
+end
+local function near(a,b) return math.abs(a-b)<.00001 end
+assert(near(restSegment.w,576*.25) and near(questSegment.w,576*.30))
+assert(restSegment.h==5 and questSegment.h==17)
+assert(near(restSegment.point[4],576*.4) and near(questSegment.point[4],576*.4))
+-- Polestar's selection changes without any quest rescanning in ThorCompanion.
+Polestar.QoL.QuestXP.total=900
+tick()
+assert(near(questSegment.w,576*.6) and visibleText("level up"))
+questXPEnabled=false; tick()
+assert(not questSegment:IsShown() and restSegment:IsShown())
+questXPEnabled=true; Polestar.QoL.QuestXP.total=0; tick()
+assert(not questSegment:IsShown() and not visibleText("Turn-ins"))
+local savedQoL=Polestar.QoL
+Polestar.QoL=nil; tick()
+assert(not questSegment:IsShown() and restSegment:IsShown())
+Polestar.QoL=savedQoL
+xp=secret(400); tick()
+assert(visibleText("XP unavailable") and not restSegment:IsShown() and not questSegment:IsShown())
+xp=400; restedXP=0; Polestar.QoL.QuestXP.total=300; tick()
+assert(not restSegment:IsShown() and questSegment.h==22)
+restedXP=250; tick()
+assert(not visibleText("Show PS") and not visibleText("Hide"))
+
 playerClass="PRIEST"; tick()
 assert(health.statusColor[1]==1 and health.statusColor[2]==1 and health.statusColor[3]==1)
 playerClass="UNKNOWN"; tick()
@@ -352,6 +397,7 @@ assert(not mirror(3002):IsVisible() and extras[2]:GetAlpha()==0)
 assert(homeBody.point[3]==-58 and homeBody.h==360 and header:IsVisible())
 cmd("home")
 assert(cfPicture:IsVisible() and not header:IsVisible() and homeBody.point[3]==-6)
+assert(not visibleText("Show PS") and not visibleText("Hide"))
 inCombat=true
 homeTap("Undock CF")
 assert(cfPicture:GetParent()~=nativeParent and ThorCompanionDB.dockCF)

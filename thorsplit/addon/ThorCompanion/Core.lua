@@ -85,21 +85,20 @@ local function selectPage(id)
     if not modules[id] then return false end
     page=id
     db.page=id
-    -- Home owns the top edge; keep the two utility controls above the tabs
-    -- instead of reserving an otherwise empty title strip.
+    -- Home owns both edges; keep utility controls on other pages only.
     local isHome=id=="home"
     heading:SetShown(not isHome)
     body:ClearAllPoints()
     body:SetPoint("TOPLEFT",12,isHome and -6 or -58)
     body:SetSize(576,isHome and 450 or 360)
     close:ClearAllPoints()
-    close:SetSize(80,isHome and 28 or 36)
-    if isHome then close:SetPoint("TOPLEFT",root,"TOPLEFT",12,-430)
-    else close:SetPoint("TOPRIGHT",-12,-9) end
+    close:SetSize(80,36)
+    close:SetPoint("TOPRIGHT",-12,-9)
+    close:SetShown(not isHome)
     nativeButton:ClearAllPoints()
-    nativeButton:SetSize(100,isHome and 28 or 36)
-    if isHome then nativeButton:SetPoint("LEFT",close,"RIGHT",6,0)
-    else nativeButton:SetPoint("TOPRIGHT",close,"TOPLEFT",-6,0) end
+    nativeButton:SetSize(100,36)
+    nativeButton:SetPoint("TOPRIGHT",close,"TOPLEFT",-6,0)
+    nativeButton:SetShown(not isHome and nativeFrame~=nil)
     for name,p in pairs(modules) do
         p.frame:SetShown(name==page)
         buttons[name][3]:SetTextColor(name==page and .49 or .89,name==page and .84 or .93,.96)
@@ -129,7 +128,7 @@ local function updateNative()
         if nativeButton then nativeButton:Hide() end
         return
     end
-    nativeButton:Show()
+    nativeButton:SetShown(page~="home")
     if nativeFrame~=f and canChange(f) then
         nativeFrame,nativeWasShown,nativeWanted=f,f:IsShown(),false
     end

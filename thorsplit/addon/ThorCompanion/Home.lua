@@ -70,6 +70,53 @@ local function healthColor()
     return .19,.56,.33 -- fallback if class information is not ready
 end
 local powerColors={MANA={.12,.38,.76},RAGE={.72,.18,.18},ENERGY={.75,.58,.13},FOCUS={.72,.43,.14},RUNIC_POWER={.2,.65,.82}}
+-- Polestar owns its quest calculation (including quests excluded in its
+-- own menu). Read that result; never scan or mutate its quest list or frames.
+local function pendingQuestXP()
+    local ps=_G.Polestar
+    local qol=ps and ps.QoL
+    local q=qol and qol.QuestXP
+    if not q then return nil end
+    if type(qol.On)=="function" and not call(qol.On,"questXPOverlay") then return nil end
+    local total=C.number(q.total)
+    if total and total>=0 then return total end
+end
+local function xpSegment(texture,parent,start,finish,width,height,y)
+    if finish<=start then texture:Hide(); return end
+    texture:ClearAllPoints()
+    texture:SetPoint("BOTTOMLEFT",parent,"BOTTOMLEFT",width*start,y)
+    texture:SetSize(width*(finish-start),height)
+    texture:Show()
+end
+local function updateXP(b)
+    local xp,max=C.number(call(UnitXP,"player")),C.number(call(UnitXPMax,"player"))
+    local level=C.number(call(UnitLevel,"player"))
+    local cap=C.number(call(GetMaxPlayerLevel))
+    b.f:SetStatusBarColor(.12,.63,.83,1)
+    if not xp or not max or max<=0 or (level and cap and cap>0 and level>=cap) then
+        b.f:SetMinMaxValues(0,1); b.f:SetValue(0)
+        b.text:SetText(level and cap and cap>0 and level>=cap and "Max level" or "XP unavailable")
+        b.rested:Hide(); b.quest:Hide()
+        b.restText:SetText(""); b.questText:SetText("")
+        return
+    end
+    xp=math.max(0,math.min(max,xp))
+    local rested=math.max(0,C.number(call(GetXPExhaustion)) or 0)
+    local pending=pendingQuestXP()
+    local start=xp/max
+    b.f:SetMinMaxValues(0,max); b.f:SetValue(xp)
+    b.text:SetText(string.format("%s%.1f%% XP",level and ("Lv "..level.."  •  ") or "",start*100))
+    -- Rested and completed-quest rewards are independent, not a sum.
+    -- A thin lower stripe lets the rested span stay visible underneath
+    -- the quest projection even when both extend beyond the earned fill.
+    local restEnd=math.min(1,(xp+rested)/max)
+    local questEnd=math.min(1,(xp+(pending or 0))/max)
+    xpSegment(b.rested,b.f,start,restEnd,b.w,5,0)
+    xpSegment(b.quest,b.f,start,questEnd,b.w,restEnd>start and b.h-5 or b.h,restEnd>start and 5 or 0)
+    local resting=call(IsResting)
+    b.restText:SetText(rested>0 and string.format("Rested +%.1f%%%s",rested/max*100,resting and " · resting" or "") or (resting and "Resting" or ""))
+    b.questText:SetText(pending and pending>0 and string.format("Turn-ins +%.1f%%%s",pending/max*100,xp+pending>=max and " · level up" or "") or "")
+end
 -- These six live outside the compact picture holder. Never reparent or
 -- reposition their secure action buttons. Mirror their artwork and suppress
 -- only the original presentation, not the controller bindings.
@@ -390,15 +437,26 @@ function home:build(frame)
     if self.objective.SetMaxLines then self.objective:SetMaxLines(3) end
     local guide=C.button(objective,"Open Guide",287,31,function() C.selectPage("guide") end)
     guide:SetPoint("BOTTOM",0,6)
-    local mapBox=box(frame,312,-272,264,168)
-    self.map=C.newMap(mapBox,258,162)
+    local mapBox=box(frame,312,-272,264,151)
+    self.map=C.newMap(mapBox,258,145)
     -- Separate button covers the map: a tap opens the full view; no duplicate
     -- live Minimap frame or mouse/secure manipulation.
     local mapTap=CreateFrame("Button",nil,mapBox); mapTap:SetAllPoints(mapBox)
     if mapTap.SetFrameLevel and self.map.art.GetFrameLevel then mapTap:SetFrameLevel(self.map.art:GetFrameLevel()+1) end
     mapTap:SetScript("OnClick",function() C.selectPage("map") end)
     self.zone=label(frame,0,-387,305,15)
-    self.xp=bar(frame,0,-409,305,7); self.xp.text:Hide()
+    -- Home body ends at y=450 and the tabs start six units below it.
+    self.xp=bar(frame,0,-428,576,22)
+    local b=self.xp
+    b.h=22
+    b.rested=b.f:CreateTexture(nil,"ARTWORK",nil,2)
+    b.rested:SetColorTexture(.38,.76,.95,1)
+    b.quest=b.f:CreateTexture(nil,"ARTWORK",nil,3)
+    b.quest:SetColorTexture(91/255,149/255,80/255,1)
+    b.restText=C.label(b.f,13); b.restText:SetFont(STANDARD_TEXT_FONT,13,"OUTLINE")
+    b.restText:SetPoint("LEFT",6,0); b.restText:SetWidth(198)
+    b.questText=C.label(b.f,13); b.questText:SetFont(STANDARD_TEXT_FONT,13,"OUTLINE")
+    b.questText:SetPoint("RIGHT",-6,0); b.questText:SetWidth(198); b.questText:SetJustifyH("RIGHT")
 end
 function home:live(dt)
     local h,m=call(UnitHealth,"player"),call(UnitHealthMax,"player")
@@ -420,7 +478,6 @@ function home:live(dt)
         self.cast.f:SetStatusBarColor(.75,.53,.2,1)
         self.cast.text:SetText(C.text(cast).."  "..string.format("%.1fs",math.max(0,finish-now*1000)/1000))
     else self.cast.f:SetMinMaxValues(0,1); self.cast.f:SetValue(0); self.cast.text:SetText("No cast") end
-    updateBar(self.xp,call(UnitXP,"player"),call(UnitXPMax,"player"),"XP",.51,.35,.76)
     self.map:live(dt,true)
 end
 function home:refresh()
@@ -454,6 +511,7 @@ function home:refresh()
     self.map:update(id)
     if C.renderMapOverlays then C.renderMapOverlays(self.map,id) end
     self.zone:SetText(C.text(call(GetZoneText),"Nearby map")..(x and string.format("  %.1f, %.1f",x,y) or ""))
+    updateXP(self.xp)
     self:live(0)
 end
 C.register("home","Home",home)

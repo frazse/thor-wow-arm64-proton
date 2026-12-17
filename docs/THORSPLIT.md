@@ -392,3 +392,15 @@ textures, base artwork is retained. Mouseover-only overlays are omitted.
   Resource colors remain tied to the active power type.
 - Health, resource, cast and XP use solid flat fills with dark backgrounds.
   Value labels have an outline for readability on bright class colors.
+
+### 0.5 alpha.6 — Home XP strip
+
+- Hide and Show/Hide PS controls are omitted on Home only; they remain on
+  other tabs and keep the existing Polestar guide visibility behavior.
+- Home has a full-width flat XP bar just above the tabs with current level
+  and percentage, rested XP/resting status, and pending completed-quest XP.
+  The rested stripe and quest projection overlap rather than add together.
+- The quest projection reads Polestar.QoL.QuestXP.total, including its
+  quest exclusions, when its questXPOverlay option is on. Without this
+  integration, earned and rested XP still work. No native XP frame or
+  Polestar preferences are changed.
