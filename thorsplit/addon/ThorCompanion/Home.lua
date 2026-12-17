@@ -8,7 +8,7 @@ local function safe(f)
 end
 local function cf()
     local a=_G.ControllerForever
-    return a and a.PadDisplay,a and a.RowBar
+    return a and a.PadDisplay,a and a.RowBar,a and a.RuleBar
 end
 local function call(fn,...)
     if type(fn)~="function" then return end
@@ -82,8 +82,8 @@ local options={
     {"compactSymbolsOn","setCompactSymbols"}, {"compactEmptyOn","setCompactEmpty"},
     {"compactNameOn","setCompactName"}, {"compactFadeSaved","setCompactFade"},
 }
-local function saveSettings(pd,row)
-    local result={layout=call(pd.layout)}
+local function saveSettings(pd,row,rule)
+    local result={layout=call(pd.layout),arrangement=call(pd.arrangement),symbols=rule and call(rule.symbolSetting)}
     for _,pair in ipairs(options) do
         local v=call(row[pair[1]])
         if type(v)=="boolean" then result[pair[1]]=v end
@@ -92,10 +92,12 @@ local function saveSettings(pd,row)
 end
 local function restoreSettings()
     if not C.db or not C.db.cfPrevious or combat() or home.attached then return end
-    local pd,row=cf()
+    local pd,row,rule=cf()
     if not pd or not row then return end
     local settings=C.db.cfPrevious
     if settings.layout then call(pd.setLayout,settings.layout) end
+    if settings.arrangement then call(pd.setArrangement,settings.arrangement) end
+    if rule and settings.symbols then call(rule.setPadStyle,settings.symbols) end
     for _,pair in ipairs(options) do
         local v=settings[pair[1]]
         if type(v)=="boolean" then call(row[pair[2]],v) end
@@ -103,16 +105,27 @@ local function restoreSettings()
     C.db.cfPrevious=nil; C.db.cfDockVersion=nil
     call(pd.redrawSoon)
 end
-local function configureDock(pd,row)
-    if combat() then return end
-    call(pd.setLayout,"row"); call(row.setCompact,true)
-    call(row.setCompactInline,false)
-    -- Compact Trigger Bar defaults hide both glyphs and empty slots.
-    -- Explicit labels and a stable eight-slot layout make it readable.
-    call(row.setCompactSymbols,true); call(row.setCompactEmpty,true)
-    call(row.setCompactName,true); call(row.setCompactFade,false)
+-- CF has two different "compact" modes: the compact Trigger Bar is
+-- still a row layout; Compact Mode = On is the native D-pad/ABXY crosses.
+local function setMode(pd,mode)
+    if type(pd.setMode)=="function" then call(pd.setMode,mode=="cross" and "ff" or "on")
+    else call(pd.setLayout,mode=="cross" and "cross" or "compact") end
+    call(pd.setArrangement,"standard")
+    pd.placed,pd.spotStamp=nil,nil
     call(pd.redrawSoon)
-    C.db.cfDockVersion=2
+end
+local function configureDock(pd,row,rule)
+    if combat() then return end
+    -- Alpha.2 saved the layout but did not change these two options.
+    -- Preserve their current values when migrating an existing dock.
+    local prev=C.db.cfPrevious
+    if prev then
+        if prev.arrangement==nil then prev.arrangement=call(pd.arrangement) end
+        if prev.symbols==nil and rule then prev.symbols=call(rule.symbolSetting) end
+    end
+    setMode(pd,"compact")
+    if rule and call(rule.symbolSetting)=="hidden" then call(rule.setPadStyle,"auto") end
+    C.db.cfDockVersion=3
 end
 function C.resetControllerLayout(mode)
     if combat() then return false,"Leave combat to change ControllerForever." end
@@ -122,28 +135,53 @@ function C.resetControllerLayout(mode)
     C.db.dockCF=false; restore(); restoreSettings()
     if home.attached then return false,"Could not restore the visual holder." end
     call(row.setCompact,false)
-    call(pd.setLayout,mode=="cross" and "cross" or "compact")
-    call(pd.redrawSoon)
+    setMode(pd,mode)
     C.refresh()
     return true
+end
+-- Measure the eight genuine compact visual slots in local holder
+-- coordinates. rowRect is retained by CF even after leaving Trigger Bar
+-- mode, so it must never be used to size a compact cross.
+local function compactBounds(pd,holder)
+    if not pd.placed or not pd.spotStamp then return end
+    local cluster=call(pd.clusterFrame,"top")
+    if not cluster or cluster:GetParent()~=holder then return end
+    local cp,cr,crp,cx,cy=cluster:GetPoint()
+    local cs=C.number(cluster:GetScale())
+    if cp~="CENTER" or cr~=holder or crp~="CENTER" or not cs or cs<=0 then return end
+    cx,cy=C.number(cx) or 0,C.number(cy) or 0
+    local l,r,b,t
+    for i=1,8 do
+        local slot=_G["ControllerForeverPad"..i]
+        if not slot or slot:GetParent()~=cluster then return end
+        local p,rel,rp,x,y=slot:GetPoint()
+        local k=C.number(slot:GetScale())
+        local w,h=C.number(slot:GetWidth()),C.number(slot:GetHeight())
+        if p~="CENTER" or rel~=cluster or rp~="CENTER" or not k or k<=0 or not w or w<=0 or not h or h<=0 then return end
+        x,y=(C.number(x) or 0)*k*cs+cx*cs,(C.number(y) or 0)*k*cs+cy*cs
+        w,h=w*k*cs,h*k*cs
+        l=math.min(l or x-w/2,x-w/2); r=math.max(r or x+w/2,x+w/2)
+        b=math.min(b or y-h/2,y-h/2); t=math.max(t or y+h/2,y+h/2)
+    end
+    return {l-4,r+4,b-4,t+4}
 end
 -- Do not hook or replace CF functions. Its layout may redraw after world
 -- changes; reapply only to the known, verified ordinary picture holder.
 function C.syncControllerDock(enabled)
     if not home.dock then return end
-    local pd,row=cf()
+    local pd,row,rule=cf()
     local on=enabled and C.db and C.db.dockCF
     local f=_G.ControllerForeverPadDisplay
-    if on and pd and row and C.db.cfDockVersion~=2 and not combat() then configureDock(pd,row) end
-    if not on or not pd or not row or not safe(f) or not (call(row.compact) and call(pd.layout)=="row") then
+    if on and pd and row and C.db.cfDockVersion~=3 and not combat() then configureDock(pd,row,rule) end
+    if not on or not pd or not row or not safe(f) or call(pd.layout)~="compact" then
         restore()
         if C.db and not C.db.dockCF then restoreSettings() end
         return
     end
     if combat() then return end
     if home.attached and home.attached.f~=f then restore() end
-    local rect=pd.rowRect
-    if type(rect)~="table" or not C.number(rect[1]) or not C.number(rect[2]) or not C.number(rect[3]) or not C.number(rect[4]) then return end
+    local rect=compactBounds(pd,f)
+    if not rect then return end
     local w,h=rect[2]-rect[1],rect[4]-rect[3]
     if w<=0 or h<=0 or not (f.GetParent and f.GetNumPoints and f.SetParent) then return end
     local scale=math.min(1.7,home.dock:GetWidth()/w,home.dock:GetHeight()/h)
@@ -173,35 +211,35 @@ end
 local function toggleDock()
     if combat() then home.dockText:SetText("Leave combat to change the controller dock."); return end
     if C.db.dockCF then C.db.dockCF=false; restore(); restoreSettings(); C.refresh(); return end
-    local pd,row=cf()
-    if not (pd and row and pd.setLayout and row.setCompact) then return end
-    if not C.db.cfPrevious then C.db.cfPrevious=saveSettings(pd,row) end
-    configureDock(pd,row)
+    local pd,row,rule=cf()
+    if not (pd and row and pd.setLayout) then return end
+    if not C.db.cfPrevious then C.db.cfPrevious=saveSettings(pd,row,rule) end
+    configureDock(pd,row,rule)
     C.db.dockCF=true
     C.refresh()
 end
 function home:build(frame)
     self.health=bar(frame,0,0,285,26)
     self.power=bar(frame,291,0,285,26)
-    self.dock=box(frame,0,-33,576,104)
-    self.dockText=label(self.dock,12,-27,552,18)
+    self.dock=box(frame,0,-33,576,151)
+    self.dockText=label(self.dock,12,-51,552,18)
     self.dockButton,_,self.dockLabel=C.button(frame,"Dock CF",110,27,toggleDock)
-    self.dockButton:SetPoint("TOPRIGHT",frame,"TOPRIGHT",0,-142)
-    self.cast=bar(frame,0,-142,458,27)
-    local objective=box(frame,0,-178,305,147)
+    self.dockButton:SetPoint("TOPRIGHT",frame,"TOPRIGHT",0,-190)
+    self.cast=bar(frame,0,-190,458,27)
+    local objective=box(frame,0,-226,305,152)
     self.objective=label(objective,9,-7,287,17)
     if self.objective.SetMaxLines then self.objective:SetMaxLines(5) end
     local guide=C.button(objective,"Open Guide",287,31,function() C.selectPage("guide") end)
     guide:SetPoint("BOTTOM",0,6)
-    local mapBox=box(frame,312,-178,264,172)
-    self.map=C.newMap(mapBox,258,166)
+    local mapBox=box(frame,312,-226,264,214)
+    self.map=C.newMap(mapBox,258,208)
     -- Separate button covers the map: a tap opens the full view; no duplicate
     -- live Minimap frame or mouse/secure manipulation.
     local mapTap=CreateFrame("Button",nil,mapBox); mapTap:SetAllPoints(mapBox)
     if mapTap.SetFrameLevel and self.map.art.GetFrameLevel then mapTap:SetFrameLevel(self.map.art:GetFrameLevel()+1) end
     mapTap:SetScript("OnClick",function() C.selectPage("map") end)
-    self.zone=label(frame,0,-333,305,15)
-    self.xp=bar(frame,0,-352,305,7); self.xp.text:Hide()
+    self.zone=label(frame,0,-387,305,15)
+    self.xp=bar(frame,0,-409,305,7); self.xp.text:Hide()
 end
 function home:live(dt)
     local h,m=call(UnitHealth,"player"),call(UnitHealthMax,"player")
@@ -232,7 +270,7 @@ function home:refresh()
     self.dockLabel:SetText(configured and "Undock CF" or "Dock CF")
     self.dockButton:SetShown(pd~=nil and row~=nil)
     self.dockText:SetShown(not home.attached)
-    self.dockText:SetText(not pd and "ControllerForever not loaded" or configured and "Waiting for compact ControllerForever bar" or "Dock ControllerForever's compact bar here")
+    self.dockText:SetText(not pd and "ControllerForever not loaded" or configured and "Waiting for ControllerForever compact crosses" or "Dock ControllerForever's compact bar here")
     local p=_G.Polestar
     local e=p and p.Engine
     local t="No active Polestar guide"

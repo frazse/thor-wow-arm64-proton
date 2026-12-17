@@ -353,3 +353,23 @@ textures, base artwork is retained. Mouseover-only overlays are omitted.
   bundled quest database is redistributed; the taxonomy is independently
   implemented from client item metadata. Never use lack of a mark as proof
   that an item is safe to discard.
+
+### 0.5 alpha.3 — headerless Home and native compact crosses
+
+- Home no longer reserves the shared title strip. Its health/resource bars
+  begin six layout units from the top of the dashboard; the reclaimed
+  height enlarges the controller dock and local-map preview. Hide and
+  Show/Hide PS remain available just above the bottom tabs. Other pages
+  keep the original header and body dimensions.
+- Dock CF distinguishes ControllerForever's Compact Mode ("On", one active
+  set of D-pad and face-button crosses) from Compact Trigger Bar (two rows).
+  It selects Compact Mode with Standard arrangement, measures the eight
+  ordinary visual buttons in their parent coordinates, and fits the picture
+  holder without touching the actual bindings. Stale Trigger Bar rowRect
+  is not used. Existing enabled alpha.2 docks migrate on the next safe
+  refresh. The separately secured shoulder/start/select buttons remain
+  under ControllerForever's own layout control; they are not moved by
+  this change.
+- Undock restores the saved layout/arrangement/symbol preferences.
+  /thorcompanion cfreset compact selects the two normal crosses;
+  cfreset cross selects the four-set Final Fantasy layout instead.

@@ -1,6 +1,6 @@
 local addon, C = ...
 local W,H = 600,520
-local root, host, heading, body, buttons, prev, nextButton, counter
+local root, host, heading, body, buttons, prev, nextButton, counter, close
 local db, page, elapsed, dirty = nil,nil,0,true
 local liveElapsed=0
 C.explorationRevision=0
@@ -74,6 +74,7 @@ local function refresh()
         heading:SetText(panel.displayTitle or panel.tabTitle)
         panel.lastError=nil
     end
+    heading:SetShown(page~="home" or not ok)
     local total=ok and (panel.pages or 1) or 1
     prev:SetShown(total>1)
     nextButton:SetShown(total>1)
@@ -84,6 +85,21 @@ local function selectPage(id)
     if not modules[id] then return false end
     page=id
     db.page=id
+    -- Home owns the top edge; keep the two utility controls above the tabs
+    -- instead of reserving an otherwise empty title strip.
+    local isHome=id=="home"
+    heading:SetShown(not isHome)
+    body:ClearAllPoints()
+    body:SetPoint("TOPLEFT",12,isHome and -6 or -58)
+    body:SetSize(576,isHome and 450 or 360)
+    close:ClearAllPoints()
+    close:SetSize(80,isHome and 28 or 36)
+    if isHome then close:SetPoint("TOPLEFT",root,"TOPLEFT",12,-430)
+    else close:SetPoint("TOPRIGHT",-12,-9) end
+    nativeButton:ClearAllPoints()
+    nativeButton:SetSize(100,isHome and 28 or 36)
+    if isHome then nativeButton:SetPoint("LEFT",close,"RIGHT",6,0)
+    else nativeButton:SetPoint("TOPRIGHT",close,"TOPLEFT",-6,0) end
     for name,p in pairs(modules) do
         p.frame:SetShown(name==page)
         buttons[name][3]:SetTextColor(name==page and .49 or .89,name==page and .84 or .93,.96)
@@ -133,7 +149,7 @@ local function build()
     heading:SetWidth(W-218)
     if heading.SetWordWrap then heading:SetWordWrap(true) end
     if heading.SetMaxLines then heading:SetMaxLines(2) end
-    local close=button(root,"Hide",80,36,function() db.enabled=false; root:Hide(); releaseNative() end)
+    close=button(root,"Hide",80,36,function() db.enabled=false; root:Hide(); releaseNative() end)
     close:SetPoint("TOPRIGHT",-12,-9)
     local nativeBg
     nativeButton,nativeBg,nativeLabel=button(root,"Show PS",100,36,function()

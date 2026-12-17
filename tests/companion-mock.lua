@@ -178,7 +178,24 @@ local cfPicture=CreateFrame("Frame","ControllerForeverPadDisplay",nativeParent)
 cfPicture:SetPoint("TOPLEFT",nativeParent,"TOPLEFT",5,-5)
 local compact,cfLayout=false,"cross"
 local symbols,empty,inline,fade,name=false,false,true,true,false
-ControllerForever={PadDisplay={layout=function() return cfLayout end,setLayout=function(v) cfLayout=v end,rowRect={-200,200,-50,50}},
+local arrangement="honeycomb"
+local symbolSetting="hidden"
+local cluster=CreateFrame("Frame",nil,cfPicture)
+cluster:SetPoint("CENTER",cfPicture,"CENTER",0,0)
+local crossPositions={{-160,0},{-120,40},{-80,0},{-120,-40},{80,0},{120,40},{160,0},{120,-40}}
+for i,xy in ipairs(crossPositions) do
+    local f=CreateFrame("Frame","ControllerForeverPad"..i,cluster)
+    f:SetSize(40,40)
+    f:SetPoint("CENTER",cluster,"CENTER",xy[1],xy[2])
+end
+ControllerForever={PadDisplay={layout=function() return cfLayout end,setLayout=function(v) cfLayout=v end,
+        setMode=function(mode) cfLayout=mode=="ff" and "cross" or "compact" end,
+        arrangement=function() return arrangement end,setArrangement=function(v) arrangement=v end,
+        clusterFrame=function(set) if set=="top" then return cluster end end,
+        -- Deliberately bogus stale row geometry, which must not be used.
+        rowRect={-9999,9999,-1,1},
+        redrawSoon=function() ControllerForever.PadDisplay.placed="ready"; ControllerForever.PadDisplay.spotStamp="ready" end},
+    RuleBar={symbolSetting=function() return symbolSetting end,setPadStyle=function(v) symbolSetting=v end},
     RowBar={compact=function() return compact end,setCompact=function(v) compact=v end,
         compactSymbolsOn=function() return symbols end,setCompactSymbols=function(v) symbols=v end,
         compactEmptyOn=function() return empty end,setCompactEmpty=function(v) empty=v end,
@@ -217,7 +234,18 @@ local function homeTap(t)
 end
 homeTap("Dock CF")
 tick()
-assert(compact and cfLayout=="row" and symbols and empty and not inline and not fade and name and cfPicture:GetParent()~=nativeParent and cfPicture:IsVisible())
+assert(not compact and cfLayout=="compact" and arrangement=="standard" and symbolSetting=="auto")
+assert(cfPicture:GetParent()~=nativeParent and cfPicture:IsVisible())
+-- Cross geometry comes from actual picture slots, not the stale rowRect.
+assert(cfPicture:GetScale()>1 and cfPicture:GetScale()<1.3)
+assert(ControllerForeverPad1.point[4]==-160 and ControllerForeverPad2.point[5]==40)
+local homeBody=cfPicture:GetParent():GetParent():GetParent()
+assert(homeBody.point[3]==-6 and homeBody.h==450)
+local header
+for _,f in ipairs(frames) do
+    if f.parent==root and f.text=="Home" then header=f end
+end
+assert(header and not header:IsVisible())
 powerType="MANA"; power=40; casting=true
 tick()
 assert(visibleText("Mana  40 / 100") and visibleText("Test cast"))
@@ -227,8 +255,9 @@ assert(visibleText("Health  75 / 100") and visibleText("Mana  30 / 100"))
 hp,power=80,40
 cmd("map")
 assert(not cfPicture:IsVisible())
+assert(homeBody.point[3]==-58 and homeBody.h==360 and header:IsVisible())
 cmd("home")
-assert(cfPicture:IsVisible())
+assert(cfPicture:IsVisible() and not header:IsVisible() and homeBody.point[3]==-6)
 inCombat=true
 homeTap("Undock CF")
 assert(cfPicture:GetParent()~=nativeParent and ThorCompanionDB.dockCF)
@@ -236,14 +265,24 @@ inCombat=false
 homeTap("Undock CF")
 assert(cfPicture:GetParent()==nativeParent and cfPicture.point[1]=="TOPLEFT" and cfPicture:IsVisible())
 assert(cfLayout=="cross" and not compact and not symbols and not empty and inline and fade and not name)
+assert(arrangement=="honeycomb" and symbolSetting=="hidden")
 cfPicture.IsProtected=function() return true end
 homeTap("Dock CF")
 tick()
 assert(cfPicture:GetParent()==nativeParent)
 homeTap("Undock CF")
 cfPicture.IsProtected=nil
-cmd("cfreset compact"); assert(cfLayout=="compact" and not compact)
+cmd("cfreset compact"); assert(cfLayout=="compact" and not compact and arrangement=="standard")
 cmd("cfreset cross"); assert(cfLayout=="cross")
+-- Existing alpha.2 SavedVariables request the obsolete Trigger Bar.
+cmd("home")
+ThorCompanionDB.dockCF=true; ThorCompanionDB.cfDockVersion=2
+ThorCompanionDB.cfPrevious={layout="cross"}
+cfLayout="row"; compact=true
+tick()
+assert(cfLayout=="compact" and ThorCompanionDB.cfDockVersion==3 and cfPicture:GetParent()~=nativeParent)
+homeTap("Undock CF")
+assert(cfLayout=="cross" and cfPicture:GetParent()==nativeParent)
 cmd("map")
 assert(visibleText("Test zone"))
 assert(visibleText("40.0, 60.0"))
