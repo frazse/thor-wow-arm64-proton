@@ -32,9 +32,11 @@ local function bar(parent,x,y,w,h)
     local f=CreateFrame("StatusBar",nil,parent)
     f:SetSize(w,h); f:SetPoint("TOPLEFT",x,y)
     C.fill(f,.12,.15,.18)
-    f:SetStatusBarTexture("Interface/TargetingFrame/UI-StatusBar")
+    f:SetStatusBarTexture("Interface/Buttons/WHITE8X8")
     f:SetMinMaxValues(0,1); f:SetValue(0)
     local text=C.label(f,16); text:SetPoint("CENTER")
+    -- Outline keeps values readable on bright classes (e.g. Priest).
+    text:SetFont(STANDARD_TEXT_FONT,16,"OUTLINE")
     return {f=f,text=text,w=w}
 end
 -- Forever can return secret health/power numbers. Pass them straight to
@@ -55,6 +57,17 @@ local function updateBar(b,value,maxValue,name,r,g,blue)
     end
     b.f:SetMinMaxValues(0,1); b.f:SetValue(0)
     b.text:SetText(name)
+end
+local function healthColor()
+    local _,class=call(UnitClass,"player")
+    if type(class)=="string" and C.readable(class) then
+        local color=RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
+        if not color and C_ClassColor then color=call(C_ClassColor.GetClassColor,class) end
+        if color and C.number(color.r) and C.number(color.g) and C.number(color.b) then
+            return color.r,color.g,color.b
+        end
+    end
+    return .19,.56,.33 -- fallback if class information is not ready
 end
 local powerColors={MANA={.12,.38,.76},RAGE={.72,.18,.18},ENERGY={.75,.58,.13},FOCUS={.72,.43,.14},RUNIC_POWER={.2,.65,.82}}
 -- These six live outside the compact picture holder. Never reparent or
@@ -389,7 +402,7 @@ function home:build(frame)
 end
 function home:live(dt)
     local h,m=call(UnitHealth,"player"),call(UnitHealthMax,"player")
-    updateBar(self.health,h,m,"Health",.19,.56,.33)
+    updateBar(self.health,h,m,"Health",healthColor())
     local power,token=call(UnitPowerType,"player")
     power=C.number(power)
     local color=powerColors[C.text(token)] or {.4,.48,.72}

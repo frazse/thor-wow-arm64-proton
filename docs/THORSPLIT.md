@@ -385,3 +385,10 @@ textures, base artwork is retained. Mouseover-only overlays are omitted.
   mirrors are display-only, not touch action buttons.
 - Other companion pages hide the whole dock. Undock or disabling the
   companion restores the original visuals and mouse state outside combat.
+
+### 0.5 alpha.5 — flat Home status bars
+
+- Health takes its color from the player's native WoW class color.
+  Resource colors remain tied to the active power type.
+- Health, resource, cast and XP use solid flat fills with dark backgrounds.
+  Value labels have an outline for readability on bright class colors.

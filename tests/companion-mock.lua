@@ -10,8 +10,8 @@ local function new(parent)
     function f:GetWidth() return self.w end
     function f:GetHeight() return self.h end
     function f:SetWidth(w) self.w=w end
-    function f:SetStatusBarTexture() end
-    function f:SetStatusBarColor() end
+    function f:SetStatusBarTexture(texture) self.statusTexture=texture end
+    function f:SetStatusBarColor(...) self.statusColor={...} end
     function f:SetMinMaxValues(a,b) self.range={a,b} end
     function f:SetValue(v) self.value=v end
     function f:SetFormattedText(fmt,...)
@@ -179,6 +179,9 @@ C_Map.GetMapInfo=function() return {name="Test map"} end
 local hp,power,powerType=80,60,"ENERGY"
 local function secret(n) return {secret=true,value=n} end
 issecretvalue=function(v) return type(v)=="table" and v.secret==true end
+local playerClass="DRUID"
+UnitClass=function() return playerClass,playerClass end
+RAID_CLASS_COLORS={DRUID={r=1,g=.49,b=.04},PRIEST={r=1,g=1,b=1}}
 UnitHealth=function() return hp end
 UnitHealthMax=function() return 100 end
 UnitPowerType=function() return 3,powerType end
@@ -260,6 +263,34 @@ local function visibleText(s)
 end
 assert(ThorCompanionDB.page=="home" and visibleText("Health  80 / 100") and visibleText("Energy  60 / 100"))
 assert(visibleText("Find the target"))
+local function barWithText(prefix)
+    for _,f in ipairs(frames) do
+        if f:IsVisible() and type(f.text)=="string" and f.text:sub(1,#prefix)==prefix
+            and f.parent.statusTexture then return f.parent,f end
+    end
+end
+local health,healthText=barWithText("Health")
+local energy=barWithText("Energy")
+assert(health.statusColor[1]==1 and health.statusColor[2]==.49 and health.statusColor[3]==.04)
+assert(energy.statusColor[1]==.75 and energy.statusColor[2]==.58)
+assert(healthText.font[3]=="OUTLINE")
+local flatBars=0
+for _,f in ipairs(frames) do
+    if f:IsVisible() and f.statusTexture then
+        assert(f.statusTexture=="Interface/Buttons/WHITE8X8")
+        flatBars=flatBars+1
+    end
+end
+assert(flatBars==4,"health, resource, cast and XP bars must be flat")
+playerClass="PRIEST"; tick()
+assert(health.statusColor[1]==1 and health.statusColor[2]==1 and health.statusColor[3]==1)
+playerClass="UNKNOWN"; tick()
+assert(health.statusColor[1]==.19 and health.statusColor[2]==.56 and health.statusColor[3]==.33)
+C_ClassColor={GetClassColor=function(class) if class=="MAGE" then return {r=.25,g=.78,b=.92} end end}
+playerClass="MAGE"; tick()
+assert(health.statusColor[1]==.25 and health.statusColor[2]==.78 and health.statusColor[3]==.92)
+playerClass="DRUID"; tick()
+
 local function homeTap(t)
     for _,f in ipairs(frames) do
         if f:IsVisible() and f.text==t and f.parent.scripts.OnClick then f.parent.scripts.OnClick(); return end
