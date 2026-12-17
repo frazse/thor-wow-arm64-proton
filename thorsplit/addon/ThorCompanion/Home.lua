@@ -1,5 +1,6 @@
 -- Home is an ordinary addon panel. The optional dock moves only CF's
--- non-secure picture holder; the native action frames and bindings stay put.
+-- non-secure picture holder and mirrors the six separate secure buttons.
+-- Native action frames and bindings stay put.
 local _, C = ...
 local home={}
 local function combat() return InCombatLockdown and InCombatLockdown() end
@@ -56,7 +57,114 @@ local function updateBar(b,value,maxValue,name,r,g,blue)
     b.text:SetText(name)
 end
 local powerColors={MANA={.12,.38,.76},RAGE={.72,.18,.18},ENERGY={.75,.58,.13},FOCUS={.72,.43,.14},RUNIC_POWER={.2,.65,.82}}
+-- These six live outside the compact picture holder. Never reparent or
+-- reposition their secure action buttons. Mirror their artwork and suppress
+-- only the original presentation, not the controller bindings.
+local extraKeys={{"L3","L3"},{"LB","LB"},{"SE","View"},{"ST","Start"},{"RB","RB"},{"R3","R3"}}
+local function copyIcon(dst,src)
+    local atlas=call(src.GetAtlas,src)
+    local file=call(src.GetTexture,src)
+    if C.readable(atlas) and type(atlas)=="string" and atlas~="" then
+        if dst.mirrorAtlas~=atlas then
+            call(dst.SetAtlas,dst,atlas)
+            dst.mirrorAtlas,dst.mirrorFile=atlas,nil
+        end
+    elseif C.readable(file) and (type(file)=="string" or type(file)=="number") then
+        if dst.mirrorFile~=file or dst.mirrorAtlas then
+            dst:SetTexture(file)
+            dst.mirrorAtlas,dst.mirrorFile=nil,file
+        end
+    elseif dst.mirrorAtlas or dst.mirrorFile then
+        dst:SetTexture(nil)
+        dst.mirrorAtlas,dst.mirrorFile=nil,nil
+    end
+    local r,g,b,a=call(src.GetVertexColor,src)
+    if C.number(r) and C.number(g) and C.number(b) then
+        dst:SetVertexColor(r,g,b,C.number(a) or 1)
+    else dst:SetVertexColor(1,1,1,1) end
+    dst:SetAlpha(C.number(call(src.GetAlpha,src)) or 1)
+    local desaturated=call(src.IsDesaturated,src)
+    if C.readable(desaturated) and type(desaturated)=="boolean" then
+        call(dst.SetDesaturated,dst,desaturated)
+    end
+    dst:SetShown(call(src.IsShown,src)~=false)
+end
+local watched={}
+local function suppressExtra(slot)
+    local old=slot.original
+    if not old then return end
+    if C.number(call(old.f.GetAlpha,old.f))~=0 then
+        old.suppressing=true
+        call(old.f.SetAlpha,old.f,0)
+        old.suppressing=nil
+    end
+end
+local function watchExtra(source,slot)
+    if watched[source] or not hooksecurefunc then return end
+    watched[source]=pcall(hooksecurefunc,source,"SetAlpha",function(_,alpha)
+        local old=slot.original
+        if not old or old.f~=source or old.suppressing then return end
+        local n=C.number(alpha)
+        if n then
+            old.alpha=n
+            if n>0 then suppressExtra(slot) end
+        end
+    end)
+end
+local function releaseExtra(slot)
+    local old=slot.original
+    if not old then return end
+    if combat() then return end
+    slot.original=nil -- disable our alpha post-hook before restoring
+    call(old.f.SetAlpha,old.f,old.alpha)
+    if old.mouse~=nil then call(old.f.EnableMouse,old.f,old.mouse) end
+    slot.start,slot.duration=nil,nil
+    call(slot.cooldown.Clear,slot.cooldown)
+    slot.frame:Hide()
+end
+local function syncExtras(on)
+    if not home.extras then return end
+    for _,slot in ipairs(home.extras) do
+        local source=on and _G["ControllerForeverShoulder"..slot.key]
+        if source and (call(source.IsForbidden,source) or not source.icon) then source=nil end
+        if slot.original and slot.original.f~=source then releaseExtra(slot) end
+        if source and (not slot.original or slot.original.f==source) then
+            local shown=call(source.IsShown,source)
+            if not slot.original and shown and not combat() then
+                local alpha=C.number(call(source.GetAlpha,source))
+                -- Wait for CF to leave its own hidden Trigger Bar state.
+                if alpha and alpha>0 then
+                    local mouse=call(source.IsMouseEnabled,source)
+                    slot.original={f=source,alpha=alpha}
+                    if C.readable(mouse) and type(mouse)=="boolean" then slot.original.mouse=mouse end
+                    watchExtra(source,slot)
+                end
+            end
+            if slot.original then
+                -- CF can update the action on any modifier change, even in combat.
+                if shown and home.dock:IsVisible() then
+                    copyIcon(slot.icon,source.icon)
+                    local start,duration
+                    if source.cooldown then start,duration=call(source.cooldown.GetCooldownTimes,source.cooldown) end
+                    start,duration=C.number(start),C.number(duration)
+                    if start and duration and duration>0 then
+                        if slot.start~=start or slot.duration~=duration then
+                            call(slot.cooldown.SetCooldown,slot.cooldown,start/1000,duration/1000)
+                        end
+                    elseif slot.duration then call(slot.cooldown.Clear,slot.cooldown) end
+                    slot.start,slot.duration=start,duration
+                end
+                -- Respect CF's requested dim/hidden state (e.g. hold sets).
+                slot.frame:SetAlpha(slot.original.alpha)
+                slot.frame:SetShown(shown==true)
+                suppressExtra(slot)
+                if not combat() and call(source.IsMouseEnabled,source) then call(source.EnableMouse,source,false) end
+            end
+        elseif not slot.original then slot.frame:Hide() end
+    end
+end
 local function restore()
+    syncExtras(false)
     local state=home.attached
     if not state then return end
     if combat() or not safe(state.f) then return end
@@ -165,7 +273,7 @@ local function compactBounds(pd,holder)
     end
     return {l-4,r+4,b-4,t+4}
 end
--- Do not hook or replace CF functions. Its layout may redraw after world
+-- Do not replace CF functions. Its layout may redraw after world
 -- changes; reapply only to the known, verified ordinary picture holder.
 function C.syncControllerDock(enabled)
     if not home.dock then return end
@@ -178,10 +286,16 @@ function C.syncControllerDock(enabled)
         if C.db and not C.db.dockCF then restoreSettings() end
         return
     end
-    if combat() then return end
+    if combat() then
+        if home.attached then syncExtras(true) end
+        return
+    end
     if home.attached and home.attached.f~=f then restore() end
     local rect=compactBounds(pd,f)
-    if not rect then return end
+    if not rect then
+        if home.attached then syncExtras(true) end
+        return
+    end
     local w,h=rect[2]-rect[1],rect[4]-rect[3]
     if w<=0 or h<=0 or not (f.GetParent and f.GetNumPoints and f.SetParent) then return end
     local scale=math.min(1.7,home.dock:GetWidth()/w,home.dock:GetHeight()/h)
@@ -202,7 +316,7 @@ function C.syncControllerDock(enabled)
         if f.GetFrameStrata and f:GetFrameStrata()~="HIGH" then f:SetFrameStrata("HIGH") end
         if f.GetFrameLevel and f:GetFrameLevel()<home.dock:GetFrameLevel()+2 then f:SetFrameLevel(home.dock:GetFrameLevel()+2) end
     end)
-    if ok then home.dockText:Hide() end
+    if ok then home.dockText:Hide(); syncExtras(true) end
     if not ok then
         C.db.dockCF=false
         restore()
@@ -223,16 +337,48 @@ function home:build(frame)
     self.power=bar(frame,291,0,285,26)
     self.dock=box(frame,0,-33,576,151)
     self.dockText=label(self.dock,12,-51,552,18)
+    self.extraRow=box(frame,0,-187,576,46)
+    self.extras={}
+    for i,entry in ipairs(extraKeys) do
+        local slot=CreateFrame("Frame",nil,self.extraRow)
+        slot:SetSize(92,46); slot:SetPoint("TOPLEFT",(i-1)*96+2,0)
+        local disc=CreateFrame("Frame",nil,slot)
+        disc:SetSize(38,38); disc:SetPoint("LEFT",3,0)
+        local icon=disc:CreateTexture(nil,"ARTWORK")
+        icon:SetAllPoints(disc)
+        if disc.CreateMaskTexture and icon.AddMaskTexture then
+            local mask=disc:CreateMaskTexture()
+            mask:SetTexture("Interface/CharacterFrame/TempPortraitAlphaMask","CLAMPTOBLACKADDITIVE","CLAMPTOBLACKADDITIVE")
+            mask:SetAllPoints(icon); icon:AddMaskTexture(mask)
+            disc.mask=mask
+        end
+        local rim=disc:CreateTexture(nil,"OVERLAY")
+        rim:SetAllPoints(disc)
+        local _,_,rule=cf()
+        if not (rule and rule.ringAtlas and pcall(rim.SetAtlas,rim,rule.ringAtlas)) then
+            rim:SetTexture("Interface/Buttons/UI-Quickslot2")
+        end
+        local cd=CreateFrame("Cooldown",nil,disc,"CooldownFrameTemplate")
+        cd:SetAllPoints(icon); cd:EnableMouse(false)
+        call(cd.SetDrawEdge,cd,false)
+        call(cd.SetSwipeTexture,cd,"Interface/CharacterFrame/TempPortraitAlphaMask")
+        call(cd.SetUseCircularEdge,cd,true)
+        local key=C.label(slot,14)
+        key:SetPoint("LEFT",disc,"RIGHT",3,0)
+        slot:Hide()
+        self.extras[i]={key=entry[1],frame=slot,icon=icon,cooldown=cd}
+        key:SetText(entry[2])
+    end
     self.dockButton,_,self.dockLabel=C.button(frame,"Dock CF",110,27,toggleDock)
-    self.dockButton:SetPoint("TOPRIGHT",frame,"TOPRIGHT",0,-190)
-    self.cast=bar(frame,0,-190,458,27)
-    local objective=box(frame,0,-226,305,152)
+    self.dockButton:SetPoint("TOPRIGHT",frame,"TOPRIGHT",0,-236)
+    self.cast=bar(frame,0,-236,458,27)
+    local objective=box(frame,0,-272,305,106)
     self.objective=label(objective,9,-7,287,17)
-    if self.objective.SetMaxLines then self.objective:SetMaxLines(5) end
+    if self.objective.SetMaxLines then self.objective:SetMaxLines(3) end
     local guide=C.button(objective,"Open Guide",287,31,function() C.selectPage("guide") end)
     guide:SetPoint("BOTTOM",0,6)
-    local mapBox=box(frame,312,-226,264,214)
-    self.map=C.newMap(mapBox,258,208)
+    local mapBox=box(frame,312,-272,264,168)
+    self.map=C.newMap(mapBox,258,162)
     -- Separate button covers the map: a tap opens the full view; no duplicate
     -- live Minimap frame or mouse/secure manipulation.
     local mapTap=CreateFrame("Button",nil,mapBox); mapTap:SetAllPoints(mapBox)

@@ -373,3 +373,15 @@ textures, base artwork is retained. Mouseover-only overlays are omitted.
 - Undock restores the saved layout/arrangement/symbol preferences.
   /thorcompanion cfreset compact selects the two normal crosses;
   cfreset cross selects the four-set Final Fantasy layout instead.
+
+### 0.5 alpha.4 — shoulder and menu icons on Home
+
+- The six independent CF shoulder/stick/menu buttons are mirrored in a
+  compact row under the native crosses: L3, LB, View, Start, RB, R3.
+  The icons follow the live CF action artwork and readable cooldown timing.
+- The original secure buttons stay where CF created them, with their
+  bindings intact. While docked, only their visible presentation is
+  suppressed and mouse interaction is disabled outside combat. The
+  mirrors are display-only, not touch action buttons.
+- Other companion pages hide the whole dock. Undock or disabling the
+  companion restores the original visuals and mouse state outside combat.

@@ -53,7 +53,17 @@ local function new(parent)
         self.text=s
     end
     for _,k in ipairs({"SetFrameStrata","EnableMouse","EnableMouseWheel","SetColorTexture","SetTextColor","SetJustifyH","SetJustifyV","SetTexture","RegisterEvent"}) do f[k]=function() end end
-    function f:SetTexture(file) self.file=file end
+    function f:SetTexture(file) self.file=file; self.atlas=nil end
+    function f:GetTexture() return self.file end
+    function f:SetAlpha(a) self.alpha=a end
+    function f:GetAlpha() return self.alpha or 1 end
+    function f:SetAtlas(a) self.atlas=a; self.file=nil end
+    function f:GetAtlas() return self.atlas end
+    function f:EnableMouse(v) self.mouse=v end
+    function f:IsMouseEnabled() return self.mouse end
+    function f:SetCooldown(a,b) self.cooldownStart,self.cooldownDuration=a,b end
+    function f:GetCooldownTimes() return self.cooldownStart,self.cooldownDuration end
+    function f:Clear() self.cooldownStart,self.cooldownDuration=nil,nil end
     function f:SetDrawLayer(layer,sub) self.drawLayer,self.sublevel=layer,sub end
     function f:SetTexCoord(a,b,c,d)
         assert(a>=-1e-8 and b<=1+1e-8 and c>=-1e-8 and d<=1+1e-8)
@@ -77,6 +87,10 @@ local function new(parent)
     function f:CreateFontString() return new(self) end
     frames[#frames+1]=f
     return f
+end
+hooksecurefunc=function(obj,method,hook)
+    local original=obj[method]
+    obj[method]=function(...) original(...); hook(...) end
 end
 CreateFrame=function(_,name,parent)
     local f=new(parent)
@@ -202,6 +216,26 @@ ControllerForever={PadDisplay={layout=function() return cfLayout end,setLayout=f
         compactInline=function() return inline end,setCompactInline=function(v) inline=v end,
         compactFadeSaved=function() return fade end,setCompactFade=function(v) fade=v end,
         compactNameOn=function() return name end,setCompactName=function(v) name=v end}}
+local extras={}
+for i,key in ipairs({"L3","LB","SE","ST","RB","R3"}) do
+    local f=CreateFrame("Button","ControllerForeverShoulder"..key,nativeParent)
+    f:SetPoint("TOPLEFT",nativeParent,"TOPLEFT",i*20,0)
+    f.mouse=true
+    f.IsProtected=function() return true end
+    f.icon=f:CreateTexture()
+    f.icon:SetTexture(2000+i)
+    f.cooldown=CreateFrame("Cooldown",nil,f)
+    f.binding=key
+    local originalEnable=f.EnableMouse
+    f.EnableMouse=function(self,v)
+        assert(not inCombat,"protected mouse change in combat")
+        originalEnable(self,v)
+    end
+    -- Fail immediately if ThorCompanion tries to move a protected button.
+    f.SetPoint=function() error("protected SetPoint") end
+    f.SetParent=function() error("protected SetParent") end
+    extras[i]=f
+end
 local ns={}
 assert(loadfile("thorsplit/addon/ThorCompanion/Core.lua"))("ThorCompanion",ns)
 local events=frames[#frames]
@@ -236,6 +270,34 @@ homeTap("Dock CF")
 tick()
 assert(not compact and cfLayout=="compact" and arrangement=="standard" and symbolSetting=="auto")
 assert(cfPicture:GetParent()~=nativeParent and cfPicture:IsVisible())
+local function mirror(file)
+    for _,f in ipairs(frames) do
+        if f.file==file and f.parent and not f.parent.IsProtected then return f end
+    end
+end
+for i,f in ipairs(extras) do
+    assert(f:GetAlpha()==0 and not f:IsMouseEnabled() and f:GetParent()==nativeParent)
+    assert(mirror(2000+i):IsVisible())
+end
+-- Modifier changes and CF redraws must update the mirror without changing bindings.
+inCombat=true
+extras[2].icon:SetTexture(3002)
+extras[2].cooldown:SetCooldown(500,5000)
+extras[2]:SetAlpha(.3)
+assert(extras[2]:GetAlpha()==0)
+tick()
+assert(mirror(3002):IsVisible() and mirror(3002).parent.parent:GetAlpha()==.3)
+assert(extras[2].binding=="LB")
+local mirroredCooldown
+for _,f in ipairs(frames) do
+    if f.parent==mirror(3002).parent and f.cooldownDuration==5 then mirroredCooldown=f end
+end
+assert(mirroredCooldown and mirroredCooldown.cooldownStart==.5)
+extras[2].cooldown:Clear()
+tick()
+assert(mirroredCooldown.cooldownDuration==nil)
+inCombat=false
+extras[2]:SetAlpha(1)
 -- Cross geometry comes from actual picture slots, not the stale rowRect.
 assert(cfPicture:GetScale()>1 and cfPicture:GetScale()<1.3)
 assert(ControllerForeverPad1.point[4]==-160 and ControllerForeverPad2.point[5]==40)
@@ -255,6 +317,7 @@ assert(visibleText("Health  75 / 100") and visibleText("Mana  30 / 100"))
 hp,power=80,40
 cmd("map")
 assert(not cfPicture:IsVisible())
+assert(not mirror(3002):IsVisible() and extras[2]:GetAlpha()==0)
 assert(homeBody.point[3]==-58 and homeBody.h==360 and header:IsVisible())
 cmd("home")
 assert(cfPicture:IsVisible() and not header:IsVisible() and homeBody.point[3]==-6)
@@ -264,6 +327,11 @@ assert(cfPicture:GetParent()~=nativeParent and ThorCompanionDB.dockCF)
 inCombat=false
 homeTap("Undock CF")
 assert(cfPicture:GetParent()==nativeParent and cfPicture.point[1]=="TOPLEFT" and cfPicture:IsVisible())
+for _,f in ipairs(extras) do assert(f:GetAlpha()==1 and f:IsMouseEnabled()) end
+assert(not mirror(3002):IsVisible())
+extras[2]:SetAlpha(.6)
+assert(extras[2]:GetAlpha()==.6,"undocked alpha hook still active")
+extras[2]:SetAlpha(1)
 assert(cfLayout=="cross" and not compact and not symbols and not empty and inline and fade and not name)
 assert(arrangement=="honeycomb" and symbolSetting=="hidden")
 cfPicture.IsProtected=function() return true end
@@ -283,6 +351,14 @@ tick()
 assert(cfLayout=="compact" and ThorCompanionDB.cfDockVersion==3 and cfPicture:GetParent()~=nativeParent)
 homeTap("Undock CF")
 assert(cfLayout=="cross" and cfPicture:GetParent()==nativeParent)
+homeTap("Dock CF")
+cmd("map")
+assert(extras[2]:GetAlpha()==0 and not mirror(3002):IsVisible())
+cmd("off")
+assert(extras[2]:GetAlpha()==1 and extras[2]:IsMouseEnabled())
+cmd("home")
+assert(extras[2]:GetAlpha()==0 and mirror(3002):IsVisible())
+homeTap("Undock CF")
 cmd("map")
 assert(visibleText("Test zone"))
 assert(visibleText("40.0, 60.0"))
