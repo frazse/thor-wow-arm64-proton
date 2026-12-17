@@ -127,3 +127,66 @@ assert(loadfile("thorsplit/addon/ThorSplit/Bootstrap.lua"))("ThorSplit",classic)
 event.scripts.OnEvent(event,"ADDON_LOADED","ThorSplit")
 assert(legacyCalled and ThorSplitDB)
 io.write("PASS: delayed SavedVariables initialisation and exclusive mode dispatch\n")
+
+-- V2 runs with the same mock APIs, using a separate SavedVariables namespace.
+local canvas,secondary
+local create=CreateFrame
+CreateFrame=function(kind,name,parent)
+    local f=create(kind,name,parent)
+    function f:EnableMouse() end
+    function f:Show() self.shown=true end
+    if name=="ThorSplitCanvas" then canvas=f; f:SetSize(1580,540) end
+    if name=="ThorSplitBottom" then secondary=f end
+    return f
+end
+function UIParent:SetAllPoints(rel) self.points={{"ALL",rel}} end
+function PolestarGuideFrame:IsClampedToScreen() return self.clamp end
+function PolestarGuideFrame:SetClampedToScreen(v) self.clamp=v end
+PolestarGuideFrame.clamp=true
+local hook
+hooksecurefunc=function(f,key,cb) if f==PolestarGuideFrame then hook=cb end end
+GetTime=function() return 10 end
+local v={}
+for _,file in ipairs({"V2","Selective","Bootstrap"}) do
+    assert(loadfile("thorsplit/addon/ThorSplit/"..file..".lua"))("ThorSplit",v)
+end
+ThorSplitDB={mode="v2",selective={active="untouched"}}
+local loadV=event
+loadV.scripts.OnEvent(loadV,"ADDON_LOADED","ThorSplit")
+local ev=event
+local function fire(e) ev.scripts.OnEvent(ev,e) end
+local cmd=SlashCmdList.THORSPLIT
+fire("PLAYER_LOGIN")
+assert(UIParent.points[1][2]==WorldFrame and splitMarker:GetParent()==canvas)
+eq(WorldFrame.points[2][4],-620)
+eq(select(2,v.V2.rect("top")),960)
+cmd("pin PolestarGuideFrame bottom TOPRIGHT -10 -10 1")
+local function verifyPin()
+    local pt=PolestarGuideFrame.points[1]
+    assert(pt[1]=="TOPRIGHT" and pt[2]==secondary and pt[3]=="TOPRIGHT")
+    eq(pt[4],-10); eq(pt[5],-10)
+    assert(PolestarGuideFrame.clamp==false)
+end
+verifyPin()
+PolestarGuideFrame:SetSize(320,270)
+PolestarGuideFrame:SetAllPoints()
+hook()
+verifyPin()
+PolestarGuideFrame:SetAllPoints()
+fire("PLAYER_ENTERING_WORLD")
+verifyPin()
+GetPhysicalScreenSize=function() return 1280,720 end
+fire("DISPLAY_SIZE_CHANGED")
+assert(not splitMarker:IsShown() and UIParent.points[1][2]==nil)
+GetPhysicalScreenSize=function() return 1280,1836 end
+canvas:SetSize(1280,1836)
+fire("DISPLAY_SIZE_CHANGED")
+verifyPin()
+eq(select(3,v.V2.rect("bottom")),-1116)
+eq(WorldFrame.points[2][5],1116)
+cmd("frame PolestarGuideFrame native")
+assert(PolestarGuideFrame.clamp)
+cmd("mode selective")
+assert(ThorSplitDB.mode=="selective" and ThorSplitDB.selective.active=="untouched")
+assert(UIParent.points[1][2]==nil)
+io.write("PASS: v2 canvas, corner pin, late addon move, transient resize, stacked, restore, rollback\n")

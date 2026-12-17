@@ -131,3 +131,40 @@ Examples (outside combat):
 
 Returning to legacy reloads the UI and restores its previous on/off setting.
 The selective mode is experimental and needs testing on the actual device.
+
+## V2 alpha — primary HUD and a separate bottom canvas
+
+Use the existing split launcher. Enter `/thorsplit mode v2` outside combat.
+The UI reloads. V2 has a separate profile store and starts with no assigned
+frames. Existing WoW Edit Mode positions still apply. Use a separate WoW
+layout if your old one was designed for the bottom screen.
+
+The viewer still crops a single image. A full-size invisible frame provides
+stable coordinates for the marker and the 3D viewport. UIParent follows
+the viewport. ThorSplitBottom spans the remainder. The bottom frame has
+no mouse handler. Assigned windows retain their original parents.
+
+Hardware smoke test:
+
+1. Check that the normal HUD and red range warnings appear centered on the
+   upper display. Use `/thorsplit status` for current dimensions.
+2. Run `/thorsplit probe` and tap the bottom button. It should disappear and
+   print a confirmation in chat. Repeat the command to hide it manually.
+3. With the guide visible, try
+   `/thorsplit pin PolestarGuideFrame bottom TOPRIGHT -10 -10 1`.
+   Use `top` for the main screen. Offsets are signed UI units (+X right,
+   +Y up) from the named anchor. Scale is relative to the original.
+4. Type `/reload`, zone, and change guide steps. Check that the same corner
+   stays pinned. `/thorsplit list` shows saved anchors and margins.
+5. Use `/thorsplit frame PolestarGuideFrame native` to release the guide.
+   Return to the previous implementation with `/thorsplit mode selective`
+   or the original with `/thorsplit mode legacy`.
+
+The options panel still accepts normalized center positions. Saving or
+dragging selects the nearest screen region and converts the position to
+a fixed anchor offset. Use pin for precise margins. Move managed frames
+through ThorSplit, as it tries to restore positions after other addons
+move them. Protected or forbidden frames are excluded. Outside-parent
+hit testing, addon-specific clipping, and game elements that use physical
+screen coordinates require device testing. A transient unsupported resolution
+temporarily disables the split until the expected dimensions return.

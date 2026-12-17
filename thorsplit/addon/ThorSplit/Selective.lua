@@ -4,14 +4,17 @@ local _, bootstrap = ...
 function bootstrap.StartSelective(...)
 local _, ns = ...
 local db = ThorSplitDB
-db.selective = db.selective or {}
-local cfg = db.selective
+local V = db.mode=="v2" and ns.V2
+local canvas = V and V.initialize() or UIParent
+local key = V and "v2" or "selective"
+db[key] = db[key] or {}
+local cfg = db[key]
 cfg.profiles = cfg.profiles or { Default = {} }
 cfg.active = cfg.active or "Default"
 if not cfg.profiles[cfg.active] then cfg.profiles[cfg.active] = {} end
 if cfg.enabled == nil then cfg.enabled = true end
 local function profile() return cfg.profiles[cfg.active] end
-local function say(msg) print("|cff66ccffThorSplit Selective:|r "..msg) end
+local function say(msg) print((V and "|cff66ccffThorSplit v2:|r " or "|cff66ccffThorSplit Selective:|r ")..msg) end
 local function combat() return InCombatLockdown() end
 local function safeNumber(n, fallback, low, high)
     n = tonumber(n)
@@ -32,6 +35,7 @@ local function bounds(w, h, physicalW, physicalH, screen)
 end
 ns.SelectiveBounds = bounds
 local function screenBounds(screen)
+    if V then return V.rect(screen) end
     local pw, ph = GetPhysicalScreenSize()
     if not pw or not ph or pw <= 0 or ph <= 0 then return end
     return bounds(UIParent:GetWidth(), UIParent:GetHeight(), pw, ph, screen)
@@ -46,13 +50,13 @@ local function mark(on)
         return true
     end
     local pw,ph = GetPhysicalScreenSize()
-    local uw,uh = UIParent:GetWidth(),UIParent:GetHeight()
+    local uw,uh = canvas:GetWidth(),canvas:GetHeight()
     if not pw or not ph or pw<=0 or ph<=0 or not uw or not uh or uw<=0 or uh<=0 then
         if marker then marker:Hide() end
         return false
     end
     if not marker then
-        marker = CreateFrame("Frame", "ThorSplitSelectiveMarker", UIParent)
+        marker = CreateFrame("Frame", "ThorSplitSelectiveMarker", canvas)
         marker:SetFrameStrata("TOOLTIP")
         markerLeft = marker:CreateTexture(nil, "OVERLAY")
         markerLeft:SetColorTexture(1, 0, 1, 1)
@@ -68,7 +72,7 @@ local function mark(on)
     markerLeft:SetSize(x,y)
     markerRight:SetSize(x,y)
     marker:ClearAllPoints()
-    marker:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", 0, 0)
+    marker:SetPoint("BOTTOMRIGHT", canvas, "BOTTOMRIGHT", 0, 0)
     marker:SetShown(true)
     return true
 end
@@ -76,6 +80,13 @@ end
 local worldResult="not applied yet"
 local function world()
     if combat() then return false,"combat" end
+    if V then
+        if not cfg.enabled then V.reset(); mark(false); return true,"off" end
+        local ok,reason=V.layout()
+        if not ok then return false,reason end
+        if not mark(true) then return false,"marker not ready" end
+        return true,"split"
+    end
     if not cfg.enabled then
         WorldFrame:ClearAllPoints()
         WorldFrame:SetAllPoints()
@@ -109,6 +120,7 @@ local function applyWorld()
     end
     if not ok or not done then
         mark(false)
+        if V and not combat() then pcall(V.reset) end
         return false
     end
     return true
@@ -139,12 +151,15 @@ local original, applied, pending = {}, {}, false
 local function snapshot(f)
     local points = {}
     for i=1,f:GetNumPoints() do points[i] = {f:GetPoint(i)} end
-    return { points=points, scale=f:GetScale() }
+    local state={ points=points, scale=f:GetScale() }
+    if V and f.IsClampedToScreen then state.clamped=f:IsClampedToScreen() end
+    return state
 end
 local function restore(name)
     local f, prev = eligible(name), original[name]
     if not f or not prev or combat() then return end
     local ok = pcall(function()
+        if prev.clamped~=nil then f:SetClampedToScreen(prev.clamped) end
         f:SetScale(prev.scale)
         f:ClearAllPoints()
         for _, p in ipairs(prev.points) do f:SetPoint(unpack(p)) end
@@ -174,22 +189,35 @@ local function place(name, entry)
     local home = original[name] or snapshot(f)
     original[name] = home
     local before = snapshot(f)
+    if V then V.writing=true end
     local ok, problem = pcall(function()
         local ue = UIParent:GetEffectiveScale()
         f:SetScale(home.scale * safeNumber(entry.scale,1,.25,3))
         local k = f:GetEffectiveScale()/ue
         local fit = math.min(1,(r-l)/(fw*k),(t-b)/(fh*k))
         if fit < 1 then f:SetScale(f:GetScale()*fit); k=f:GetEffectiveScale()/ue end
+        if V then V.position(f,entry,k,fw,fh); return end
         local cx,cy = centerIn(l,r,b,t,safeNumber(entry.x,.5,0,1),safeNumber(entry.y,.5,0,1),fw*k,fh*k)
         f:ClearAllPoints()
         f:SetPoint("CENTER", UIParent, "BOTTOMLEFT", cx/k, cy/k)
     end)
     if not ok then
         pcall(function()
+            if before.clamped~=nil then f:SetClampedToScreen(before.clamped) end
             f:SetScale(before.scale); f:ClearAllPoints()
             for _, p in ipairs(before.points) do f:SetPoint(unpack(p)) end
         end)
+        if V then V.writing=false end
         return false, tostring(problem)
+    end
+    if V then
+        V.writing=false
+        pcall(V.watch,f,name,function(n)
+            local e=profile()[n]
+            if not e or not cfg.enabled or _G[n]~=f then return end
+            if combat() then pending=true; return end
+            pcall(place,n,e)
+        end)
     end
     applied[name]=true
     return true
@@ -203,12 +231,13 @@ local function applyNew(force)
         end
     end
 end
-local function assign(name, screen, x, y, scale)
+local function assign(name, screen, x, y, scale, point, dx, dy)
     if combat() then say("leave combat first"); return end
     local f, err = eligible(name)
     if not f then say(name..": "..err); return end
     local prev = profile()[name]
     local entry = {screen=screen,x=safeNumber(x,.5,0,1),y=safeNumber(y,.5,0,1),scale=safeNumber(scale,prev and prev.scale or 1,.25,3)}
+    if point then entry.point,entry.dx,entry.dy=point,dx,dy end
     local ok, reason = place(name,entry)
     if not ok then say(name..": "..tostring(reason)); return end
     profile()[name]=entry
@@ -292,7 +321,7 @@ local function dragSelected()
         mover:SetBackdropColor(.1,.4,.7,.25); mover:SetBackdropBorderColor(.3,.8,1,1)
         local label=mover:CreateFontString(nil,"OVERLAY","GameFontNormalLarge")
         label:SetPoint("CENTER"); label:SetText("Drag • right-click to cancel")
-        mover:SetClampedToScreen(true)
+        mover:SetClampedToScreen(not V)
     end
     local w,h=f:GetWidth()*k,f:GetHeight()*k
     mover:SetSize(math.max(30,w),math.max(24,h))
@@ -357,7 +386,7 @@ local function buildPanel()
         local f=CreateFrame("Button",nil,panel,"UIPanelButtonTemplate")
         f:SetSize(w,28); f:SetPoint("TOPLEFT",x,y); f:SetText(s); f:SetScript("OnClick",fn); return f
     end
-    label("ThorSplit — Selective layout",14,-12)
+    label(V and "ThorSplit v2" or "ThorSplit — Selective layout",14,-12)
     button("Close",302,-6,66,function() panel:Hide() end)
     label("Frame name",14,-43)
     nameBox=input(18,-63,250,"PolestarGuideFrame")
@@ -386,8 +415,14 @@ SLASH_THORSPLIT1="/thorsplit"
 SlashCmdList.THORSPLIT=function(arg)
     local cmd, rest=(arg or ""):match("^%s*(%S*)%s*(.-)%s*$")
     cmd=cmd:lower()
-    if cmd=="mode" and rest=="legacy" then
+    if cmd=="mode" and (rest=="selective" or rest=="v2") then
         if combat() then say("leave combat first"); return end
+        if V then V.reset() end
+        db.mode=rest
+        ReloadUI()
+    elseif cmd=="mode" and rest=="legacy" then
+        if combat() then say("leave combat first"); return end
+        if V then V.reset() end
         db.mode=nil
         db.on=db.legacyWasOn~=false
         ReloadUI()
@@ -396,6 +431,16 @@ SlashCmdList.THORSPLIT=function(arg)
         if cmd=="off" then restoreAll() end
         cfg.enabled=cmd=="on"
         if applyWorld() and cfg.enabled then applyNew(true) end
+    elseif V and cmd=="probe" then
+        if not combat() then V.probe(say) end
+    elseif V and cmd=="pin" then
+        local n,screen,point,dx,dy,scale=rest:match("^(%S+)%s+(%S+)%s+(%S+)%s+(%S+)%s+(%S+)%s*(%S*)$")
+        point=point and point:upper()
+        if not n or (screen~="top" and screen~="bottom") or not V.valid(point)
+            or not tonumber(dx) or not tonumber(dy) then
+            say("pin NAME top|bottom TOPRIGHT -10 -10 [scale]"); return
+        end
+        assign(n,screen,.5,.5,scale,point,tonumber(dx),tonumber(dy))
     elseif cmd=="frame" then
         local name,screen,x,y,scale=rest:match("^(%S+)%s+(%S+)%s*(%S*)%s*(%S*)%s*(%S*)$")
         if not name then say("frame NAME top|bottom [x y scale] or frame NAME native"); return end
@@ -404,7 +449,10 @@ SlashCmdList.THORSPLIT=function(arg)
         else say("screen must be top, bottom or native") end
     elseif cmd=="profile" then changeProfile(rest)
     elseif cmd=="list" then
-        for name, e in pairs(profile()) do say(name.." "..e.screen.." "..e.x.." "..e.y.." "..e.scale) end
+        for name, e in pairs(profile()) do
+            local pos=e.point and (e.point.." "..e.dx.." "..e.dy) or (e.x.." "..e.y)
+            say(name.." "..e.screen.." "..pos.." "..e.scale)
+        end
     elseif cmd=="options" or cmd=="" then buildPanel()
     elseif cmd=="reapply" then
         if combat() then say("leave combat first"); return end
@@ -415,6 +463,7 @@ SlashCmdList.THORSPLIT=function(arg)
         say(string.format("physical %sx%s, UIParent %.1fx%.1f, WorldFrame %.1fx%.1f",
             tostring(pw),tostring(ph),UIParent:GetWidth(),UIParent:GetHeight(),WorldFrame:GetWidth(),WorldFrame:GetHeight()))
     else
+        if V then say("probe | pin NAME top|bottom TOPRIGHT -10 -10 [scale] | mode selective") end
         say("options | frame NAME top|bottom [x y scale] | frame NAME native | profile NAME | list | reapply | status | mode legacy | on | off")
         say("Protected Blizzard frames: use Edit Mode. X/Y are normalized (0–1), Y increases upward.")
     end
@@ -430,7 +479,7 @@ local function settleWorld()
     local function run()
         if token~=generation then return end
         if combat() then pending=true; return end
-        if applyWorld() then applyNew(false) end
+        if applyWorld() then applyNew(V and true or false) end
     end
     run()
     -- The game may restore its own anchors after login, reload or zoning.

@@ -1757,12 +1757,12 @@ SlashCmdList.THORSPLIT = function(arg)
     local db = settings()
     local cmd, rest = (arg or ""):lower():match("^(%S*)%s*(.-)$")
     if cmd == "mode" then
-        if rest ~= "selective" then say("usage: /thorsplit mode selective"); return end
+        if rest ~= "selective" and rest ~= "v2" then say("usage: /thorsplit mode selective|v2"); return end
         if InCombatLockdown() then say("not during combat"); return end
         db.legacyWasOn = db.on
         db.on = false
         apply(true) -- restore legacy controller CVars and layout before switching
-        db.mode = "selective"
+        db.mode = rest
         ReloadUI()
         return
     elseif cmd == "off" then db.on = false
