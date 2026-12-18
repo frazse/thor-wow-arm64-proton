@@ -479,3 +479,18 @@ textures, base artwork is retained. Mouseover-only overlays are omitted.
   of the energy/rage bar. It reads the underlying mana pool explicitly,
   uses native status bar setters (including secret values), and hides
   when the druid returns to mana or changes to another power type.
+
+### 0.5 alpha.11 — native rectangular minimap
+
+- Native mode directly sizes and centers the existing Minimap renderer
+  inside the full Home map box (256 × 143 local units), translating both
+  dimensions through the actual effective scale. Native masks and pins
+  are unchanged. Where supported, the dock clips overflowing cluster
+  chrome; the companion's zoom buttons remain overlaid and accessible.
+- The previous aspect-preserving layout is available with
+  /thorcompanion minimap fit. If another skin repeatedly reasserts the
+  renderer's size, native mode restores the old geometry and falls back
+  to aspect fitting. /thorcompanion minimap native retries the rectangle;
+  /thorcompanion minimap status reports the active mode and its dimensions.
+- The renderer's original dimensions and anchors are restored before
+  switching mode or undocking. No changes to the mana overlay.

@@ -1,7 +1,7 @@
 -- Optional native Home minimap. Prefer the whole ordinary cluster, then
 -- try the ordinary map renderer alone if the cluster cannot be moved.
 local _, C = ...
-local holder,preview,tap,state,failure
+local holder,preview,tap,state,failure,box
 local function combat() return InCombatLockdown and InCombatLockdown() end
 local function safe(f)
     return f and not (f.IsForbidden and f:IsForbidden()) and not (f.IsProtected and f:IsProtected())
@@ -39,7 +39,7 @@ local function presentation(active)
     tap:SetShown(not active)
 end
 function C.createMinimapDock(parent,art,button)
-    preview,tap=art,button
+    preview,tap,box=art,button,parent
     holder=CreateFrame("Frame",nil,parent)
     -- Leave a touch-sized lane for Home's translucent zoom controls.
     holder:SetSize(parent:GetWidth()-36,parent:GetHeight()-8)
@@ -47,10 +47,31 @@ function C.createMinimapDock(parent,art,button)
     holder:SetFrameLevel(parent:GetFrameLevel()+1)
     holder:Hide()
 end
+-- Rectangular native mode uses the whole Home map box; the old
+-- aspect-preserving mode keeps its separate zoom lane as a fallback.
+local function layoutHolder(rectangle)
+    holder:SetSize(box:GetWidth()-(rectangle and 8 or 36),box:GetHeight()-8)
+    holder:ClearAllPoints()
+    holder:SetPoint("CENTER",box,"CENTER",rectangle and 0 or -14,0)
+    if holder.SetClipsChildren then pcall(holder.SetClipsChildren,holder,rectangle) end
+end
+local function restoreRenderer(old)
+    local map=old.renderer
+    if not map then return true end
+    if not safe(map.f) then return false end
+    local ok=pcall(function()
+        map.f:SetSize(map.w,map.h)
+        map.f:ClearAllPoints()
+        for _,p in ipairs(map.points) do map.f:SetPoint(unpack(p)) end
+    end)
+    if ok then old.renderer=nil end
+    return ok
+end
 local function restore()
     if not state then return true end
     if combat() or not safe(state.f) then return false end
     local old=state
+    if not restoreRenderer(old) then return false end
     local ok=pcall(function()
         local f=old.f
         f:SetParent(old.parent)
@@ -67,22 +88,25 @@ local function restore()
 end
 function C.nativeMinimapActive() return state~=nil end
 function C.minimapDockStatus()
-    if state then return "Native minimap docked ("..state.name..")." end
+    if state then
+        local shape=state.rectangle and (state.rectW and string.format("rectangle %.0fx%.0f",state.rectW,state.rectH) or "rectangle pending") or "aspect fit"
+        return "Native minimap docked ("..state.name.."; "..shape..")."
+    end
     if failure then return failure end
-    if C.db and C.db.minimapMode=="native" then return "Native minimap requested; waiting for canvas or combat to end." end
+    if C.db and (C.db.minimapMode=="native" or C.db.minimapMode=="fit") then return "Native minimap requested; waiting for canvas or combat to end." end
     return "Custom map active."
 end
 function C.minimapDockSummary()
-    if state then return "Native: "..state.name end
-    if not C.db or C.db.minimapMode~="native" then return "" end
+    if state then return state.rectangle and "Native minimap: rectangle" or "Native minimap: aspect fit" end
+    if not C.db or (C.db.minimapMode~="native" and C.db.minimapMode~="fit") then return "" end
     return failure and "Native blocked (see chat status)" or "Native minimap pending"
 end
 function C.setMinimapMode(mode)
     if combat() then return false,"Leave combat to change the minimap layout." end
-    if mode~="native" and mode~="custom" then return false,"Use minimap native, custom or status." end
+    if mode~="native" and mode~="fit" and mode~="custom" then return false,"Use minimap native, fit, custom or status." end
+    if state and (mode=="custom" or C.db.minimapMode~=mode or (mode=="native" and not state.rectangle)) and not restore() then return false,"Native minimap restore deferred." end
     C.db.minimapMode=mode
     failure=nil
-    if mode=="custom" and not restore() then return false,"Native minimap restore deferred." end
     return true
 end
 -- Frame sizes alone are misleading: the native cluster can have a small
@@ -148,17 +172,67 @@ local function fit()
         f:SetPoint("CENTER",holder,"CENTER",x,y)
     end)
 end
+-- Resize the *renderer*, not just its cluster. Effective scales translate
+-- the Home rectangle into Minimap's own coordinate system, including skins
+-- that set independent child scale. Keep Blizzard's native mask and pins.
+local function fitRectangle()
+    if not state or not state.rectangle or combat() or not holder:IsVisible() then return end
+    local m=_G.Minimap
+    if not safe(m) or not childOf(m,state.f) then return end
+    local ms,hs=C.number(m:GetEffectiveScale()),C.number(holder:GetEffectiveScale())
+    if not ms or not hs or ms<=0 or hs<=0 then return end
+    local w,h=holder:GetWidth()*hs/ms,holder:GetHeight()*hs/ms
+    local mw,mh=C.number(m:GetWidth()),C.number(m:GetHeight())
+    if not mw or not mh or mw<=0 or mh<=0 then return end
+    local point,relative,rp,x,y=m:GetPoint()
+    local positioned=point=="CENTER" and relative==holder and rp=="CENTER" and (x or 0)==0 and (y or 0)==0 and m:GetNumPoints()==1
+    if positioned and math.abs(mw-w)<.5 and math.abs(mh-h)<.5 then
+        state.rectW,state.rectH=holder:GetWidth(),holder:GetHeight()
+        state.overrides=0
+        return
+    end
+    if not state.renderer then
+        local points={}
+        for i=1,m:GetNumPoints() do points[i]={m:GetPoint(i)} end
+        state.renderer={f=m,w=mw,h=mh,points=points}
+    elseif state.rectW then
+        state.overrides=(state.overrides or 0)+1
+    end
+    local ok=false
+    if (state.overrides or 0)<3 then
+        ok=pcall(function()
+            m:ClearAllPoints(); m:SetPoint("CENTER",holder,"CENTER",0,0)
+            m:SetSize(w,h)
+        end)
+    end
+    local actualW,actualH=C.number(m:GetWidth()),C.number(m:GetHeight())
+    if ok and actualW and actualH and math.abs(actualW-w)<1 and math.abs(actualH-h)<1 then
+        state.rectW,state.rectH=holder:GetWidth(),holder:GetHeight()
+        return
+    end
+    -- Do not keep fighting a minimap skin which insists on its own size.
+    if restoreRenderer(state) then
+        state.rectangle=false
+        layoutHolder(false)
+        fit()
+    end
+end
+local function applyFit()
+    if state.rectangle then fitRectangle() else fit() end
+end
 local function attempt(f,name)
     if not f then return false,name.." unavailable" end
     local checked,ordinary,reason=pcall(ordinaryTree,f)
     if not checked or not ordinary then return false,name..": "..(reason or "frame safety check failed") end
     local w,h=C.number(f:GetWidth()),C.number(f:GetHeight())
     if not w or not h or w<1 or h<1 then return false,name..": size unavailable" end
+    local rectangle=C.db.minimapMode=="native"
+    layoutHolder(rectangle)
     local scale=math.min(holder:GetWidth()/w,holder:GetHeight()/h,2)
     if scale<.2 then return false,name..": cannot fit safely" end
     local points={}
     for i=1,f:GetNumPoints() do points[i]={f:GetPoint(i)} end
-    state={f=f,name=name,parent=f:GetParent(),points=points,scale=f:GetScale(),strata=f:GetFrameStrata(),
+    state={f=f,name=name,rectangle=rectangle,parent=f:GetParent(),points=points,scale=f:GetScale(),strata=f:GetFrameStrata(),
         level=f:GetFrameLevel(),shown=f:IsShown(),alpha=f:GetAlpha()}
     local ok,err=pcall(function()
         f:SetParent(holder)
@@ -170,7 +244,7 @@ local function attempt(f,name)
     end)
     if ok then
         presentation(true)
-        fit()
+        applyFit()
         local m=_G.Minimap
         if not holder:IsVisible() or (m and m:IsVisible() and (not m.GetEffectiveAlpha or m:GetEffectiveAlpha()>0)) then
             return true
@@ -182,7 +256,7 @@ local function attempt(f,name)
 end
 function C.syncMinimapDock(enabled)
     if not holder then return end
-    local on=enabled and C.db and C.db.minimapMode=="native"
+    local on=enabled and C.db and (C.db.minimapMode=="native" or C.db.minimapMode=="fit")
     if not on then restore(); return end
     if combat() then return end
     if state then
@@ -193,7 +267,7 @@ function C.syncMinimapDock(enabled)
                 or (holder:IsVisible() and not m:IsVisible()))) then
             if restore() then failure="Native minimap changed or hidden externally; using custom preview." end
         else
-            fit()
+            applyFit()
         end
         return
     end

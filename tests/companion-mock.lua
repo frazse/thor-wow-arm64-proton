@@ -7,6 +7,7 @@ print=function(s) log[#log+1]=s end
 local function new(parent)
     local f={parent=parent,scripts={},shown=true,scale=1,w=0,h=0}
     function f:SetSize(w,h) self.w,self.h=w,h end
+    function f:SetClipsChildren(v) self.clips=v end
     function f:GetWidth() return self.w end
     function f:GetHeight() return self.h end
     function f:SetWidth(w) self.w=w end
@@ -280,6 +281,7 @@ MinimapCluster:SetPoint("TOPRIGHT",mapParent,"TOPRIGHT",-8,-8)
 MinimapCluster:SetScale(.85)
 Minimap=CreateFrame("Frame","Minimap",MinimapCluster)
 Minimap:SetSize(140,140)
+Minimap:SetPoint("TOPLEFT",MinimapCluster,"TOPLEFT",20,-30)
 local nativeZoom=2
 Minimap.GetZoom=function() return nativeZoom end
 Minimap.GetZoomLevels=function() return 6 end
@@ -367,7 +369,7 @@ end
 zoomTap("+"); tick(); assert(math.abs(ThorCompanionDB.homeZoom-5.6)<.00001)
 zoomTap("-"); tick(); assert(math.abs(ThorCompanionDB.homeZoom-4)<.00001)
 -- Native experiment never changes zoom settings on the custom preview.
-assert(ns.setMinimapMode("native"))
+assert(ns.setMinimapMode("fit"))
 ns.syncMinimapDock(true)
 assert(ns.nativeMinimapActive() and MinimapCluster:GetParent()~=mapParent and Minimap:GetParent()==MinimapCluster)
 assert(MinimapCluster:GetScale()<1 and not visibleArt(9981))
@@ -391,6 +393,32 @@ ns.syncMinimapDock(false); assert(ns.nativeMinimapActive())
 inCombat=false
 assert(ns.setMinimapMode("custom")); assert(not ns.nativeMinimapActive())
 assert(MinimapCluster:GetParent()==mapParent and MinimapCluster:GetScale()==.85 and MinimapCluster.point[1]=="TOPRIGHT")
+-- New native rectangle sizes the actual renderer, not its nominal cluster.
+assert(ns.setMinimapMode("native")); ns.syncMinimapDock(true)
+assert(ns.nativeMinimapActive())
+local dock=MinimapCluster:GetParent()
+local function rectFits()
+    local k=Minimap:GetEffectiveScale()/dock:GetEffectiveScale()
+    assert(math.abs(Minimap:GetWidth()*k-dock:GetWidth())<.001)
+    assert(math.abs(Minimap:GetHeight()*k-dock:GetHeight())<.001)
+    assert(Minimap:GetWidth()>Minimap:GetHeight() and Minimap.point[2]==dock)
+end
+rectFits()
+assert(dock.clips and ns.minimapDockStatus():find("rectangle 256x143",1,true))
+Minimap:SetScale(2); ns.syncMinimapDock(true); rectFits()
+Minimap:SetScale(1.5); ns.syncMinimapDock(true); rectFits()
+-- A competing skin that repeatedly resets the map's own rectangle falls back
+-- rather than hammering layout every update.
+for i=1,3 do
+    Minimap:SetSize(140,140); ns.syncMinimapDock(true)
+end
+assert(ns.minimapDockStatus():find("aspect fit",1,true) and not dock.clips)
+assert(ns.setMinimapMode("custom"))
+assert(Minimap:GetWidth()==140 and Minimap:GetHeight()==140 and Minimap.point[2]==MinimapCluster and Minimap.point[1]=="TOPLEFT")
+assert(ns.setMinimapMode("native")); ns.syncMinimapDock(true); rectFits()
+assert(ns.setMinimapMode("fit")); ns.syncMinimapDock(true)
+assert(Minimap:GetWidth()==140 and Minimap:GetHeight()==140 and Minimap.point[2]==MinimapCluster)
+assert(ns.setMinimapMode("custom"))
 Minimap.IsProtected=function() return true end
 assert(ns.setMinimapMode("native")); ns.syncMinimapDock(true)
 assert(not ns.nativeMinimapActive() and MinimapCluster:GetParent()==mapParent)
@@ -403,7 +431,7 @@ Minimap:Hide(); Minimap:SetAlpha(0)
 assert(ns.setMinimapMode("native")); ns.syncMinimapDock(true)
 assert(ns.nativeMinimapActive() and MinimapCluster:GetParent()==mapParent)
 assert(Minimap:GetParent()~=MinimapCluster and Minimap:IsShown() and Minimap:GetAlpha()==1)
-assert(ns.minimapDockStatus()=="Native minimap docked (Minimap).")
+assert(ns.minimapDockStatus():find("Native minimap docked (Minimap;",1,true))
 assert(ns.setMinimapMode("custom"))
 assert(Minimap:GetParent()==MinimapCluster and not Minimap:IsShown() and Minimap:GetAlpha()==0)
 MinimapCluster.IsProtected=nil; Minimap:Show(); Minimap:SetAlpha(1)
