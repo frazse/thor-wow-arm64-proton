@@ -34,6 +34,23 @@ local function childOf(f,parent)
     end
     return false
 end
+-- OpenMap MiniMap owns a painted body sibling of the native renderer.
+-- Recognize its live anchor only when the separately installed addon
+-- is loaded; never infer its body from a generic skin when absent.
+local function openmapBody()
+    local loaded=C_AddOns and C_AddOns.IsAddOnLoaded or _G.IsAddOnLoaded
+    if not loaded then return end
+    local ok,on=pcall(loaded,"OpenMap_MiniMap")
+    if not ok or not on then return end
+    local m,cluster=_G.Minimap,_G.MinimapCluster
+    if not m or not cluster or not childOf(m,cluster) then return end
+    local p,body,rp=m:GetPoint()
+    if p=="CENTER" and rp=="CENTER" and body and body~=cluster and body~=m
+        and body:GetParent()==m:GetParent() and childOf(body,cluster)
+        and body:IsShown() and safe(body) and body.GetScript and body:GetScript("OnMouseWheel") then
+        return body,cluster
+    end
+end
 -- Rectangular view needs an opaque mask, not simply a resized circular
 -- renderer. These are the stock textures used by ControllerForever too.
 local SQUARE_MASK="Interface\\BUTTONS\\WHITE8X8"
@@ -221,6 +238,12 @@ local function restore()
     restoreDayNight(old)
     if not restoreAppearance(old) or not restoreRenderer(old) then return false end
     local ok=pcall(function()
+        if old.omm then
+            local body=old.omm.body
+            if not safe(body) then error("OpenMap body protected") end
+            body:ClearAllPoints()
+            for _,p in ipairs(old.omm.points) do body:SetPoint(unpack(p)) end
+        end
         local f=old.f
         f:SetParent(old.parent)
         f:SetScale(old.scale)
@@ -237,6 +260,7 @@ end
 function C.nativeMinimapActive() return state~=nil end
 function C.minimapDockStatus()
     if state then
+        if state.omm then return "OpenMap MiniMap docked (provider-owned shape)." end
         local shape=state.rectangle and (state.rectW and string.format("rectangle %.0fx%.0f",state.rectW,state.rectH) or "rectangle pending") or "aspect fit"
         local mask=state.appearance and (state.appearance.maskApplied and "; square mask" or "; mask not applied") or ""
         if C.db.minimapMode=="plain" then mask="; plain" end
@@ -244,23 +268,24 @@ function C.minimapDockStatus()
         return "Native minimap docked ("..state.name.."; "..shape..mask..")."
     end
     if failure then return failure end
-    if C.db and (C.db.minimapMode=="native" or C.db.minimapMode=="fit" or C.db.minimapMode=="plain") then return "Native minimap requested; waiting for canvas or combat to end." end
+    if C.db and (C.db.minimapMode=="native" or C.db.minimapMode=="fit" or C.db.minimapMode=="plain" or C.db.minimapMode=="openmap") then return "Native minimap requested; waiting for canvas or combat to end." end
     return "Custom map active."
 end
 function C.minimapDockSummary()
     if state then
+        if state.omm then return "OpenMap MiniMap" end
         if state.rectangle then
             if C.db.minimapMode=="plain" then return "Native map: plain rectangle" end
             return styleBlocked and "Native map: plain (style skipped)" or state.appearance and state.appearance.maskApplied and "Native map: rectangle + mask" or "Native map: rectangle"
         end
         return "Native map: aspect fit"
     end
-    if not C.db or (C.db.minimapMode~="native" and C.db.minimapMode~="fit" and C.db.minimapMode~="plain") then return "" end
+    if not C.db or (C.db.minimapMode~="native" and C.db.minimapMode~="fit" and C.db.minimapMode~="plain" and C.db.minimapMode~="openmap") then return "" end
     return failure and ("Native blocked: "..(failureShort or "dock rejected")) or "Native minimap pending"
 end
 function C.setMinimapMode(mode)
     if combat() then return false,"Leave combat to change the minimap layout." end
-    if mode~="native" and mode~="plain" and mode~="fit" and mode~="custom" then return false,"Use minimap native, plain, fit, custom or status." end
+    if mode~="native" and mode~="plain" and mode~="fit" and mode~="custom" and mode~="openmap" then return false,"Use minimap native, plain, fit, openmap, custom or status." end
     if state and (mode=="custom" or C.db.minimapMode~=mode or (mode=="native" and not state.rectangle)) and not restore() then return false,"Native minimap restore deferred." end
     C.db.minimapMode=mode
     failure,failureShort,retryTicks,retries,styleBlocked=nil,nil,nil,0,nil
@@ -385,12 +410,35 @@ local function invalidDock()
     if not f:IsShown() then return "cluster hidden" end
     if f:GetAlpha()==0 then return "cluster transparent" end
     if not m then return "renderer missing" end
+    if state.omm then
+        if not state.omm.body:IsShown() then return "OpenMap body hidden" end
+        return -- the addon intentionally fades the native terrain to zero
+    end
     if not m:IsShown() then return "renderer hidden" end
     if m:GetAlpha()==0 then return "renderer transparent" end
     if holder:IsVisible() and not m:IsVisible() then return "renderer not visible" end
     if holder:IsVisible() and m.GetEffectiveAlpha and m:GetEffectiveAlpha()==0 then return "renderer inherited transparency" end
 end
+local function fitOpenMap()
+    local body=state.omm.body
+    if not safe(body) or not safe(state.f) then return false end
+    local w,h,bs,hs=C.number(body:GetWidth()),C.number(body:GetHeight()),C.number(body:GetEffectiveScale()),C.number(holder:GetEffectiveScale())
+    if not w or not h or not bs or not hs or w<=0 or h<=0 or bs<=0 or hs<=0 then return false end
+    local root=state.f
+    local wanted=root:GetScale()*math.min(holder:GetWidth()*hs/(w*bs),holder:GetHeight()*hs/(h*bs))
+    if wanted<.05 or wanted>5 then return false end
+    if math.abs(wanted-root:GetScale())>.003 then root:SetScale(wanted) end
+    local p,r,rp,x,y=body:GetPoint()
+    if p~="CENTER" or r~=holder or rp~="CENTER" or (x or 0)~=0 or (y or 0)~=0 or body:GetNumPoints()~=1 then
+        body:ClearAllPoints(); body:SetPoint("CENTER",holder,"CENTER",0,0)
+    end
+    return true
+end
 local function applyFit(allowStyle)
+    if state.omm then
+        pcall(fitOpenMap)
+        return
+    end
     if state.rectangle then
         fitRectangle()
         if allowStyle and state.rectangle and C.db.minimapMode=="native" and not styleBlocked then
@@ -404,20 +452,25 @@ local function applyFit(allowStyle)
     else fit() end
     if allowStyle then pcall(suppressDayNight) end
 end
-local function attempt(f,name)
+local function attempt(f,name,body)
     if not f then return false,name.." unavailable" end
     local checked,ordinary,reason=pcall(ordinaryTree,f)
     if not checked or not ordinary then return false,name..": "..(reason or "frame safety check failed") end
     local w,h=C.number(f:GetWidth()),C.number(f:GetHeight())
     if not w or not h or w<1 or h<1 then return false,name..": size unavailable" end
-    local rectangle=C.db.minimapMode=="native" or C.db.minimapMode=="plain"
-    layoutHolder(rectangle)
+    local rectangle=not body and (C.db.minimapMode=="native" or C.db.minimapMode=="plain")
+    layoutHolder(rectangle or body~=nil)
     local scale=math.min(holder:GetWidth()/w,holder:GetHeight()/h,2)
     if scale<.2 then return false,name..": cannot fit safely" end
     local points={}
     for i=1,f:GetNumPoints() do points[i]={f:GetPoint(i)} end
     state={f=f,name=name,rectangle=rectangle,parent=f:GetParent(),points=points,scale=f:GetScale(),strata=f:GetFrameStrata(),
         level=f:GetFrameLevel(),shown=f:IsShown(),alpha=f:GetAlpha()}
+    if body then
+        local original={}
+        for i=1,body:GetNumPoints() do original[i]={body:GetPoint(i)} end
+        state.omm={body=body,points=original}
+    end
     local ok,err=pcall(function()
         f:SetParent(holder)
         f:SetScale(scale)
@@ -428,6 +481,12 @@ local function attempt(f,name)
     end)
     if ok then
         presentation(true)
+        if body then
+            local fitted,result=pcall(fitOpenMap)
+            if fitted and result then return true end
+            restore()
+            return false,"OpenMap body fit rejected"
+        end
         -- First prove the renderer works; style only on subsequent sync.
         applyFit(false)
         local m=_G.Minimap
@@ -441,7 +500,7 @@ local function attempt(f,name)
 end
 function C.syncMinimapDock(enabled)
     if not holder then return end
-    local on=enabled and C.db and (C.db.minimapMode=="native" or C.db.minimapMode=="fit" or C.db.minimapMode=="plain")
+    local on=enabled and C.db and (C.db.minimapMode=="native" or C.db.minimapMode=="fit" or C.db.minimapMode=="plain" or C.db.minimapMode=="openmap")
     if not on then restore(); return end
     if combat() then return end
     if state then
@@ -468,6 +527,15 @@ function C.syncMinimapDock(enabled)
         failure,failureShort,retryTicks=nil,nil,nil
     end
     local f,m=_G.MinimapCluster,_G.Minimap
+    if C.db.minimapMode=="openmap" then
+        local body,cluster=openmapBody()
+        local ok,reason=false,"OpenMap body not ready"
+        if body then ok,reason=attempt(cluster,"OpenMap MiniMap",body) end
+        if ok then return end
+        failure=reason; failureShort=reason
+        if (retries or 0)<MAX_RETRIES then retryTicks=3 end
+        return
+    end
     local clusterReason="MinimapCluster unavailable or does not contain Minimap"
     if f and m and childOf(m,f) then
         if not m:IsShown() or m:GetAlpha()==0 then
@@ -489,6 +557,12 @@ function C.syncMinimapDock(enabled)
 end
 function C.zoomNativeMinimap(delta)
     if not state then return false end
+    if state.omm then
+        local body=state.omm.body
+        local wheel=body:GetScript("OnMouseWheel")
+        if wheel then pcall(wheel,body,delta) end
+        return true
+    end
     local m=_G.Minimap
     if m and m.GetZoom and m.GetZoomLevels and m.SetZoom then
         local ok,z,n=pcall(function() return m:GetZoom(),m:GetZoomLevels() end)

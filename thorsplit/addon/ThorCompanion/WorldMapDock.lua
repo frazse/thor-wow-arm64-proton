@@ -38,7 +38,16 @@ function C.createWorldMapDock(parent,art,surface)
     frame:SetSize(parent:GetWidth(),parent:GetHeight())
     if frame.SetClipsChildren then frame:SetClipsChildren(true) end
     frame:Hide()
-    slots[surface or "guide"]={box=parent,preview=art,clip=frame}
+    local debug=CreateFrame("Frame",nil,parent)
+    debug:SetPoint("TOPLEFT",parent,"TOPLEFT",0,0)
+    debug:SetSize(parent:GetWidth(),88)
+    debug:SetFrameStrata("TOOLTIP")
+    C.fill(debug,0,0,0,.82)
+    local label=C.label(debug,13)
+    label:SetPoint("TOPLEFT",4,-4); label:SetPoint("BOTTOMRIGHT",-4,4)
+    label:SetJustifyH("LEFT"); label:SetJustifyV("TOP")
+    debug:Hide()
+    slots[surface or "guide"]={box=parent,preview=art,clip=frame,debug=debug,debugText=label}
 end
 local function restore()
     if not state then return true end
@@ -47,6 +56,7 @@ local function restore()
     local f=old.f
     local ok=pcall(function()
         f:Hide()
+        if old.bufferChanged and f.SetIsFrameBuffer then pcall(f.SetIsFrameBuffer,f,old.buffer) end
         if old.blackout and safe(old.blackout) then old.blackout:SetShown(old.blackoutShown) end
         f:SetParent(old.parent)
         f:SetScale(old.scale)
@@ -67,6 +77,7 @@ local function restore()
         if old.canvas and old.canvas.OnCanvasSizeChanged then pcall(old.canvas.OnCanvasSizeChanged,old.canvas) end
     end)
     if ok then
+        if activeSlot then activeSlot.debug:Hide() end
         if old.hold then pcall(old.hold,OWNER,false) end
         state=nil; presentation(false)
     end
@@ -78,6 +89,31 @@ function C.releaseWorldMap()
 end
 function C.nativeWorldMapActive()
     return state~=nil and clip and clip:IsVisible() and state.f:IsVisible()
+end
+local function geometry(f)
+    if not f then return "-" end
+    local ok,w,h,s,x,y=pcall(function()
+        local x,y
+        if f.GetCenter then x,y=f:GetCenter() end
+        return C.number(f:GetWidth()),C.number(f:GetHeight()),C.number(f:GetEffectiveScale()),C.number(x),C.number(y)
+    end)
+    if not ok or not w or not h or not s then return "?" end
+    return string.format("%.0fx%.0f s%.2f @%.0f,%.0f",w*s,h*s,s,(x or 0)*s,(y or 0)*s)
+end
+function C.worldMapDebug()
+    if not activeSlot then return end
+    local enabled=C.db and C.db.worldMapDebug==true
+    activeSlot.debug:SetShown(enabled)
+    if enabled then
+        local f=state and state.f
+        local buffer="?"
+        if f and f.IsFrameBuffer then
+            local ok,v=pcall(f.IsFrameBuffer,f)
+            if ok then buffer=tostring(v) end
+        end
+        activeSlot.debug:SetWidth(box:GetWidth())
+        activeSlot.debugText:SetText("Slot "..geometry(clip).."\nMap "..geometry(f).."\nCanvas "..geometry(state and state.canvas).."\nBuffer "..buffer.." | "..(failure or "live"))
+    end
 end
 function C.worldMapDockStatus()
     if state then return "Native world map" end
@@ -113,6 +149,7 @@ end
 local function placeWindow()
     local f=state.f
     if not safe(f) or not safe(state.canvas) then return false,"protected map" end
+    if state.bufferChanged and f.IsFrameBuffer and f:IsFrameBuffer() then pcall(f.SetIsFrameBuffer,f,false) end
     local changed=f:GetParent()~=clip or not centered(f,clip) or math.abs(f:GetScale()-1)>.001
     if f:GetParent()~=clip then f:SetParent(clip) end
     if f:GetScale()~=1 then f:SetScale(1) end
@@ -191,6 +228,17 @@ local function attempt()
     local moved,err=pcall(function()
         clip:SetSize(box:GetWidth(),box:GetHeight())
         holdOpenMap()
+        -- WorldMapFrame is declared frameBuffer="true" in Blizzard's XML.
+        -- Its independent compositor can retain the original viewport when
+        -- the map is moved outside UIParent's primary-screen rectangle.
+        -- Opt out only while docked; keep all native providers/rendering.
+        if f.IsFrameBuffer and f.SetIsFrameBuffer then
+            local ok,original=pcall(f.IsFrameBuffer,f)
+            if ok and original==true then
+                old.buffer=true
+                old.bufferChanged=pcall(f.SetIsFrameBuffer,f,false)
+            end
+        end
         -- OnShow sizes the maximized map against its parent and may call the
         -- UI panel manager. Let that finish with the original parent first.
         f:Show()
@@ -300,7 +348,9 @@ function C.syncWorldMap(id,x,y,zoom,key,surface)
     end
     if not state then return false end
     state.w,state.h=box:GetWidth(),box:GetHeight()
-    return focus(id,x,y,zoom,key) and C.nativeWorldMapActive()
+    local active=focus(id,x,y,zoom,key) and C.nativeWorldMapActive()
+    C.worldMapDebug()
+    return active
 end
 function C.zoomNativeWorldMap(delta)
     if not C.nativeWorldMapActive() then return false end

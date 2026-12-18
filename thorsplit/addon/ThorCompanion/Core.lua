@@ -305,6 +305,11 @@ SlashCmdList.THORCOMPANION=function(arg)
     elseif cmd=="worldmap" and C.setWorldMapMode then
         local mode=(arg or ""):lower():match("^%s*%S+%s+(%S+)")
         if not mode or mode=="status" then say(C.worldMapDockStatus() or "Custom map active."); return end
+        if mode=="debug" then
+            db.worldMapDebug=not db.worldMapDebug
+            if C.worldMapDebug then C.worldMapDebug() end
+            return
+        end
         local ok,msg=C.setWorldMapMode(mode)
         if ok then dirty=true; sync() else say(msg) end
     elseif cmd=="minimap" and C.setMinimapMode then
@@ -321,5 +326,5 @@ SlashCmdList.THORCOMPANION=function(arg)
         db.enabled=true; dirty=true; sync()
         db.page=cmd
         if root then selectPage(cmd) end
-    else say("on | off | home | map | guide | quests | bags | character | cfreset compact/cross | minimap native/plain/fit/custom/status | worldmap native/custom/status | combat on/off/status") end
+    else say("on | off | home | map | guide | quests | bags | character | cfreset compact/cross | minimap native/plain/fit/openmap/custom/status | worldmap native/custom/status/debug | combat on/off/status") end
 end

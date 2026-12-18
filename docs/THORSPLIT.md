@@ -583,3 +583,26 @@ textures, base artwork is retained. Mouseover-only overlays are omitted.
   providers present on the real map. OpenMap adds its own optional
   layers according to its settings, not ThorCompanion's.
 - Reference: https://github.com/openmap-world/openmap/blob/main/docs/api.md
+
+### 0.5 alpha.17 — framebuffer trial and separate OpenMap addons
+
+- The native WorldMapFrame is declared as a framebuffer. Disable its
+  offscreen compositing for the duration of a dock, if the client exposes
+  IsFrameBuffer and SetIsFrameBuffer; restore the original flag when
+  undocked. This tests whether the separate framebuffer causes the
+  small, displaced map on ThorSplit's second viewport.
+- /thorcompanion worldmap debug toggles an on-screen readout of physical
+  slot/window/canvas sizes, scales, centers and framebuffer flag.
+- Experimental /thorcompanion minimap openmap detects the loaded
+  OpenMap MiniMap addon's live painted body by the native minimap's
+  anchor. It docks that body and its cluster without changing native
+  terrain opacity, texture masks or the user's OpenMap settings.
+  Home's zoom controls call the body's wheel handler. Set its shape and
+  optional historical gathering overlays in /omm. Use /thorcompanion
+  minimap plain to switch back after disabling OpenMap MiniMap.
+- Install the two separately downloaded addon ZIPs from a desktop:
+  `bash scripts/install-openmap-remote.sh` (defaults to the attached
+  versions in ~/Downloads and host armada@azuATM). Supply explicit ZIP
+  arguments or THOR_HOST / THOR_WOW_DIR overrides as needed. Existing
+  addon folders are backed up outside AddOns; SavedVariables are left
+  alone. Neither third-party addon is bundled in this repository.

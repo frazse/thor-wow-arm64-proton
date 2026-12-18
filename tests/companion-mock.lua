@@ -496,6 +496,28 @@ assert(ns.minimapDockStatus():find("Native minimap docked (Minimap;",1,true))
 assert(ns.setMinimapMode("custom"))
 assert(Minimap:GetParent()==MinimapCluster and not Minimap:IsShown() and Minimap:GetAlpha()==0)
 MinimapCluster.IsProtected=nil; Minimap:Show(); Minimap:SetAlpha(1)
+-- OpenMap MiniMap body owns its own renderer geometry and deliberately
+-- makes native terrain transparent. Dock the cluster and painted body.
+local omm=CreateFrame("Frame",nil,MinimapCluster)
+omm:SetSize(240,150)
+omm:SetPoint("TOPLEFT",MinimapCluster,"TOPLEFT",3,-8)
+omm.GetEffectiveScale=function() return MinimapCluster:GetScale() end
+omm.GetScript=function(self,k) return self.scripts[k] end
+local ommWheel=0
+omm:SetScript("OnMouseWheel",function(_,d) ommWheel=ommWheel+d end)
+MinimapCluster.GetChildren=function() return Minimap,nativeHeader,diel,omm end
+Minimap:ClearAllPoints(); Minimap:SetPoint("CENTER",omm,"CENTER",0,0)
+Minimap:SetAlpha(0)
+assert(ns.setMinimapMode("openmap")); ns.syncMinimapDock(true); ns.syncMinimapDock(true)
+assert(ns.nativeMinimapActive() and ns.minimapDockSummary()=="OpenMap MiniMap")
+assert(Minimap:GetAlpha()==0 and Minimap.point[2]==omm and Minimap:GetWidth()==140 and Minimap.mask==newMask)
+assert(omm.point[1]=="CENTER" and omm.point[2]==MinimapCluster:GetParent())
+assert(ns.zoomNativeMinimap(1) and ommWheel==1)
+assert(ns.setMinimapMode("custom"))
+assert(omm.point[1]=="TOPLEFT" and omm.point[2]==MinimapCluster and Minimap:GetAlpha()==0)
+MinimapCluster.GetChildren=function() return Minimap,nativeHeader,diel end
+Minimap:ClearAllPoints(); Minimap:SetPoint("TOPLEFT",MinimapCluster,"TOPLEFT",0,0)
+Minimap:SetAlpha(1); omm:Hide()
 tick()
 
 
@@ -797,6 +819,9 @@ end}
 WorldMapFrame.SetClampedToScreen=function(self,on) self.clamped=on end
 WorldMapFrame.IsClampedToScreen=function(self) return self.clamped end
 WorldMapFrame:SetClampedToScreen(true)
+WorldMapFrame.buffer=true
+WorldMapFrame.IsFrameBuffer=function(self) return self.buffer end
+WorldMapFrame.SetIsFrameBuffer=function(self,on) self.buffer=on end
 local nativeShow=WorldMapFrame.Show
 WorldMapFrame.Show=function(self)
     assert(heldWindow,"OpenMap must release its layout before opening")
@@ -840,6 +865,11 @@ local function assertMapFit()
 end
 assertMapFit()
 assert(resizeCalls>0 and fadeRemovals>0 and heldWindow and not WorldMapFrame:IsClampedToScreen())
+assert(not WorldMapFrame:IsFrameBuffer())
+cmd("worldmap debug")
+assert(visibleText("Buffer false | live"))
+cmd("worldmap debug")
+assert(not visibleText("Buffer false | live"))
 WorldMapFrame:SetPoint("TOPLEFT",worldParent,"TOPLEFT",50,50)
 WorldMapFrame:SetScale(.2); WorldMapFrame:SetSize(90,60)
 sc:SetSize(70,50); sc:SetPoint("TOPRIGHT",WorldMapFrame,"TOPRIGHT",0,0)
@@ -871,7 +901,7 @@ cmd("home")
 assert(WorldMapFrame:GetParent()==worldParent and WorldMapFrame:GetScale()==.9 and not WorldMapFrame:IsShown())
 assert(WorldMapFrame.point[1]=="TOPLEFT" and blackout:IsShown() and mapId==2)
 assert(sc:GetWidth()==600 and sc:GetHeight()==400 and sc.point[2]==WorldMapFrame)
-assert(not heldWindow and holdCalls>=2 and WorldMapFrame:IsClampedToScreen())
+assert(not heldWindow and holdCalls>=2 and WorldMapFrame:IsClampedToScreen() and WorldMapFrame:IsFrameBuffer())
 assert(WorldMapFrame:GetWidth()==900 and WorldMapFrame:GetHeight()==600)
 local stitchedCalls=0
 OpenMapAPI.Showing=function() return "stitched" end
