@@ -428,10 +428,16 @@ local function rectFits()
 end
 rectFits()
 assert(dock.clips and ns.minimapDockStatus():find("rectangle 256x143",1,true))
+-- Styling is deferred until the dock is known to work.
+assert(Minimap.mask==originalMask)
+MinimapBorder=MinimapCluster -- ambiguous name must never hide renderer ancestor
+ns.syncMinimapDock(true)
+assert(MinimapCluster:GetAlpha()==1)
+MinimapBorder=nil
 assert(Minimap.mask==squareMask and ns.minimapDockStatus():find("square mask",1,true))
 assert(MinimapCompassTexture:GetAlpha()==0 and legacyBorder:GetAlpha()==0 and cfEdge:GetAlpha()==0 and xpRing:GetAlpha()==0)
 assert(realPin:GetAlpha()==1 and realPin:IsShown())
-assert(diel.point[1]=="TOPRIGHT" and diel.point[2]==Minimap and diel.point[4]==-4)
+assert(diel.point[1]=="TOP" and diel.point[2]==MinimapCluster)
 -- Reapply the rectangle when an external skin reassigns its native mask.
 local newMask="mock-new-mask"
 Minimap:SetMaskTexture(newMask)
@@ -455,6 +461,22 @@ assert(ns.setMinimapMode("native")); ns.syncMinimapDock(true); rectFits()
 assert(ns.setMinimapMode("fit")); ns.syncMinimapDock(true)
 assert(Minimap.mask==newMask and MinimapCompassTexture:GetAlpha()==.6)
 assert(Minimap:GetWidth()==140 and Minimap:GetHeight()==140 and Minimap.point[2]==MinimapCluster)
+assert(ns.setMinimapMode("custom"))
+-- A failed decoration scan must not hide or undock the live minimap.
+local oldRegions=MinimapBackdrop.GetRegions
+MinimapBackdrop.GetRegions=function() error("simulated cosmetic failure") end
+assert(ns.setMinimapMode("native")); ns.syncMinimapDock(true); ns.syncMinimapDock(true)
+assert(ns.nativeMinimapActive() and ns.minimapDockSummary():find("plain",1,true))
+assert(Minimap.mask==newMask and Minimap:IsVisible())
+MinimapBackdrop.GetRegions=oldRegions
+assert(ns.setMinimapMode("plain")); ns.syncMinimapDock(true); ns.syncMinimapDock(true)
+assert(ns.nativeMinimapActive() and Minimap.mask==newMask and MinimapCompassTexture:GetAlpha()==.6)
+-- A late login reanchor should get a limited retry, not permanent fallback.
+MinimapCluster:ClearAllPoints(); MinimapCluster:SetPoint("TOPRIGHT",mapParent,"TOPRIGHT",5,0)
+ns.syncMinimapDock(true)
+assert(not ns.nativeMinimapActive() and ns.minimapDockSummary():find("anchor changed",1,true))
+for i=1,3 do ns.syncMinimapDock(true) end
+assert(ns.nativeMinimapActive() and MinimapCluster:GetParent()~=mapParent)
 assert(ns.setMinimapMode("custom"))
 Minimap.IsProtected=function() return true end
 assert(ns.setMinimapMode("native")); ns.syncMinimapDock(true)

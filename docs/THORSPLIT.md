@@ -509,3 +509,18 @@ textures, base artwork is retained. Mouseover-only overlays are omitted.
 - A guarded mask observer records external skin changes, and native mode
   reapplies its own mask outside combat. Status reports whether the mask
   setter succeeded. The rectangle and renderer dimensions are unchanged.
+
+### 0.5 alpha.13 — native docking recovery
+
+- The native renderer is docked and resized first; optional mask and
+  border cleanup runs on a later update. A cosmetic error restores the
+  original artwork and keeps the native map available. Ancestor frames
+  of the renderer cannot be suppressed by the border cleanup; day/night
+  anchor changes are deferred pending device validation.
+- /thorcompanion minimap plain uses the alpha.11 native rectangle without
+  any mask, border, or day/night modifications, while native still tries
+  borderless mode. The Home status line displays the actual failure
+  reason or plain/rectangle mode even when chat is hidden.
+- A bounded retry handles late initialization and reanchors rather than
+  permanently falling back after one failed attempt. Safety checks remain
+  in place; never move protected or forbidden frame trees.

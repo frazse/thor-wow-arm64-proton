@@ -2,6 +2,8 @@
 -- try the ordinary map renderer alone if the cluster cannot be moved.
 local _, C = ...
 local holder,preview,tap,state,failure,box
+local failureShort,retryTicks,retries,styleBlocked
+local MAX_RETRIES=2
 local function combat() return InCombatLockdown and InCombatLockdown() end
 local function safe(f)
     return f and not (f.IsForbidden and f:IsForbidden()) and not (f.IsProtected and f:IsProtected())
@@ -10,7 +12,7 @@ local function ordinaryTree(f)
     local queue={f}
     local i=1
     while queue[i] do
-        if i>512 then return false,"too many descendants" end
+        if i>4096 then return false,"too many descendants" end
         if not safe(queue[i]) then
             local name=queue[i].GetName and queue[i]:GetName()
             return false,"protected/forbidden "..(name or "unnamed frame")
@@ -80,7 +82,6 @@ local function watchMask(m)
     end)
     if ok then watchedMasks[m]=true end
 end
-watchMask(_G.Minimap)
 local function setMask(app,asset)
     if not safe(app.map) or not app.map.SetMaskTexture then return false end
     app.applying=true
@@ -90,6 +91,9 @@ local function setMask(app,asset)
 end
 local function suppressDecoration(app,r)
     if not r or not safe(r) or not childOf(r,state.f) or not r.GetAlpha or not r.SetAlpha then return end
+    -- Never suppress a frame that owns the actual renderer, even if an
+    -- addon has reused one of the familiar border names for a container.
+    if r==state.f or childOf(_G.Minimap,r) then return end
     local alpha=C.number(r:GetAlpha())
     if not alpha then return end
     if app.art[r]==nil or alpha~=0 then app.art[r]=alpha end
@@ -129,33 +133,18 @@ local function refreshAppearance()
             end
         end
     end
-    -- The day/night indicator is a native feature, not border artwork.
-    -- Keep it inside the map instead of clipping it halfway at the top.
-    local diel=cluster and cluster.DielFrame
-    if diel and safe(diel) and childOf(diel,state.f) and diel.GetPoint then
-        local p,rel,rp,x,y=diel:GetPoint()
-        if p~="TOPRIGHT" or rel~=m or rp~="TOPRIGHT" or x~=-4 or y~=-4 then
-            if not app.diel then
-                local points={}
-                for i=1,diel:GetNumPoints() do points[i]={diel:GetPoint(i)} end
-                app.diel={f=diel,points=points}
-            end
-            pcall(function() diel:ClearAllPoints(); diel:SetPoint("TOPRIGHT",m,"TOPRIGHT",-4,-4) end)
-        end
-    end
+
 end
 local function restoreAppearance(old)
     local app=old.appearance
     if not app then return true end
-    if app.masked and not setMask(app,app.original) then return false end
+    -- Mask restore can be rejected by the client; don't strand the
+    -- renderer in the dock because restoration of a cosmetic failed.
+    if app.masked and not setMask(app,app.original) then
+        styleBlocked="mask restore rejected"
+    end
     for r,alpha in pairs(app.art) do
         if safe(r) then pcall(r.SetAlpha,r,alpha) end
-    end
-    if app.diel and safe(app.diel.f) then
-        pcall(function()
-            app.diel.f:ClearAllPoints()
-            for _,p in ipairs(app.diel.points) do app.diel.f:SetPoint(unpack(p)) end
-        end)
     end
     old.appearance=nil
     return true
@@ -174,16 +163,18 @@ function C.createMinimapDock(parent,art,button)
     holder:SetPoint("CENTER",parent,"CENTER",-14,0)
     holder:SetFrameLevel(parent:GetFrameLevel()+1)
     -- Resolve stock file names to actual texture IDs on this client.
-    local probe=holder:CreateTexture(nil,"ARTWORK")
-    probe:Hide()
-    for _,path in ipairs(decorationPaths) do
-        decorationIDs[path]=true
-        if pcall(probe.SetTexture,probe,path) then
-            local file=probe:GetTexture()
-            if C.readable(file) and file~=nil then decorationIDs[file]=true end
+    pcall(function()
+        local probe=holder:CreateTexture(nil,"ARTWORK")
+        probe:Hide()
+        for _,path in ipairs(decorationPaths) do
+            decorationIDs[path]=true
+            if pcall(probe.SetTexture,probe,path) then
+                local file=probe:GetTexture()
+                if C.readable(file) and file~=nil then decorationIDs[file]=true end
+            end
         end
-    end
-    probe:SetTexture(nil)
+        probe:SetTexture(nil)
+    end)
     holder:Hide()
 end
 -- Rectangular native mode uses the whole Home map box; the old
@@ -230,23 +221,31 @@ function C.minimapDockStatus()
     if state then
         local shape=state.rectangle and (state.rectW and string.format("rectangle %.0fx%.0f",state.rectW,state.rectH) or "rectangle pending") or "aspect fit"
         local mask=state.appearance and (state.appearance.maskApplied and "; square mask" or "; mask not applied") or ""
+        if C.db.minimapMode=="plain" then mask="; plain" end
+        if styleBlocked then mask=mask.."; style skipped: "..styleBlocked end
         return "Native minimap docked ("..state.name.."; "..shape..mask..")."
     end
     if failure then return failure end
-    if C.db and (C.db.minimapMode=="native" or C.db.minimapMode=="fit") then return "Native minimap requested; waiting for canvas or combat to end." end
+    if C.db and (C.db.minimapMode=="native" or C.db.minimapMode=="fit" or C.db.minimapMode=="plain") then return "Native minimap requested; waiting for canvas or combat to end." end
     return "Custom map active."
 end
 function C.minimapDockSummary()
-    if state then return state.rectangle and "Native minimap: rectangle" or "Native minimap: aspect fit" end
-    if not C.db or (C.db.minimapMode~="native" and C.db.minimapMode~="fit") then return "" end
-    return failure and "Native blocked (see chat status)" or "Native minimap pending"
+    if state then
+        if state.rectangle then
+            if C.db.minimapMode=="plain" then return "Native map: plain rectangle" end
+            return styleBlocked and "Native map: plain (style skipped)" or state.appearance and state.appearance.maskApplied and "Native map: rectangle + mask" or "Native map: rectangle"
+        end
+        return "Native map: aspect fit"
+    end
+    if not C.db or (C.db.minimapMode~="native" and C.db.minimapMode~="fit" and C.db.minimapMode~="plain") then return "" end
+    return failure and ("Native blocked: "..(failureShort or "dock rejected")) or "Native minimap pending"
 end
 function C.setMinimapMode(mode)
     if combat() then return false,"Leave combat to change the minimap layout." end
-    if mode~="native" and mode~="fit" and mode~="custom" then return false,"Use minimap native, fit, custom or status." end
+    if mode~="native" and mode~="plain" and mode~="fit" and mode~="custom" then return false,"Use minimap native, plain, fit, custom or status." end
     if state and (mode=="custom" or C.db.minimapMode~=mode or (mode=="native" and not state.rectangle)) and not restore() then return false,"Native minimap restore deferred." end
     C.db.minimapMode=mode
-    failure=nil
+    failure,failureShort,retryTicks,retries,styleBlocked=nil,nil,nil,0,nil
     return true
 end
 -- Frame sizes alone are misleading: the native cluster can have a small
@@ -357,10 +356,33 @@ local function fitRectangle()
         fit()
     end
 end
-local function applyFit()
+-- Keep cosmetic work separate from the proven rectangle layout. If a
+-- cosmetic operation throws or causes the native map to disappear, undo
+-- only the styling and continue with the renderer whenever possible.
+local function invalidDock()
+    local f,m=state.f,_G.Minimap
+    if f:GetParent()~=holder then return "parent changed" end
+    local p,rel=f:GetPoint()
+    if p~="CENTER" or rel~=holder then return "anchor changed" end
+    if not f:IsShown() then return "cluster hidden" end
+    if f:GetAlpha()==0 then return "cluster transparent" end
+    if not m then return "renderer missing" end
+    if not m:IsShown() then return "renderer hidden" end
+    if m:GetAlpha()==0 then return "renderer transparent" end
+    if holder:IsVisible() and not m:IsVisible() then return "renderer not visible" end
+    if holder:IsVisible() and m.GetEffectiveAlpha and m:GetEffectiveAlpha()==0 then return "renderer inherited transparency" end
+end
+local function applyFit(allowStyle)
     if state.rectangle then
         fitRectangle()
-        if state.rectangle then refreshAppearance() end
+        if allowStyle and state.rectangle and C.db.minimapMode=="native" and not styleBlocked then
+            local ok,err=pcall(refreshAppearance)
+            local reason=invalidDock()
+            if not ok or reason then
+                styleBlocked=reason or tostring(err)
+                pcall(restoreAppearance,state)
+            end
+        end
     else fit() end
 end
 local function attempt(f,name)
@@ -369,7 +391,7 @@ local function attempt(f,name)
     if not checked or not ordinary then return false,name..": "..(reason or "frame safety check failed") end
     local w,h=C.number(f:GetWidth()),C.number(f:GetHeight())
     if not w or not h or w<1 or h<1 then return false,name..": size unavailable" end
-    local rectangle=C.db.minimapMode=="native"
+    local rectangle=C.db.minimapMode=="native" or C.db.minimapMode=="plain"
     layoutHolder(rectangle)
     local scale=math.min(holder:GetWidth()/w,holder:GetHeight()/h,2)
     if scale<.2 then return false,name..": cannot fit safely" end
@@ -387,7 +409,8 @@ local function attempt(f,name)
     end)
     if ok then
         presentation(true)
-        applyFit()
+        -- First prove the renderer works; style only on subsequent sync.
+        applyFit(false)
         local m=_G.Minimap
         if not holder:IsVisible() or (m and m:IsVisible() and (not m.GetEffectiveAlpha or m:GetEffectiveAlpha()>0)) then
             return true
@@ -399,22 +422,32 @@ local function attempt(f,name)
 end
 function C.syncMinimapDock(enabled)
     if not holder then return end
-    local on=enabled and C.db and (C.db.minimapMode=="native" or C.db.minimapMode=="fit")
+    local on=enabled and C.db and (C.db.minimapMode=="native" or C.db.minimapMode=="fit" or C.db.minimapMode=="plain")
     if not on then restore(); return end
     if combat() then return end
     if state then
-        local p,rel=state.f:GetPoint()
-        local m=_G.Minimap
-        if state.f:GetParent()~=holder or p~="CENTER" or rel~=holder or not state.f:IsShown()
-            or state.f:GetAlpha()==0 or (m and (not m:IsShown() or m:GetAlpha()==0
-                or (holder:IsVisible() and not m:IsVisible()))) then
-            if restore() then failure="Native minimap changed or hidden externally; using custom preview." end
+        local reason=invalidDock()
+        if reason then
+            -- Login/skin initialization can move a frame after first dock.
+            -- Restore then retry a bounded number of times, without styling.
+            if state.appearance then styleBlocked=reason end
+            if restore() then
+                failure="Native minimap "..reason.."; using custom preview."
+                failureShort=reason
+                if (retries or 0)<MAX_RETRIES then retryTicks=3 end
+            end
         else
-            applyFit()
+            applyFit(true)
         end
         return
     end
-    if failure then return end
+    if failure then
+        if not retryTicks then return end
+        retryTicks=retryTicks-1
+        if retryTicks>0 then return end
+        retries=(retries or 0)+1
+        failure,failureShort,retryTicks=nil,nil,nil
+    end
     local f,m=_G.MinimapCluster,_G.Minimap
     local clusterReason="MinimapCluster unavailable or does not contain Minimap"
     if f and m and childOf(m,f) then
@@ -428,7 +461,12 @@ function C.syncMinimapDock(enabled)
     end
     if state then failure=clusterReason; return end
     local ok,reason=attempt(m,"Minimap")
-    if not ok then failure=clusterReason.."; "..reason.."; using custom preview." end
+    if not ok then
+        failure=clusterReason.."; "..reason.."; using custom preview."
+        failureShort=reason and reason:gsub("^Minimap: ","") or "dock rejected"
+        if #failureShort>35 then failureShort=failureShort:sub(1,32).."..." end
+        if (retries or 0)<MAX_RETRIES then retryTicks=3 end
+    end
 end
 function C.zoomNativeMinimap(delta)
     if not state then return false end

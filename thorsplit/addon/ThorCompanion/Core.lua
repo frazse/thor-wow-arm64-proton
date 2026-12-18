@@ -290,5 +290,5 @@ SlashCmdList.THORCOMPANION=function(arg)
         db.enabled=true; dirty=true; sync()
         db.page=cmd
         if root then selectPage(cmd) end
-    else say("on | off | home | map | guide | quests | bags | character | cfreset compact/cross | minimap native/fit/custom/status") end
+    else say("on | off | home | map | guide | quests | bags | character | cfreset compact/cross | minimap native/plain/fit/custom/status") end
 end
