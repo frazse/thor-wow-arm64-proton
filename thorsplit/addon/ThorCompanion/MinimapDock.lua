@@ -1,6 +1,5 @@
--- Optional native Home minimap experiment. Move the entire ordinary cluster
--- as a unit so the game renderer, existing masks, tracking UI and addon
--- overlays remain theirs. Never move a protected cluster or descendants.
+-- Optional native Home minimap. Prefer the whole ordinary cluster, then
+-- try the ordinary map renderer alone if the cluster cannot be moved.
 local _, C = ...
 local holder,preview,tap,state,failure
 local function combat() return InCombatLockdown and InCombatLockdown() end
@@ -11,7 +10,11 @@ local function ordinaryTree(f)
     local queue={f}
     local i=1
     while queue[i] do
-        if i>512 or not safe(queue[i]) then return false end
+        if i>512 then return false,"too many descendants" end
+        if not safe(queue[i]) then
+            local name=queue[i].GetName and queue[i]:GetName()
+            return false,"protected/forbidden "..(name or "unnamed frame")
+        end
         local n=queue[i]
         if n.GetChildren then
             local children={n:GetChildren()}
@@ -55,6 +58,7 @@ local function restore()
         for _,p in ipairs(old.points) do f:SetPoint(unpack(p)) end
         f:SetFrameStrata(old.strata)
         f:SetFrameLevel(old.level)
+        if old.alpha~=nil then f:SetAlpha(old.alpha) end
         f:SetShown(old.shown)
     end)
     if ok then state=nil; presentation(false) end
@@ -62,61 +66,85 @@ local function restore()
 end
 function C.nativeMinimapActive() return state~=nil end
 function C.minimapDockStatus()
-    if state then return "Native minimap docked." end
-    return failure or "Custom map active."
+    if state then return "Native minimap docked ("..state.name..")." end
+    if failure then return failure end
+    if C.db and C.db.minimapMode=="native" then return "Native minimap requested; waiting for canvas or combat to end." end
+    return "Custom map active."
+end
+function C.minimapDockSummary()
+    if state then return "Native: "..state.name end
+    if not C.db or C.db.minimapMode~="native" then return "" end
+    return failure and "Native blocked (see chat status)" or "Native minimap pending"
 end
 function C.setMinimapMode(mode)
     if combat() then return false,"Leave combat to change the minimap layout." end
-    if mode~="native" and mode~="custom" then return false,"Use minimap native or minimap custom." end
+    if mode~="native" and mode~="custom" then return false,"Use minimap native, custom or status." end
     C.db.minimapMode=mode
     failure=nil
     if mode=="custom" and not restore() then return false,"Native minimap restore deferred." end
     return true
 end
-function C.syncMinimapDock(enabled)
-    if not holder then return end
-    local on=enabled and C.db and C.db.minimapMode=="native"
-    if not on then restore(); return end
-    if combat() or failure then return end
-    if state then
-        -- A competing addon or Edit Mode moved the cluster: don't fight it.
-        local p,rel=state.f:GetPoint()
-        if state.f:GetParent()~=holder or p~="CENTER" or rel~=holder then
-            if restore() then failure="Native minimap layout changed externally; using custom preview." end
-        end
-        return
-    end
-    local f,m=_G.MinimapCluster,_G.Minimap
-    if not (f and m) then failure="Native minimap not available; using custom preview."; return end
-    if not m:IsShown() or (f.GetAlpha and C.number(f:GetAlpha())==0) then
-        failure="Native minimap is hidden by the current UI; using custom preview."
-        return
-    end
-    local checked,ordinary=pcall(ordinaryTree,f)
-    if not checked or not ordinary or not childOf(m,f) then
-        failure="Native minimap is protected or managed by another addon; using custom preview."
-        return
-    end
+local function attempt(f,name)
+    if not f then return false,name.." unavailable" end
+    local checked,ordinary,reason=pcall(ordinaryTree,f)
+    if not checked or not ordinary then return false,name..": "..(reason or "frame safety check failed") end
     local w,h=C.number(f:GetWidth()),C.number(f:GetHeight())
-    if not w or not h or w<1 or h<1 then failure="Native minimap size unavailable; using custom preview."; return end
+    if not w or not h or w<1 or h<1 then return false,name..": size unavailable" end
     local scale=math.min(holder:GetWidth()/w,holder:GetHeight()/h,2)
-    if scale<.2 then failure="Native minimap cannot fit safely; using custom preview."; return end
+    if scale<.2 then return false,name..": cannot fit safely" end
     local points={}
     for i=1,f:GetNumPoints() do points[i]={f:GetPoint(i)} end
-    state={f=f,parent=f:GetParent(),points=points,scale=f:GetScale(),strata=f:GetFrameStrata(),
-        level=f:GetFrameLevel(),shown=f:IsShown()}
-    local ok=pcall(function()
+    state={f=f,name=name,parent=f:GetParent(),points=points,scale=f:GetScale(),strata=f:GetFrameStrata(),
+        level=f:GetFrameLevel(),shown=f:IsShown(),alpha=f:GetAlpha()}
+    local ok,err=pcall(function()
         f:SetParent(holder)
         f:SetScale(scale)
         f:ClearAllPoints(); f:SetPoint("CENTER",holder,"CENTER",0,0)
         f:SetFrameStrata("MEDIUM"); f:SetFrameLevel(holder:GetFrameLevel()+1)
+        if state.alpha==0 then f:SetAlpha(1) end
         f:Show()
     end)
-    if ok then presentation(true)
-    else
-        restore()
-        failure="Native minimap docking was rejected; using custom preview."
+    if ok then
+        presentation(true)
+        local m=_G.Minimap
+        if not holder:IsVisible() or (m and m:IsVisible() and (not m.GetEffectiveAlpha or m:GetEffectiveAlpha()>0)) then
+            return true
+        end
+        err="renderer still hidden after docking"
     end
+    local restored=restore()
+    return false,name..": docking rejected ("..tostring(err)..")"..(restored and "" or "; restore pending")
+end
+function C.syncMinimapDock(enabled)
+    if not holder then return end
+    local on=enabled and C.db and C.db.minimapMode=="native"
+    if not on then restore(); return end
+    if combat() then return end
+    if state then
+        local p,rel=state.f:GetPoint()
+        local m=_G.Minimap
+        if state.f:GetParent()~=holder or p~="CENTER" or rel~=holder or not state.f:IsShown()
+            or state.f:GetAlpha()==0 or (m and (not m:IsShown() or m:GetAlpha()==0
+                or (holder:IsVisible() and not m:IsVisible()))) then
+            if restore() then failure="Native minimap changed or hidden externally; using custom preview." end
+        end
+        return
+    end
+    if failure then return end
+    local f,m=_G.MinimapCluster,_G.Minimap
+    local clusterReason="MinimapCluster unavailable or does not contain Minimap"
+    if f and m and childOf(m,f) then
+        if not m:IsShown() or m:GetAlpha()==0 then
+            clusterReason="Minimap hidden inside cluster"
+        else
+            local ok,reason=attempt(f,"MinimapCluster")
+            if ok then return end
+            clusterReason=reason
+        end
+    end
+    if state then failure=clusterReason; return end
+    local ok,reason=attempt(m,"Minimap")
+    if not ok then failure=clusterReason.."; "..reason.."; using custom preview." end
 end
 function C.zoomNativeMinimap(delta)
     if not state then return false end

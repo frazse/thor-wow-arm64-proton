@@ -229,6 +229,7 @@ local function restore()
     if not state then return end
     if combat() or not safe(state.f) then return end
     local f=state.f
+    state.restoring=true
     local ok=pcall(function()
         f:SetParent(state.parent)
         f:SetScale(state.scale)
@@ -241,7 +242,7 @@ local function restore()
         home.attached=nil
         local pd=cf()
         if pd then pd.placed=nil; call(pd.redrawSoon) end
-    end
+    else state.restoring=false end
 end
 -- Persist the original layout across reloads while docked. Only the
 -- visual settings we touch are restored, never binding or per-slot data.
@@ -333,8 +334,36 @@ local function compactBounds(pd,holder)
     end
     return {l-4,r+4,b-4,t+4}
 end
--- Do not replace CF functions. Its layout may redraw after world
--- changes; reapply only to the known, verified ordinary picture holder.
+-- CF reanchors its ordinary visual holder during place(), including while
+-- running. A synchronous post-hook keeps it docked before the next render.
+-- No secure buttons, attributes, or CF layout functions are replaced.
+local watchedHolders=setmetatable({},{__mode="k"})
+local function anchorDock(state)
+    if state.restoring or state.applying or not state.target or not safe(state.f) or not safe(home.dock) then return true end
+    local f,t=state.f,state.target
+    state.applying=true
+    local ok=pcall(function()
+        if f:GetParent()~=home.dock then
+            if combat() then return end
+            f:SetParent(home.dock)
+        end
+        if math.abs(f:GetScale()-t.scale)>.001 then f:SetScale(t.scale) end
+        local p,rel,rp,x,y=f:GetPoint()
+        if f:GetNumPoints()~=1 or p~="CENTER" or rel~=home.dock or rp~="CENTER" or x~=t.cx or y~=t.cy then
+            f:ClearAllPoints(); f:SetPoint("CENTER",home.dock,"CENTER",t.cx,t.cy)
+        end
+    end)
+    state.applying=false
+    return ok
+end
+local function watchHolder(f)
+    if watchedHolders[f] or not hooksecurefunc then return end
+    local ok=pcall(hooksecurefunc,f,"SetPoint",function()
+        local state=home.attached
+        if state and state.f==f and C.db and C.db.dockCF then anchorDock(state) end
+    end)
+    if ok then watchedHolders[f]=true end
+end
 function C.syncControllerDock(enabled)
     if not home.dock then return end
     local pd,row,rule=cf()
@@ -365,14 +394,12 @@ function C.syncControllerDock(enabled)
         home.attached={f=f,parent=f:GetParent(),points=points,scale=f:GetScale(),
             strata=f.GetFrameStrata and f:GetFrameStrata(),level=f.GetFrameLevel and f:GetFrameLevel()}
     end
-    local cx,cy=-(rect[1]+rect[2])/2,-(rect[3]+rect[4])/2
-    local p,rel,rp,x,y=f:GetPoint()
-    local ok=pcall(function()
-        if f:GetParent()~=home.dock then f:SetParent(home.dock) end
-        if math.abs(f:GetScale()-scale)>.001 then f:SetScale(scale) end
-        if p~="CENTER" or rel~=home.dock or rp~="CENTER" or x~=cx or y~=cy then
-            f:ClearAllPoints(); f:SetPoint("CENTER",home.dock,"CENTER",cx,cy)
-        end
+    local state=home.attached
+    if state.f~=f then return end
+    state.target={scale=scale,cx=-(rect[1]+rect[2])/2,cy=-(rect[3]+rect[4])/2}
+    watchHolder(f)
+    local anchored=anchorDock(state)
+    local ok=anchored and pcall(function()
         if f.GetFrameStrata and f:GetFrameStrata()~="HIGH" then f:SetFrameStrata("HIGH") end
         if f.GetFrameLevel and f:GetFrameLevel()<home.dock:GetFrameLevel()+2 then f:SetFrameLevel(home.dock:GetFrameLevel()+2) end
     end)
@@ -463,6 +490,7 @@ function home:build(frame)
     end
     zoomButton("+",34,1.4); zoomButton("-",3,1/1.4)
     self.zone=label(frame,0,-387,305,15)
+    self.mapStatus=label(frame,0,-407,305,13)
     -- Home body ends at y=450 and the tabs start six units below it.
     self.xp=bar(frame,0,-428,576,22)
     local b=self.xp
@@ -531,6 +559,7 @@ function home:refresh()
         if C.renderMapOverlays then C.renderMapOverlays(self.map,id) end
     end
     self.zone:SetText(C.text(call(GetZoneText),"Nearby map")..(x and string.format("  %.1f, %.1f",x,y) or ""))
+    self.mapStatus:SetText(C.minimapDockSummary and C.minimapDockSummary() or "")
     updateXP(self.xp)
     self.auras:refresh()
     self:live(0)

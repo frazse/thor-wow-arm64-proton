@@ -363,8 +363,20 @@ assert(MinimapCluster:GetParent()==mapParent and MinimapCluster:GetScale()==.85 
 Minimap.IsProtected=function() return true end
 assert(ns.setMinimapMode("native")); ns.syncMinimapDock(true)
 assert(not ns.nativeMinimapActive() and MinimapCluster:GetParent()==mapParent)
+assert(ns.minimapDockStatus():find("protected/forbidden",1,true))
 Minimap.IsProtected=nil
-assert(ns.setMinimapMode("custom")); tick()
+assert(ns.setMinimapMode("custom"))
+-- A protected cluster must not be moved, but its independent ordinary map can dock.
+MinimapCluster.IsProtected=function() return true end
+Minimap:Hide(); Minimap:SetAlpha(0)
+assert(ns.setMinimapMode("native")); ns.syncMinimapDock(true)
+assert(ns.nativeMinimapActive() and MinimapCluster:GetParent()==mapParent)
+assert(Minimap:GetParent()~=MinimapCluster and Minimap:IsShown() and Minimap:GetAlpha()==1)
+assert(ns.minimapDockStatus()=="Native minimap docked (Minimap).")
+assert(ns.setMinimapMode("custom"))
+assert(Minimap:GetParent()==MinimapCluster and not Minimap:IsShown() and Minimap:GetAlpha()==0)
+MinimapCluster.IsProtected=nil; Minimap:Show(); Minimap:SetAlpha(1)
+tick()
 
 
 local function barWithText(prefix)
@@ -440,6 +452,19 @@ homeTap("Dock CF")
 tick()
 assert(not compact and cfLayout=="compact" and arrangement=="standard" and symbolSetting=="auto")
 assert(cfPicture:GetParent()~=nativeParent and cfPicture:IsVisible())
+-- Mimic CF place(): synchronous correction, without any update tick.
+local dockParent,dockScale=cfPicture:GetParent(),cfPicture:GetScale()
+local _,_,_,dockX,dockY=cfPicture:GetPoint()
+for _,locked in ipairs({false,true}) do
+    inCombat=locked
+    cfPicture:SetScale(.8)
+    cfPicture:ClearAllPoints()
+    cfPicture:SetPoint("CENTER",nativeParent,"CENTER",100,200)
+    local p,relative,rp,x,y=cfPicture:GetPoint()
+    assert(p=="CENTER" and relative==dockParent and rp=="CENTER" and x==dockX and y==dockY)
+    assert(cfPicture:GetScale()==dockScale)
+end
+inCombat=false
 local function mirror(file)
     for _,f in ipairs(frames) do
         if f.file==file and f.parent and not f.parent.IsProtected then return f end
@@ -498,6 +523,9 @@ assert(cfPicture:GetParent()~=nativeParent and ThorCompanionDB.dockCF)
 inCombat=false
 homeTap("Undock CF")
 assert(cfPicture:GetParent()==nativeParent and cfPicture.point[1]=="TOPLEFT" and cfPicture:IsVisible())
+cfPicture:ClearAllPoints(); cfPicture:SetPoint("CENTER",nativeParent,"CENTER",10,20)
+assert(cfPicture.point[2]==nativeParent and cfPicture.point[4]==10,"undocked anchor hook still active")
+cfPicture:ClearAllPoints(); cfPicture:SetPoint("TOPLEFT",nativeParent,"TOPLEFT",5,-5)
 for _,f in ipairs(extras) do assert(f:GetAlpha()==1 and f:IsMouseEnabled()) end
 assert(not mirror(3002):IsVisible())
 extras[2]:SetAlpha(.6)

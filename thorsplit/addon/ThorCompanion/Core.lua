@@ -278,6 +278,7 @@ SlashCmdList.THORCOMPANION=function(arg)
         if not root or not root:IsVisible() then say("Waiting for the v2 bottom canvas. Use /thorsplit mode v2.") end
     elseif cmd=="minimap" and C.setMinimapMode then
         local mode=(arg or ""):lower():match("^%s*%S+%s+(%S+)")
+        if mode=="status" or not mode then say(C.minimapDockStatus()); return end
         local ok,msg=C.setMinimapMode(mode)
         if ok then dirty=true; sync(); say(C.minimapDockStatus()) else say(msg) end
     elseif cmd=="cfreset" and C.resetControllerLayout then
@@ -289,5 +290,5 @@ SlashCmdList.THORCOMPANION=function(arg)
         db.enabled=true; dirty=true; sync()
         db.page=cmd
         if root then selectPage(cmd) end
-    else say("on | off | home | map | guide | quests | bags | character | cfreset compact/cross | minimap native/custom") end
+    else say("on | off | home | map | guide | quests | bags | character | cfreset compact/cross | minimap native/custom/status") end
 end

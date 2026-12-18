@@ -450,3 +450,20 @@ textures, base artwork is retained. Mouseover-only overlays are omitted.
   is used. It refuses protected/forbidden descendants and combat moves;
   incompatible layouts leave the custom preview available. No game/addon
   map is replaced, and Map/Guide still use the custom world map.
+
+### 0.5 alpha.9 — native minimap diagnostics and stable CF docking
+
+- Native mode tries the ordinary MinimapCluster first, then the ordinary
+  Minimap renderer alone when the cluster cannot be moved. Explicit native
+  mode can temporarily show a previously hidden renderer; original visibility,
+  alpha, scale, anchors and parent are restored on undock. Cluster-only
+  controls are not transferred with the map-only fallback. Protected and
+  forbidden frame trees are still refused; external reanchors/hides trigger
+  a custom-preview fallback instead of a layout fight.
+- Home shows the actual native docking state; /thorcompanion minimap status
+  reports a specific failure reason or which frame was docked.
+- ControllerForever's ordinary pad picture holder is reanchored synchronously
+  after its SetPoint layout call rather than waiting for the next update.
+  The guarded post-hook is inactive when undocked and does not change
+  bindings or protected frames. Already-docked ordinary anchors may be
+  corrected during combat; new docking/undocking is still deferred.
