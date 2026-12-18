@@ -158,6 +158,9 @@ local guideData={title="Westfall guide"}
 local pins={
     ["nav.target"]={{map=1,x=60,y=40,icon="map:target",color={1,1,0,1}}},
     ["nav.areas"]={{c=1,hull={40,40,50,40,50,50,40,50},areaOnly=true}},
+    ["quests.available"]={{map=1,x=43,y=61,icon="map:quest-available",size=14}},
+    ["rares.rare"]={{map=1,x=38,y=57,icon="map:rare",size=14}},
+    ["maps.inns"]={{map=2,x=45,y=62,icon="map:inn"}},
 }
 Polestar={
     Engine={
@@ -170,13 +173,30 @@ Polestar={
         GetWhileHereList=function() return {{text="Gather herbs"}} end,
     },
     Pins={GetLayer=function(name) return pins[name] end},
-    Compat={WorldToMap=function(c,x,y,id) if c==id then return x,y end end},
+    Compat={WorldToMap=function(c,x,y,id) if c==id then return x,y end end,
+        MapToWorld=function(id,x,y) return id,x,y end,
+        ItemIcon=function() return 9981 end},
+    Nodes={Selected=function() return {1} end,Kinds=function() return {{name="Copper Vein",line=186,icon=2770}} end,
+        SpawnsIn=function(w,p) assert(w.kinds[1]=="Copper Vein" and p.c==1); return {n=1,x={45},y={63}} end},
     Nav={
         GetTarget=function() return {map=1,x=60,y=40} end,
         GetRouteGeometry=function() return {legs={{kind="walk",current=true,pts={{c=1,wx=40,wy=50},{c=1,wx=60,wy=40}}}}} end,
     },
 }
 C_Map.GetMapInfo=function() return {name="Test map"} end
+C_QuestLog.GetQuestsOnMap=function(id) return {{questID=20,x=.41,y=.59,isQuestStart=true}} end
+C_AreaPoiInfo={GetAreaPOIForMap=function() return {100} end,GetAreaPOIInfo=function() return {position={GetXY=function() return .42,.56 end},atlasName="test-poi"} end}
+C_VignetteInfo={GetVignettes=function() return {"rare1"} end,GetVignetteInfo=function() return {atlasName="test-vignette"} end,
+    GetVignettePosition=function() return {GetXY=function() return .35,.62 end} end}
+local hbdIcon=new()
+hbdIcon:SetTexture(9982); hbdIcon:Hide()
+local hbd={GetZoneCoordinatesFromWorldInstance=function(_,x,y,c,id) if c==id then return x,y end end}
+local hbdPins={worldmapPins={[hbdIcon]={x=.38,y=.61,instanceID=1}}}
+LibStub={GetLibrary=function(_,name) if name=="HereBeDragons-2.0" then return hbd elseif name=="HereBeDragons-Pins-2.0" then return hbdPins end end}
+local helpful={{icon=9971,applications=2,duration=30,expirationTime=50}}
+local harmful={{icon=9972,applications=1,duration=10,expirationTime=20}}
+C_UnitAuras={GetAuraDataByIndex=function(unit,i,filter) assert(unit=="player"); return (filter=="HELPFUL" and helpful or harmful)[i] end}
+
 local hp,power,powerType=80,60,"ENERGY"
 local xp,xpMax,restedXP=400,1000,250
 local questXPEnabled=true
@@ -254,7 +274,9 @@ assert(loadfile("thorsplit/addon/ThorCompanion/Core.lua"))("ThorCompanion",ns)
 local events=frames[#frames]
 assert(loadfile("thorsplit/addon/ThorCompanion/Panels.lua"))("ThorCompanion",ns)
 assert(loadfile("thorsplit/addon/ThorCompanion/Inventory.lua"))("ThorCompanion",ns)
+assert(loadfile("thorsplit/addon/ThorCompanion/MapMarkers.lua"))("ThorCompanion",ns)
 assert(loadfile("thorsplit/addon/ThorCompanion/Guide.lua"))("ThorCompanion",ns)
+assert(loadfile("thorsplit/addon/ThorCompanion/Auras.lua"))("ThorCompanion",ns)
 assert(loadfile("thorsplit/addon/ThorCompanion/Home.lua"))("ThorCompanion",ns)
 events.scripts.OnEvent(events,"ADDON_LOADED","ThorCompanion")
 local function tick() events.scripts.OnUpdate(events,.5) end
@@ -273,6 +295,36 @@ local function visibleText(s)
 end
 assert(ThorCompanionDB.page=="home" and visibleText("Health  80 / 100") and visibleText("Energy  60 / 100"))
 assert(visibleText("Find the target"))
+local function visibleArt(file,atlas)
+    for _,f in ipairs(frames) do
+        if f:IsVisible() and ((file and f.file==file) or (atlas and f.atlas==atlas)) then return f end
+    end
+end
+assert(not visibleText("Open Guide"))
+local buff=assert(visibleArt(9971)); local debuff=assert(visibleArt(9972))
+assert(buff.parent.point[1]=="TOPLEFT" and debuff.parent.point[1]=="BOTTOMLEFT")
+assert(visibleArt("Interface/AddOns/Polestar/Media/Map/icon-quest-available"))
+assert(visibleArt("Interface/AddOns/Polestar/Media/Map/icon-rare"))
+assert(visibleArt(9981) and visibleArt(9982))
+assert(visibleArt(nil,"test-poi") and visibleArt(nil,"test-vignette") and visibleArt(nil,"QuestNormal"))
+assert(not visibleArt("Interface/AddOns/Polestar/Media/Map/icon-inn"))
+harmful={}; tick(); assert(not debuff:IsVisible())
+for i=2,14 do helpful[i]={icon=9971,applications=1} end
+local function exactText(t)
+    for _,f in ipairs(frames) do if f:IsVisible() and f.text==t then return true end end
+end
+tick(); assert(exactText("+3"))
+for i=14,2,-1 do helpful[i]=nil end
+tick(); assert(not exactText("+3"))
+local function zoomTap(t)
+    for _,f in ipairs(frames) do
+        if f:IsVisible() and f.text==t and f.parent.scripts.OnClick then f.parent.scripts.OnClick(); return end
+    end
+    error("no zoom control "..t)
+end
+zoomTap("+"); tick(); assert(math.abs(ThorCompanionDB.homeZoom-5.6)<.00001)
+zoomTap("-"); tick(); assert(math.abs(ThorCompanionDB.homeZoom-4)<.00001)
+
 local function barWithText(prefix)
     for _,f in ipairs(frames) do
         if f:IsVisible() and type(f.text)=="string" and f.text:sub(1,#prefix)==prefix
@@ -439,6 +491,9 @@ homeTap("Undock CF")
 cmd("map")
 assert(visibleText("Test zone"))
 assert(visibleText("40.0, 60.0"))
+assert(not buff:IsVisible() and visibleArt(9981) and visibleArt(nil,"test-vignette"))
+assert(visibleArt("Interface/AddOns/Polestar/Media/Map/icon-rare"))
+
 local function texture(file)
     for _,f in ipairs(frames) do
         if f:IsVisible() and f.file==file then return f end
@@ -714,4 +769,34 @@ assert(l==0 and t==0)
 m:reset();m:update(1)
 l,t,span=m:bounds()
 assert(l==0 and t==0 and span==100)
-io.write("PASS: companion lifecycle, Guide toggle, long text paging, zoom/crop/pan, directional marker, split/expand, inventory flick/filter, Home resources/cast, and safe ControllerForever visual dock/restore\n")
+-- Shared pins stay inside the map and are bounded even with dense layers.
+local dense={}
+for i=1,800 do dense[i]={map=1,x=20+(i%60),y=20+(i%60),icon="map:rare"} end
+local oldRare=pins["rares.rare"]
+pins["rares.rare"]=dense
+ns.renderMapOverlays(m,1)
+assert(m.pinCount==512)
+for _,pin in ipairs(m.pins) do
+    if pin:IsShown() then
+        local x,y=pin.point[4],-pin.point[5]
+        assert(x>=pin.w/2-1e-8 and x+pin.w/2<=m.art.w+1e-8)
+        assert(y>=pin.h/2-1e-8 and y+pin.h/2<=m.art.h+1e-8)
+    end
+end
+m.compact=true
+ns.renderMapOverlays(m,1)
+assert(m.pinCount==192)
+pins["rares.rare"]=oldRare
+Polestar.Pins.IsLayerVisible=function(name) return name~="rares.rare" end
+ns.renderMapOverlays(m,1)
+for _,pin in ipairs(m.pins) do assert(not pin:IsShown() or pin.file~="Interface/AddOns/Polestar/Media/Map/icon-rare") end
+-- Native markers still work without Polestar.
+local savedPS=Polestar
+Polestar=nil
+ns.renderMapOverlays(m,1)
+local nativeFound=false
+for _,pin in ipairs(m.pins) do if pin:IsShown() and pin.atlas=="test-vignette" then nativeFound=true end end
+assert(nativeFound)
+Polestar=savedPS
+
+io.write("PASS: companion lifecycle, Guide toggle, long text paging, zoom/crop/pan, directional marker, split/expand, inventory flick/filter, Home resources/cast, safe ControllerForever dock/restore, auras, zoom, shared POIs and bounded marker pools\n")

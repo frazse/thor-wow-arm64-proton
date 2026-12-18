@@ -404,3 +404,28 @@ textures, base artwork is retained. Mouseover-only overlays are omitted.
   quest exclusions, when its questXPOverlay option is on. Without this
   integration, earned and rested XP still work. No native XP frame or
   Polestar preferences are changed.
+
+### 0.5 alpha.7 — Home auras, zoom and shared map POIs
+
+- Home replaces Open Guide with room for the objective text. The map
+  preview has translucent +/- buttons (1–24x, persisted per character)
+  and remains centered on the player; a map tap still opens the Map tab.
+- The preview shows read-only buffs at top left and debuffs at bottom
+  left with compact icons, stacks and readable duration swipes; each
+  group has 12 slots, with an overflow count if needed.
+- The shared map renderer displays Polestar quest objectives, available
+  quests and turn-ins, rare/treasure spawns, inns, flight paths, docks,
+  dungeon entrances and services when their layers are present/enabled.
+  Quest regions and guide lines retain the existing clipped rendering.
+- It also reads native quest POIs, area POIs and vignettes if the client
+  exposes the APIs. An optional read-only HereBeDragons-Pins 2.0 bridge
+  mirrors registered addon pins with accessible art and coordinates.
+- With a Polestar gathering guide's spawn markers enabled, its selected
+  herb/ore/fishing node locations are read from Nodes.SpawnsIn, cached
+  per zone and rendered using installed item icons. These are known spawn
+  locations, not live tracking dots; the client does not expose the native
+  minimap's rendered tracking dots as map coordinates. Other addons that
+  do not publish pin coordinates are not automatically mirrored.
+- The full Map tab can zoom to 24x too. Pin pools are bounded (192 Home,
+  512 other views), with a cached zone subset for larger layers; no native
+  minimap or aura frames are moved, and no new automation is introduced.

@@ -434,16 +434,31 @@ function home:build(frame)
     self.cast=bar(frame,0,-236,458,27)
     local objective=box(frame,0,-272,305,106)
     self.objective=label(objective,9,-7,287,17)
-    if self.objective.SetMaxLines then self.objective:SetMaxLines(3) end
-    local guide=C.button(objective,"Open Guide",287,31,function() C.selectPage("guide") end)
-    guide:SetPoint("BOTTOM",0,6)
+    if self.objective.SetMaxLines then self.objective:SetMaxLines(5) end
     local mapBox=box(frame,312,-272,264,151)
     self.map=C.newMap(mapBox,258,145)
+    self.map.compact=true
+    self.map.maxZoom=24
     -- Separate button covers the map: a tap opens the full view; no duplicate
     -- live Minimap frame or mouse/secure manipulation.
     local mapTap=CreateFrame("Button",nil,mapBox); mapTap:SetAllPoints(mapBox)
     if mapTap.SetFrameLevel and self.map.art.GetFrameLevel then mapTap:SetFrameLevel(self.map.art:GetFrameLevel()+1) end
     mapTap:SetScript("OnClick",function() C.selectPage("map") end)
+    local level=mapTap:GetFrameLevel()+2
+    self.auras=C.newHomeAuras(mapBox,level)
+    local function zoomButton(text,y,factor)
+        local b,bg,l=C.button(mapBox,text,28,28,function()
+            local z=C.number(C.db.homeZoom) or 4
+            C.db.homeZoom=math.max(1,math.min(self.map.maxZoom,z*factor))
+            C.refresh()
+        end)
+        b:SetPoint("BOTTOMRIGHT",mapBox,"BOTTOMRIGHT",-3,y)
+        b:SetFrameLevel(level+5)
+        b:SetAlpha(.7)
+        bg:SetAlpha(.55)
+        l:SetFont(STANDARD_TEXT_FONT,20,"OUTLINE")
+    end
+    zoomButton("+",34,1.4); zoomButton("-",3,1/1.4)
     self.zone=label(frame,0,-387,305,15)
     -- Home body ends at y=450 and the tabs start six units below it.
     self.xp=bar(frame,0,-428,576,22)
@@ -507,11 +522,12 @@ function home:refresh()
     local id=C.playerMap()
     self.map:prepare(id)
     local x,y=C.playerPosition(id)
-    if x then self.map:focus(x,y,4,false) end
+    if x then self.map:focus(x,y,C.number(C.db.homeZoom) or 4,false) end
     self.map:update(id)
     if C.renderMapOverlays then C.renderMapOverlays(self.map,id) end
     self.zone:SetText(C.text(call(GetZoneText),"Nearby map")..(x and string.format("  %.1f, %.1f",x,y) or ""))
     updateXP(self.xp)
+    self.auras:refresh()
     self:live(0)
 end
 C.register("home","Home",home)

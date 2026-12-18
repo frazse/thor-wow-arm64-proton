@@ -12,28 +12,30 @@ function C.guideReady()
     return ready and C.number(idx)~=nil
 end
 local layers={"nav.target","nav.route","nav.goals","nav.spots","nav.here","nav.upcoming",
-              "nav.areas","nav.goalAreas","nav.hereAreas"}
+              "nav.areas","nav.goalAreas","nav.hereAreas",
+              "quests.turnin","quests.objectives","quests.available",
+              "rares.rare","rares.treasure","maps.taxi","maps.docks","maps.inns","maps.dungeons","maps.services"}
 local colors={
     ["nav.target"]={1,.8,.25,1}, ["nav.here"]={.45,1,.55,1},
     ["nav.hereAreas"]={.45,1,.55,.8}, ["nav.areas"]={1,.8,.25,.9},
 }
 local function color(layer,pin)
     local c=pin.color or colors[layer] or {.95,.84,.57,.9}
-    return c[1] or 1,c[2] or 1,c[3] or 1,c[4] or 1
+    return c[1] or c.r or 1,c[2] or c.g or 1,c[3] or c.b or 1,c[4] or c.a or 1
 end
 local function worldToMap(id,c,x,y)
     local api=ps() and ps().Compat
     if not (api and api.WorldToMap and c and x and y) then return end
-    local a,b=api.WorldToMap(c,x,y,id)
-    return C.number(a),C.number(b)
+    local ok,a,b=pcall(api.WorldToMap,c,x,y,id)
+    if ok then return C.number(a),C.number(b) end
 end
 local function pinPosition(id,pin)
     local x,y=C.number(pin.x),C.number(pin.y)
     if pin.map==id and pin.f~="e" and x and y then return x,y end
     local compat=ps() and ps().Compat
     if compat and compat.MapToWorld and pin.map and x and y then
-        local c,wx,wy=compat.MapToWorld(pin.map,x,y,pin.f)
-        return worldToMap(id,c,wx,wy)
+        local ok,c,wx,wy=pcall(compat.MapToWorld,pin.map,x,y,pin.f)
+        if ok then return worldToMap(id,c,wx,wy) end
     end
     return worldToMap(id,pin.c,pin.wx,pin.wy)
 end
@@ -129,38 +131,68 @@ local function drawPin(m,id,layer,pin)
     local r,g,b,a=color(layer,pin)
     if pin.hull and pin.c then
         outline(m,id,pin.c,pin.hull,r,g,b,a)
-    elseif pin.area and pin.area>0 and pin.map and pin.x and pin.y then
+    elseif C.number(pin.area) and pin.area>0 then
+        local c,x,y=pin.c,C.number(pin.wx),C.number(pin.wy)
         local compat=ps() and ps().Compat
-        if compat and compat.MapToWorld then
-            local c,x,y=compat.MapToWorld(pin.map,pin.x,pin.y,pin.f)
-            if c and x and y then
-                local points={}
-                for j=0,15 do
-                    local angle=j*math.pi/8
-                    points[#points+1]=x+math.cos(angle)*pin.area
-                    points[#points+1]=y+math.sin(angle)*pin.area
-                end
-                outline(m,id,c,points,r,g,b,a)
+        if not (c and x and y) and compat and compat.MapToWorld and pin.map and pin.x and pin.y then
+            c,x,y=compat.MapToWorld(pin.map,pin.x,pin.y,pin.f)
+        end
+        if c and x and y then
+            local points={}
+            for j=0,15 do
+                local angle=j*math.pi/8
+                points[#points+1]=x+math.cos(angle)*pin.area
+                points[#points+1]=y+math.sin(angle)*pin.area
             end
+            outline(m,id,c,points,r,g,b,a)
         end
     end
-    if pin.areaOnly or m.pinCount>=256 then return end
+    if pin.areaOnly or m.pinCount>=(m.compact and 192 or 512) then return end
     local x,y=pinPosition(id,pin)
     x,y=m:normalized(x,y)
     if not inside(x,y) then return end
     m.pinCount=m.pinCount+1
     local t=m.pins[m.pinCount]
     if not t then t=m.art:CreateTexture(nil,"OVERLAY",nil,4); m.pins[m.pinCount]=t end
-    -- Use Polestar's installed glyphs when supplied, no assets bundled.
+    -- Reuse the installed artwork, including native atlas and sprite icons.
     local icon=type(pin.icon)=="string" and pin.icon:match("^map:([%w_-]+)$")
-    if icon then
-        t:SetTexture("Interface\\AddOns\\Polestar\\Media\\Map\\icon-"..icon)
+    local texture=pin.texture
+    local atlas=C.text(pin.atlas)
+    if icon then texture="Interface/AddOns/Polestar/Media/Map/icon-"..icon
+    elseif type(pin.icon)=="string" and pin.icon:find("[/\\]") then texture=pin.icon
+    elseif type(pin.icon)=="number" then texture=pin.icon
+    elseif type(pin.icon)=="string" and pin.icon~="" then
+        local p=ps()
+        local ok,path
+        if p and p.Theme and p.Theme.Media then ok,path=pcall(p.Theme.Media,pin.icon) end
+        texture=ok and path or ("Interface/AddOns/Polestar/Media/Nav/"..pin.icon)
+    end
+    local atlasOK=false
+    if atlas~="" and t.SetAtlas then
+        local known=true
+        if C_Texture and C_Texture.GetAtlasInfo then
+            local ok,info=pcall(C_Texture.GetAtlasInfo,atlas); known=ok and info~=nil
+        end
+        if known then
+            local ok,result=pcall(t.SetAtlas,t,atlas)
+            atlasOK=ok and result~=false
+        end
+    end
+    if atlasOK then
+        t:SetVertexColor(r,g,b,a)
+    elseif C.readable(texture) and (type(texture)=="string" or type(texture)=="number") then
+        t:SetTexture(texture)
+        t:SetTexCoord(unpack(pin.uv or {0,1,0,1}))
         t:SetVertexColor(r,g,b,a)
     else
         t:SetColorTexture(r,g,b,a)
+        t:SetTexCoord(0,1,0,1)
         t:SetVertexColor(1,1,1,1)
     end
-    local size=layer=="nav.target" and 24 or layer=="nav.spots" and 10 or 16
+    if t.SetDrawLayer then t:SetDrawLayer("OVERLAY",layer=="gather" and 3 or 4) end
+    local size=C.number(pin.size) or (layer=="nav.target" and 24 or layer=="nav.spots" and 10 or 16)
+    if m.compact then size=math.max(7,math.min(19,size*.78))
+    else size=math.max(8,math.min(26,size)) end
     -- Keep icon edges inside the image.
     local w,h=m.art:GetWidth(),m.art:GetHeight()
     t:SetSize(size,size)
@@ -169,7 +201,30 @@ local function drawPin(m,id,layer,pin)
         -math.max(size/2,math.min(h-size/2,y*h/100)))
     t:Show()
 end
-local function renderOverlays(m,id)
+-- Cache the zone subset of larger Polestar layers. Camera movement should
+-- not rescan all rare spawns or every quest across the entire continent.
+local function zonePins(m,id,name,pins,viewportOnly)
+    m.layerCache=m.layerCache or {}
+    local old=m.layerCache[name]
+    local now=GetTime and C.number(GetTime()) or 0
+    if old and old.id==id and old.source==pins and
+        (viewportOnly or (not name:match("^nav%.") and now<old.expires)) then return old.pins end
+    local subset={}
+    for i,pin in ipairs(pins or {}) do
+        if i>10000 then break end
+        if name:match("^nav%.") then
+            subset[#subset+1]=pin
+        else
+            local x,y=pinPosition(id,pin)
+            if inside(x,y) or ((pin.area or pin.hull) and (pin.map==id or (x and y and x>=-10 and x<=110 and y>=-10 and y<=110))) then
+                subset[#subset+1]=pin
+            end
+        end
+    end
+    m.layerCache[name]={id=id,source=pins,pins=subset,expires=now+1.5}
+    return subset
+end
+local function renderOverlays(m,id,viewportOnly)
     m.lines,m.pins,m.fills=m.lines or {},m.pins or {},m.fills or {}
     m.lineCount,m.pinCount,m.fillCount=0,0,0
     for _,t in ipairs(m.lines) do t:Hide() end
@@ -177,9 +232,8 @@ local function renderOverlays(m,id)
     for _,t in ipairs(m.fills) do t:Hide() end
     if not m.drawn or not id then return end
     local p=ps()
-    if not p then return end
     -- Render Polestar's real route, never invent a straight line or walk path.
-    local route=p.Nav and p.Nav.GetRouteGeometry and p.Nav.GetRouteGeometry()
+    local route=p and p.Nav and p.Nav.GetRouteGeometry and p.Nav.GetRouteGeometry()
     for _,leg in ipairs(route and route.legs or {}) do
         if leg.kind~="hearth" and leg.kind~="teleport" and leg.kind~="portal" then
             local last
@@ -194,21 +248,41 @@ local function renderOverlays(m,id)
             end
         end
     end
-    if p.Pins and p.Pins.GetLayer then
+    local seenQuests={}
+    local hasTarget=false
+    if p and p.Pins and p.Pins.GetLayer then
         for _,name in ipairs(layers) do
             -- Read the existing layer. Respect Polestar's own layer switches.
             if not p.Pins.IsLayerVisible or p.Pins.IsLayerVisible(name) then
-                for i,pin in ipairs(p.Pins.GetLayer(name) or {}) do
-                    if i>1024 then break end
+                for i,pin in ipairs(zonePins(m,id,name,p.Pins.GetLayer(name),viewportOnly)) do
+                    if i>4000 or m.pinCount>=(m.compact and 192 or 512) then break end
+                    local prior=m.pinCount
                     drawPin(m,id,name,pin)
+                    if name=="nav.target" and m.pinCount>prior then hasTarget=true end
+                    if m.pinCount>prior and name:match("^quests%.") then
+                        if C.number(pin.questID) then seenQuests[pin.questID]=true end
+                        for _,qid in ipairs(type(pin.refs)=="table" and pin.refs or {}) do
+                            if C.number(qid) then seenQuests[qid]=true end
+                        end
+                    end
                 end
             end
         end
     end
     -- Older Polestar versions may not expose the layers; show known target.
-    if m.pinCount==0 and p.Nav and p.Nav.GetTarget then
+    if not hasTarget and p and p.Nav and p.Nav.GetTarget and not (p.Pins and p.Pins.GetLayer and p.Pins.GetLayer("nav.target")) then
         local t=p.Nav.GetTarget()
         if t then drawPin(m,id,"nav.target",t) end
+    end
+    if C.mapExtraPins then
+        local native,gather=C.mapExtraPins(m,id,viewportOnly)
+        for _,pin in ipairs(native) do
+            if not pin.questID or not seenQuests[pin.questID] then drawPin(m,id,"native",pin) end
+        end
+        for _,pin in ipairs(gather) do
+            if m.pinCount>=(m.compact and 192 or 512) then break end
+            drawPin(m,id,"gather",pin)
+        end
     end
 end
 

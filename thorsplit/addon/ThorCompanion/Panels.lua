@@ -53,7 +53,7 @@ function map:normalized(x,y)
 end
 function map:focus(x,y,z,manual)
     if not (x and y) then return end
-    z=clamp(z or self.zoom,1,6)
+    z=clamp(z or self.zoom,1,self.maxZoom or 6)
     if self.cx~=x or self.cy~=y or self.zoom~=z then
         local l,t,s=self:bounds()
         self.cx,self.cy,self.zoom=x,y,z
@@ -287,7 +287,7 @@ function map:refreshViewport()
     if changed then self:draw() end
     local x,y=C.playerPosition(self.lastID)
     self:player(x,y)
-    if changed and C.renderMapOverlays then C.renderMapOverlays(self,self.lastID) end
+    if changed and C.renderMapOverlays then C.renderMapOverlays(self,self.lastID,true) end
 end
 function map:live(dt,follow)
     local x,y=C.playerPosition(self.lastID)
@@ -311,6 +311,7 @@ function mapPage:build(frame)
     holder:SetPoint("TOPLEFT",6,-64)
     holder:SetSize(564,290)
     self.map=C.newMap(holder,564,290)
+    self.map.maxZoom=24
     local function control(text,w,offset,fn)
         local b=C.button(frame,text,w,36,function() fn(); C.refresh() end)
         b:SetPoint("TOPRIGHT",-offset,-7)

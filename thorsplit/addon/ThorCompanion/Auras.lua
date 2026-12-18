@@ -1,0 +1,88 @@
+-- Small read-only aura overlays. No secure cancellation or aura actions.
+local _, C = ...
+local function aura(index,filter)
+    if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+        local ok,a=pcall(C_UnitAuras.GetAuraDataByIndex,"player",index,filter)
+        if ok and C.readable(a) and type(a)=="table" then return a end
+        return nil
+    end
+    if UnitAura then
+        local ok,name,icon,count,_,duration,expires=pcall(UnitAura,"player",index,filter)
+        if ok and C.readable(name) and name then
+            return {name=name,icon=icon,applications=count,duration=duration,expirationTime=expires}
+        end
+    end
+end
+local function update(slot,a)
+    slot.frame:SetShown(a~=nil)
+    slot.extra:Hide()
+    if not a then return end
+    slot.icon:Show()
+    local ok=pcall(slot.icon.SetTexture,slot.icon,a.icon)
+    if not ok then slot.icon:SetTexture("Interface/Icons/INV_Misc_QuestionMark") end
+    local count=C.number(a.applications)
+    slot.count:SetText(count and count>1 and tostring(count) or "")
+    local duration,expires=C.number(a.duration),C.number(a.expirationTime)
+    if duration and expires and duration>0 and expires>0 then
+        if slot.duration~=duration or slot.expires~=expires then
+            pcall(slot.cd.SetCooldown,slot.cd,expires-duration,duration)
+        end
+        slot.cd:Show()
+    else
+        if slot.cd.Clear then pcall(slot.cd.Clear,slot.cd) end
+        slot.cd:Hide()
+    end
+    slot.duration,slot.expires=duration,expires
+end
+function C.newHomeAuras(parent,level)
+    local overlay={groups={}}
+    for _,filter in ipairs({"HELPFUL","HARMFUL"}) do
+        local list={}
+        overlay.groups[filter]=list
+        for i=1,12 do
+            local f=CreateFrame("Frame",nil,parent)
+            f:SetSize(22,22)
+            f:SetFrameLevel(level)
+            local col,row=(i-1)%6,math.floor((i-1)/6)
+            if filter=="HELPFUL" then
+                f:SetPoint("TOPLEFT",parent,"TOPLEFT",3+col*24,-3-row*24)
+            else
+                f:SetPoint("BOTTOMLEFT",parent,"BOTTOMLEFT",3+col*24,3+row*24)
+            end
+            if filter=="HELPFUL" then C.fill(f,.17,.22,.26) else C.fill(f,.78,.13,.14) end
+            local icon=f:CreateTexture(nil,"ARTWORK")
+            icon:SetPoint("TOPLEFT",1,-1); icon:SetPoint("BOTTOMRIGHT",-1,1)
+            icon:SetTexCoord(.07,.93,.07,.93)
+            local cd=CreateFrame("Cooldown",nil,f,"CooldownFrameTemplate")
+            cd:SetAllPoints(icon); cd:EnableMouse(false)
+            if cd.SetDrawEdge then cd:SetDrawEdge(false) end
+            if cd.SetHideCountdownNumbers then cd:SetHideCountdownNumbers(true) end
+            local labels=CreateFrame("Frame",nil,f)
+            labels:SetAllPoints(f); labels:SetFrameLevel(level+3)
+            local count=C.label(labels,10); count:SetFont(STANDARD_TEXT_FONT,10,"OUTLINE")
+            count:SetPoint("BOTTOMRIGHT",-1,1)
+            local extra=C.label(labels,12); extra:SetFont(STANDARD_TEXT_FONT,12,"OUTLINE")
+            extra:SetPoint("CENTER")
+            f:Hide()
+            list[i]={frame=f,icon=icon,count=count,cd=cd,extra=extra}
+        end
+    end
+    function overlay:refresh()
+        for filter,list in pairs(self.groups) do
+            local active={}
+            for i=1,40 do
+                local a=aura(i,filter)
+                if not a then break end
+                active[#active+1]=a
+            end
+            for i,slot in ipairs(list) do
+                update(slot,active[i])
+                if i==#list and #active>#list then
+                    slot.icon:Hide(); slot.cd:Hide(); slot.count:SetText("")
+                    slot.extra:SetText("+"..(#active-#list+1)); slot.extra:Show()
+                end
+            end
+        end
+    end
+    return overlay
+end
