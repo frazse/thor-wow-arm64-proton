@@ -3,6 +3,8 @@
 local _, C = ...
 local box,preview,clip,state,failure,activeSlot
 local slots={}
+local OWNER="ThorCompanion"
+local MAX_REPAIRS=4
 local function combat() return InCombatLockdown and InCombatLockdown() end
 local function safe(f)
     return f and not (f.IsForbidden and f:IsForbidden()) and not (f.IsProtected and f:IsProtected())
@@ -48,6 +50,8 @@ local function restore()
         if old.blackout and safe(old.blackout) then old.blackout:SetShown(old.blackoutShown) end
         f:SetParent(old.parent)
         f:SetScale(old.scale)
+        f:SetSize(old.width,old.height)
+        if old.clamped~=nil and f.SetClampedToScreen then f:SetClampedToScreen(old.clamped) end
         f:ClearAllPoints()
         for _,p in ipairs(old.points) do f:SetPoint(unpack(p)) end
         f:SetFrameStrata(old.strata)
@@ -62,7 +66,10 @@ local function restore()
         if old.map and f.SetMapID then pcall(f.SetMapID,f,old.map) end
         if old.canvas and old.canvas.OnCanvasSizeChanged then pcall(old.canvas.OnCanvasSizeChanged,old.canvas) end
     end)
-    if ok then state=nil; presentation(false) end
+    if ok then
+        if old.hold then pcall(old.hold,OWNER,false) end
+        state=nil; presentation(false)
+    end
     return ok
 end
 function C.releaseWorldMap()
@@ -89,6 +96,44 @@ function C.setWorldMapMode(mode)
     C.db.worldMapMode=mode; failure=nil
     return true
 end
+local function holdOpenMap()
+    local api=_G.OpenMapAPI
+    if not state.hold and api and type(api.HoldWindow)=="function" then
+        local ok=pcall(api.HoldWindow,OWNER,true)
+        if ok then state.hold=api.HoldWindow end
+    end
+end
+local function centered(f,rel)
+    local p,r,rp,x,y=f:GetPoint()
+    return f:GetNumPoints()==1 and p=="CENTER" and r==rel and rp=="CENTER"
+        and (x or 0)==0 and (y or 0)==0
+end
+-- Blizzard's frame buffer and window manager also need a correctly sized
+-- outer window. Keep the viewport and window in the same coordinate space.
+local function placeWindow()
+    local f=state.f
+    if not safe(f) or not safe(state.canvas) then return false,"protected map" end
+    local changed=f:GetParent()~=clip or not centered(f,clip) or math.abs(f:GetScale()-1)>.001
+    if f:GetParent()~=clip then f:SetParent(clip) end
+    if f:GetScale()~=1 then f:SetScale(1) end
+    if f.IsClampedToScreen and f.SetClampedToScreen and f:IsClampedToScreen() then
+        f:SetClampedToScreen(false); changed=true
+    end
+    if not centered(f,clip) then f:ClearAllPoints(); f:SetPoint("CENTER",clip,"CENTER",0,0) end
+    local hs,fs=C.number(clip:GetEffectiveScale()),C.number(f:GetEffectiveScale())
+    if not hs or not fs or hs<=0 or fs<=0 then return false,"window scale unavailable" end
+    local w,h=box:GetWidth()*hs/fs,box:GetHeight()*hs/fs
+    if w<1 or h<1 then return false,"window size unavailable" end
+    -- Give the frame room for its canvas plus native title/side chrome;
+    -- the clipped scroll container below gets the exact viewport size.
+    w,h=w+6,h+70
+    if math.abs(f:GetWidth()-w)>.5 or math.abs(f:GetHeight()-h)>.5 then
+        f:SetSize(w,h); changed=true
+    end
+    if f:GetFrameStrata()~="MEDIUM" then f:SetFrameStrata("MEDIUM") end
+    if f:GetFrameLevel()~=clip:GetFrameLevel()+1 then f:SetFrameLevel(clip:GetFrameLevel()+1) end
+    return true,changed
+end
 -- The scroll container, not the outer window, owns the rendered map.
 -- Resize it explicitly in its own effective-scale units. This also handles
 -- skins which ignore parent scale or relayout the window after OnShow.
@@ -102,19 +147,20 @@ local function fit()
     local w,h=vw*hs/ss,vh*hs/ss
     local mw,mh=C.number(s:GetWidth()),C.number(s:GetHeight())
     if not mw or not mh or w<1 or h<1 then return false,"canvas geometry unavailable" end
-    local p,rel,rp,x,y=s:GetPoint()
-    local centered=p=="CENTER" and rel==clip and rp=="CENTER" and (x or 0)==0 and (y or 0)==0 and s:GetNumPoints()==1
-    local changed=not centered or math.abs(mw-w)>.5 or math.abs(mh-h)>.5
+    local changed=not centered(s,clip) or math.abs(mw-w)>.5 or math.abs(mh-h)>.5
     if clip:GetWidth()~=vw or clip:GetHeight()~=vh then clip:SetSize(vw,vh) end
     if changed then
         s:ClearAllPoints(); s:SetPoint("CENTER",clip,"CENTER",0,0)
         s:SetSize(w,h)
         -- Native MapCanvas rebuilds its zoom levels from its viewport.
-        if s.OnCanvasSizeChanged then pcall(s.OnCanvasSizeChanged,s) end
+        if s.OnCanvasSizeChanged then
+            local ok=pcall(s.OnCanvasSizeChanged,s)
+            if not ok then return false,"native zoom refit failed" end
+        end
         state.key=nil
     end
     state.w,state.h=vw,vh
-    return true
+    return true,changed
 end
 local function noFade()
     if not state then return end
@@ -138,20 +184,20 @@ local function attempt()
     if not ok or not ordinary then return false,why or "world map safety check failed" end
     local old={f=f,canvas=f.ScrollContainer,parent=f:GetParent(),points=points(f),scale=f:GetScale(),
         strata=f:GetFrameStrata(),level=f:GetFrameLevel(),alpha=f:GetAlpha(),map=C.number(f:GetMapID()),
+        width=f:GetWidth(),height=f:GetHeight(),clamped=f.IsClampedToScreen and f:IsClampedToScreen(),repairs=0,
         blackout=f.BlackoutFrame,blackoutShown=f.BlackoutFrame and f.BlackoutFrame:IsShown(),
         canvasPoints=points(f.ScrollContainer),canvasW=f.ScrollContainer:GetWidth(),canvasH=f.ScrollContainer:GetHeight()}
     state=old
     local moved,err=pcall(function()
         clip:SetSize(box:GetWidth(),box:GetHeight())
-        f:SetParent(clip)
-        f:SetScale(1)
-        f:ClearAllPoints(); f:SetPoint("CENTER",clip,"CENTER",0,0)
-        f:SetFrameStrata("MEDIUM"); f:SetFrameLevel(clip:GetFrameLevel()+1)
-        presentation(true)
+        holdOpenMap()
+        -- OnShow sizes the maximized map against its parent and may call the
+        -- UI panel manager. Let that finish with the original parent first.
         f:Show()
         if old.blackout and safe(old.blackout) then old.blackout:Hide() end
-        -- OnShow may initialize the map and reset its anchors. Refit once.
-        if f:GetParent()~=clip then error("native window moved on show") end
+        presentation(true)
+        local placed,reason=placeWindow()
+        if not placed then error(reason) end
         noFade()
         local fitted,reason=fit()
         if not fitted then error(reason) end
@@ -160,10 +206,37 @@ local function attempt()
     restore()
     return false,tostring(err)
 end
+local function openMapKind()
+    local api=_G.OpenMapAPI
+    if api and type(api.Showing)=="function" then
+        local ok,kind=pcall(api.Showing)
+        if ok and (kind=="stitched" or kind=="pad") then return kind end
+    end
+end
+function C.worldMapProvider()
+    local kind=openMapKind()
+    return kind and "OpenMap" or "Native",kind
+end
 local function focus(id,x,y,zoom,key)
     local f=state.f
+    local kind=openMapKind()
+    key=key..":"..tostring(kind)
     if state.key==key then return true end
     local ok,err=pcall(function()
+        -- OpenMap's controller view deliberately leaves Blizzard's map
+        -- alone. Its public API does not expose a controller-view pan.
+        if kind=="pad" then return end
+        local api=_G.OpenMapAPI
+        if kind=="stitched" and api.WorldFromMap and api.ShowWorld then
+            local u,v=api.WorldFromMap(id,(x or 50)/100,(y or 50)/100)
+            local l,t=api.WorldFromMap(id,0,0)
+            local r,b=api.WorldFromMap(id,1,1)
+            u,v,l,t,r,b=C.number(u),C.number(v),C.number(l),C.number(t),C.number(r),C.number(b)
+            if u and v and l and t and r and b then
+                local extent=math.max(math.abs(r-l),math.abs(b-t))
+                if extent>0 and api.ShowWorld(u,v,math.max(1,(zoom or 1)/extent)) then return end
+            end
+        end
         if f:GetMapID()~=id then f:SetMapID(id) end
         if f:GetMapID()~=id then error("map ID rejected") end
         if f.ResetZoom then f:ResetZoom(true) end
@@ -195,16 +268,27 @@ function C.syncWorldMap(id,x,y,zoom,key,surface)
     if combat() then return C.nativeWorldMapActive() end
     if state then
         local f=state.f
-        local p,relative=f:GetPoint()
-        if f:GetParent()~=clip or p~="CENTER" or relative~=clip or not f:IsShown() then
-            failure="window changed externally"
-            restore()
-            return false
+        if not f:IsShown() then
+            failure="native window closed"; restore(); return false
+        end
+        holdOpenMap()
+        local viewportChanged=state.w~=box:GetWidth() or state.h~=box:GetHeight()
+        local ok,placed,moved=pcall(placeWindow)
+        if not ok or not placed then
+            failure=ok and moved or "window placement rejected"; restore(); return false
         end
         if state.blackout and safe(state.blackout) and state.blackout:IsShown() then pcall(state.blackout.Hide,state.blackout) end
         noFade()
-        local ok,fitted=pcall(fit)
-        if not ok or not fitted then failure="canvas resize rejected"; restore(); return false end
+        local ok,fitted,resized=pcall(fit)
+        if not ok or not fitted then failure=ok and resized or "canvas resize rejected"; restore(); return false end
+        if (moved or resized) and not viewportChanged then
+            state.repairs=state.repairs+1
+            if state.repairs>MAX_REPAIRS then
+                failure="another addon keeps resizing map"; restore(); return false
+            end
+        else
+            state.repairs=0
+        end
     elseif failure then return false
     else
         local checked,ok,reason=pcall(attempt)
@@ -221,6 +305,18 @@ end
 function C.zoomNativeWorldMap(delta)
     if not C.nativeWorldMapActive() then return false end
     if combat() then return true end
+    local api=_G.OpenMapAPI
+    local kind=openMapKind()
+    if kind=="stitched" and api.GetView and api.ShowWorld then
+        local ok,u,v,z=pcall(api.GetView)
+        if ok and C.number(u) and C.number(v) and C.number(z) then
+            local moved,yes=pcall(api.ShowWorld,u,v,math.max(1,z*(delta>0 and 1.4 or 1/1.4)))
+            if moved and yes then return true end
+        end
+    elseif kind=="pad" then
+        -- No public programmatic pad-view zoom. Touch/scroll on the actual map.
+        return true
+    end
     local f=state.f
     local fn=delta>0 and f.ZoomIn or f.ZoomOut
     if fn then pcall(fn,f) end

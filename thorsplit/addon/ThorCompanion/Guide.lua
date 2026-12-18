@@ -433,6 +433,7 @@ function guide:build(frame)
     plus:SetPoint("TOPRIGHT",-5,-38)
     local minus=C.button(right,"-",36,34,function() if not C.zoomNativeWorldMap(-1) then self.map:changeZoom(1/1.4); C.refresh() end end)
     minus:SetPoint("TOPRIGHT",-45,-38)
+    self.mapControls={player,target,plus,minus}
     self.holder=CreateFrame("Frame",nil,right)
     self.holder:SetPoint("TOPLEFT",4,-76); self.holder:SetSize(318,244)
     self.map=C.newMap(self.holder,318,244)
@@ -554,9 +555,14 @@ function guide:refresh()
         tostring(self.lastGuide),tostring(self.focusRevision or 0),self.follow and "" or tostring(tx),
         self.follow and "" or tostring(ty)},":")
     if C.syncWorldMap(id,x,y,z,key) then
-        self.legend:SetText(self.follow and "Native • Player" or "Native • Objective")
+        local provider,kind=C.worldMapProvider()
+        local mode=self.follow and "Player" or "Objective"
+        if kind=="pad" then mode="Touch to pan" end
+        for _,button in ipairs(self.mapControls) do button:SetShown(kind~="pad") end
+        self.legend:SetText(provider.." • "..mode)
         return
     end
+    for _,button in ipairs(self.mapControls) do button:Show() end
     self.map:prepare(id)
     if not self.map.manual then
         local px,py=C.playerPosition(id)

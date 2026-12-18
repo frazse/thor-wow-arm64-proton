@@ -789,6 +789,22 @@ WorldMapFrame=CreateFrame("Frame","WorldMapFrame",worldParent)
 WorldMapFrame:SetSize(900,600); WorldMapFrame:SetScale(.9)
 WorldMapFrame:SetPoint("TOPLEFT",worldParent,"TOPLEFT",12,-8)
 WorldMapFrame:Hide()
+local heldWindow,holdCalls=false,0
+OpenMapAPI={HoldWindow=function(owner,on)
+    assert(owner=="ThorCompanion")
+    heldWindow=on; holdCalls=holdCalls+1
+end}
+WorldMapFrame.SetClampedToScreen=function(self,on) self.clamped=on end
+WorldMapFrame.IsClampedToScreen=function(self) return self.clamped end
+WorldMapFrame:SetClampedToScreen(true)
+local nativeShow=WorldMapFrame.Show
+WorldMapFrame.Show=function(self)
+    assert(heldWindow,"OpenMap must release its layout before opening")
+    assert(self:GetParent()==worldParent,"native initialization requires original parent")
+    nativeShow(self)
+    self:SetSize(800,500); self:SetScale(.6)
+    self:SetPoint("TOPRIGHT",worldParent,"TOPRIGHT",0,0)
+end
 local sc=CreateFrame("ScrollFrame",nil,WorldMapFrame)
 sc:SetSize(600,400); sc:SetPoint("TOPLEFT",WorldMapFrame,"TOPLEFT",30,-40); WorldMapFrame.ScrollContainer=sc
 local blackout=CreateFrame("Frame",nil,WorldMapFrame)
@@ -823,12 +839,16 @@ local function assertMapFit()
     assert(sc.point[1]=="CENTER" and sc.point[2]==viewport)
 end
 assertMapFit()
-assert(resizeCalls>0 and fadeRemovals>0)
+assert(resizeCalls>0 and fadeRemovals>0 and heldWindow and not WorldMapFrame:IsClampedToScreen())
+WorldMapFrame:SetPoint("TOPLEFT",worldParent,"TOPLEFT",50,50)
+WorldMapFrame:SetScale(.2); WorldMapFrame:SetSize(90,60)
 sc:SetSize(70,50); sc:SetPoint("TOPRIGHT",WorldMapFrame,"TOPRIGHT",0,0)
 WorldMapFrame:SetAlpha(.4)
 tick()
 assertMapFit()
 assert(WorldMapFrame:GetAlpha()==1)
+assert(WorldMapFrame:GetScale()==1 and WorldMapFrame.point[2]==WorldMapFrame:GetParent())
+assert(WorldMapFrame:GetWidth()>WorldMapFrame:GetParent():GetWidth())
 local oldFocus=focusCalls
 tick(); assert(focusCalls==oldFocus,"native refresh must not reset touch navigation")
 tap("+"); assert(zoomCalls==1)
@@ -851,6 +871,34 @@ cmd("home")
 assert(WorldMapFrame:GetParent()==worldParent and WorldMapFrame:GetScale()==.9 and not WorldMapFrame:IsShown())
 assert(WorldMapFrame.point[1]=="TOPLEFT" and blackout:IsShown() and mapId==2)
 assert(sc:GetWidth()==600 and sc:GetHeight()==400 and sc.point[2]==WorldMapFrame)
+assert(not heldWindow and holdCalls>=2 and WorldMapFrame:IsClampedToScreen())
+assert(WorldMapFrame:GetWidth()==900 and WorldMapFrame:GetHeight()==600)
+local stitchedCalls=0
+OpenMapAPI.Showing=function() return "stitched" end
+OpenMapAPI.WorldFromMap=function(id,x,y) return .2+.1*x,.3+.2*y end
+OpenMapAPI.GetView=function() return .25,.4,5 end
+OpenMapAPI.ShowWorld=function(u,v,z)
+    assert(u>=.2 and u<=.3 and v>=.3 and v<=.5 and z>=1)
+    stitchedCalls=stitchedCalls+1
+    return true
+end
+cmd("guide")
+assert(ns.nativeWorldMapActive() and visibleText("OpenMap • Player") and stitchedCalls>0)
+local before=stitchedCalls
+tap("+"); assert(stitchedCalls==before+1)
+OpenMapAPI.Showing=function() return "pad" end
+local past=focusCalls
+tick()
+assert(visibleText("OpenMap • Touch to pan") and not visibleText("Objective") and focusCalls==past)
+OpenMapAPI.Showing=nil
+tick()
+assert(visibleText("Objective"))
+for i=1,5 do
+    WorldMapFrame:SetPoint("TOPLEFT",worldParent,"TOPLEFT",50,50)
+    tick()
+end
+assert(not ns.nativeWorldMapActive() and not heldWindow)
+cmd("home")
 WorldMapFrame.IsProtected=function() return true end
 cmd("guide")
 assert(not ns.nativeWorldMapActive() and WorldMapFrame:GetParent()==worldParent)

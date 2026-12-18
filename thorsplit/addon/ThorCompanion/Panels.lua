@@ -313,9 +313,11 @@ function mapPage:build(frame)
     self.map=C.newMap(holder,564,290)
     self.map.maxZoom=24
     C.createWorldMapDock(holder,self.map.art,"map")
+    self.mapControls={}
     local function control(text,w,offset,fn)
         local b=C.button(frame,text,w,36,function() fn(); C.refresh() end)
         b:SetPoint("TOPRIGHT",-offset,-7)
+        self.mapControls[#self.mapControls+1]=b
     end
     control("+",40,6,function() if not C.zoomNativeWorldMap(1) then self.map:changeZoom(1.4) end end)
     control("-",40,50,function() if not C.zoomNativeWorldMap(-1) then self.map:changeZoom(1/1.4) end end)
@@ -329,9 +331,12 @@ function mapPage:refresh()
     local key="map:"..tostring(id)..":"..tostring(self.focusRevision or 0)
     if C.syncWorldMap(id,x,y,1,key,"map") then
         self.coords:SetText(x and string.format("Player position: %.1f, %.1f",x,y) or "Player position unavailable")
-        self.zoomText:SetText("Native world map")
+        local provider,kind=C.worldMapProvider()
+        for _,button in ipairs(self.mapControls) do button:SetShown(kind~="pad") end
+        self.zoomText:SetText(kind=="pad" and "OpenMap • Touch to pan" or (provider.." world map"))
         return
     end
+    for _,button in ipairs(self.mapControls) do button:Show() end
     self.map:prepare(id)
     if x and not self.map.manual then self.map:focus(x,y,self.map.zoom,false) end
     x,y=self.map:update(id)

@@ -562,3 +562,24 @@ textures, base artwork is retained. Mouseover-only overlays are omitted.
   /thorcompanion combat on to disable or enable it.
   Home and other panels use independent fixed geometry, and native
   frame reparenting/restoration remains deferred until out of combat.
+
+### 0.5 alpha.16 — negotiate native map layout / optional OpenMap
+
+- Let Blizzard finish WorldMapFrame's opening layout using its original
+  parent before docking it. Fit both its buffered outer window and its
+  ScrollContainer, temporarily disable screen clamping, and restore the
+  original size, scale, clamping and anchors on release.
+- Correct late reanchors/resizes instead of immediately switching to the
+  custom map. A bounded repair budget still falls back when another
+  layout owner continuously fights the dock. The map legend gives the
+  reason when the native trial cannot continue.
+- Optional OpenMap integration through its public OpenMapAPI.HoldWindow
+  (version 6+). The addon remains separately installed and its settings
+  are unchanged. Where its stitched map is visible, WorldFromMap and
+  ShowWorld handle Guide focus and zoom. Its separate controller view
+  has no public focus/zoom setter, so that view retains its own touch
+  controls instead of showing nonfunctional companion map controls.
+- No changes to the marker database or minimap; Map and Guide use the
+  providers present on the real map. OpenMap adds its own optional
+  layers according to its settings, not ThorCompanion's.
+- Reference: https://github.com/openmap-world/openmap/blob/main/docs/api.md
