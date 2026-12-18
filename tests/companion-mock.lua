@@ -333,6 +333,7 @@ local events=frames[#frames]
 assert(loadfile("thorsplit/addon/ThorCompanion/Panels.lua"))("ThorCompanion",ns)
 assert(loadfile("thorsplit/addon/ThorCompanion/Inventory.lua"))("ThorCompanion",ns)
 assert(loadfile("thorsplit/addon/ThorCompanion/MapMarkers.lua"))("ThorCompanion",ns)
+assert(loadfile("thorsplit/addon/ThorCompanion/WorldMapDock.lua"))("ThorCompanion",ns)
 assert(loadfile("thorsplit/addon/ThorCompanion/Guide.lua"))("ThorCompanion",ns)
 assert(loadfile("thorsplit/addon/ThorCompanion/Auras.lua"))("ThorCompanion",ns)
 assert(loadfile("thorsplit/addon/ThorCompanion/MinimapDock.lua"))("ThorCompanion",ns)
@@ -721,7 +722,9 @@ tick()
 assert(PolestarGuideFrame:IsShown())
 tap("Hide PS")
 assert(not PolestarGuideFrame:IsShown())
+cmd("worldmap custom")
 cmd("guide")
+assert(visibleText("2.6x Goal"),"Guide must start on Objective")
 assert(visibleText("Westfall guide") and visibleText("Test step 1") and visibleText("Find the target") and visibleText("Gather herbs"))
 local lines=0
 for _,f in ipairs(frames) do if f:IsVisible() and f.start then lines=lines+1 end end
@@ -779,6 +782,57 @@ end
 assert(scrolled,"long objective text not scrollable")
 tap("< Step")
 assert(visibleText("Test step 1"))
+-- Exercise the genuine world-map singleton rather than the custom pins.
+local worldParent=new()
+WorldMapFrame=CreateFrame("Frame","WorldMapFrame",worldParent)
+WorldMapFrame:SetSize(900,600); WorldMapFrame:SetScale(.9)
+WorldMapFrame:SetPoint("TOPLEFT",worldParent,"TOPLEFT",12,-8)
+WorldMapFrame:Hide()
+local sc=CreateFrame("ScrollFrame",nil,WorldMapFrame)
+sc:SetSize(600,400); WorldMapFrame.ScrollContainer=sc
+local blackout=CreateFrame("Frame",nil,WorldMapFrame)
+WorldMapFrame.BlackoutFrame=blackout; blackout:Show()
+WorldMapFrame.GetChildren=function() return sc,blackout end
+WorldMapFrame.GetCenter=function() return 400,300 end
+sc.GetCenter=function() return 370,285 end
+sc.GetEffectiveScale=function() return WorldMapFrame:GetEffectiveScale() end
+local mapId=2
+local focusCalls,zoomCalls=0,0
+WorldMapFrame.GetMapID=function() return mapId end
+WorldMapFrame.SetMapID=function(_,id) mapId=id end
+WorldMapFrame.GetScaleForMinZoom=function() return .5 end
+WorldMapFrame.GetScaleForMaxZoom=function() return 2 end
+WorldMapFrame.InstantPanAndZoom=function(_,z,x,y)
+    focusCalls=focusCalls+1; WorldMapFrame.focus={z,x,y}
+end
+WorldMapFrame.ZoomIn=function() zoomCalls=zoomCalls+1 end
+cmd("worldmap native")
+tap("Objective")
+assert(ns.nativeWorldMapActive() and mapId==1 and WorldMapFrame:GetParent()~=worldParent)
+assert(visibleText("Native • Objective") and not blackout:IsShown())
+assert(WorldMapFrame.focus[1]>.5 and WorldMapFrame.focus[2]>.4)
+local oldFocus=focusCalls
+tick(); assert(focusCalls==oldFocus,"native refresh must not reset touch navigation")
+tap("+"); assert(zoomCalls==1)
+tap("Player")
+assert(visibleText("Native • Player") and WorldMapFrame.focus[2]==playerX)
+tap("Expand"); assert(ns.nativeWorldMapActive())
+local guideHost=WorldMapFrame:GetParent()
+cmd("map")
+assert(ns.nativeWorldMapActive() and WorldMapFrame:GetParent()~=guideHost and visibleText("Native world map"))
+cmd("guide")
+assert(ns.nativeWorldMapActive() and WorldMapFrame:GetParent()==guideHost)
+cmd("home")
+assert(WorldMapFrame:GetParent()==worldParent and WorldMapFrame:GetScale()==.9 and not WorldMapFrame:IsShown())
+assert(WorldMapFrame.point[1]=="TOPLEFT" and blackout:IsShown() and mapId==2)
+WorldMapFrame.IsProtected=function() return true end
+cmd("guide")
+assert(not ns.nativeWorldMapActive() and WorldMapFrame:GetParent()==worldParent)
+assert(visibleText("Native blocked: protected/forbidden"))
+WorldMapFrame.IsProtected=nil
+cmd("worldmap custom")
+tap("Back")
+
 assert(PolestarGuideFrame.point[1]=="TOPRIGHT")
 cmd("off")
 assert(PolestarGuideFrame:IsShown())

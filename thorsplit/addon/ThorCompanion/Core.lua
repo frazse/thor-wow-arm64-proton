@@ -83,6 +83,7 @@ end
 C.refresh=refresh
 local function selectPage(id)
     if not modules[id] then return false end
+    if id~=page and C.releaseWorldMap then C.releaseWorldMap() end
     page=id
     db.page=id
     -- Home owns both edges; keep utility controls on other pages only.
@@ -195,6 +196,7 @@ local function sync()
         if root then root:Hide() end
         if C.syncControllerDock then C.syncControllerDock(false) end
         if C.syncMinimapDock then C.syncMinimapDock(false) end
+        if C.releaseWorldMap then C.releaseWorldMap() end
         releaseNative()
         return
     end
@@ -203,6 +205,7 @@ local function sync()
         if root then root:Hide() end
         if C.syncControllerDock then C.syncControllerDock(false) end
         if C.syncMinimapDock then C.syncMinimapDock(false) end
+        if C.releaseWorldMap then C.releaseWorldMap() end
         releaseNative()
         return
     end
@@ -212,6 +215,7 @@ local function sync()
     if root:GetScale()~=k then root:SetScale(k) end
     if not root:IsShown() then root:Show(); dirty=true end
     if C.syncMinimapDock then C.syncMinimapDock(true) end
+    if page~="guide" and page~="map" and C.releaseWorldMap then C.releaseWorldMap() end
     if dirty then dirty=false; refresh() end
     updateNative()
     if C.syncControllerDock then C.syncControllerDock(true) end
@@ -276,6 +280,11 @@ SlashCmdList.THORCOMPANION=function(arg)
     elseif cmd=="on" or cmd=="" then
         db.enabled=true; dirty=true; sync()
         if not root or not root:IsVisible() then say("Waiting for the v2 bottom canvas. Use /thorsplit mode v2.") end
+    elseif cmd=="worldmap" and C.setWorldMapMode then
+        local mode=(arg or ""):lower():match("^%s*%S+%s+(%S+)")
+        if not mode or mode=="status" then say(C.worldMapDockStatus() or "Custom map active."); return end
+        local ok,msg=C.setWorldMapMode(mode)
+        if ok then dirty=true; sync() else say(msg) end
     elseif cmd=="minimap" and C.setMinimapMode then
         local mode=(arg or ""):lower():match("^%s*%S+%s+(%S+)")
         if mode=="status" or not mode then say(C.minimapDockStatus()); return end
@@ -290,5 +299,5 @@ SlashCmdList.THORCOMPANION=function(arg)
         db.enabled=true; dirty=true; sync()
         db.page=cmd
         if root then selectPage(cmd) end
-    else say("on | off | home | map | guide | quests | bags | character | cfreset compact/cross | minimap native/plain/fit/custom/status") end
+    else say("on | off | home | map | guide | quests | bags | character | cfreset compact/cross | minimap native/plain/fit/custom/status | worldmap native/custom/status") end
 end

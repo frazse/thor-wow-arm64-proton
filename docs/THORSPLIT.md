@@ -524,3 +524,22 @@ textures, base artwork is retained. Mouseover-only overlays are omitted.
 - A bounded retry handles late initialization and reanchors rather than
   permanently falling back after one failed attempt. Safety checks remain
   in place; never move protected or forbidden frame trees.
+
+### 0.5 alpha.14 — native world map trial and Objective default
+
+- Guide starts in Objective mode, centering the current step/selected goal
+  (when possible, framing player and goal together). Player explicitly
+  selects the current zone/player. Native zoom and panning are retained
+  between refreshes; a new step, objective or explicit mode selection
+  refocuses the map.
+- Guide and Map try the real Blizzard WorldMapFrame and its existing
+  ScrollContainer/providers instead of rebuilding map art and markers.
+  A clipped dock fits the actual map canvas; the original window is
+  closed/restored when leaving either tab. Home's native minimap is unchanged.
+- /thorcompanion worldmap custom disables the trial for both tabs;
+  /thorcompanion worldmap native retries. The map legend reports failures.
+  Protected/forbidden frame trees and combat layout changes are refused.
+- This is experimental: the native world-map OnShow/OnHide lifecycle
+  remains intact. ControllerForever recognizes WorldMapFrame as a game
+  window, so controller focus/bindings may change while it is displayed.
+  Verify gameplay input and switch to custom mode if necessary.

@@ -312,27 +312,34 @@ function mapPage:build(frame)
     holder:SetSize(564,290)
     self.map=C.newMap(holder,564,290)
     self.map.maxZoom=24
+    C.createWorldMapDock(holder,self.map.art,"map")
     local function control(text,w,offset,fn)
         local b=C.button(frame,text,w,36,function() fn(); C.refresh() end)
         b:SetPoint("TOPRIGHT",-offset,-7)
     end
-    control("+",40,6,function() self.map:changeZoom(1.4) end)
-    control("-",40,50,function() self.map:changeZoom(1/1.4) end)
-    control("Center",84,94,function() self.map:reset() end)
+    control("+",40,6,function() if not C.zoomNativeWorldMap(1) then self.map:changeZoom(1.4) end end)
+    control("-",40,50,function() if not C.zoomNativeWorldMap(-1) then self.map:changeZoom(1/1.4) end end)
+    control("Center",84,94,function() self.map:reset(); self.focusRevision=(self.focusRevision or 0)+1 end)
     self.zoomText=textAt(frame,14,350,-46,220,{.68,.76,.80})
 end
 function mapPage:refresh()
     self.zone:SetText(C.text(GetZoneText and GetZoneText(),"Unknown zone"))
     local id=C.playerMap()
-    self.map:prepare(id)
     local x,y=C.playerPosition(id)
+    local key="map:"..tostring(id)..":"..tostring(self.focusRevision or 0)
+    if C.syncWorldMap(id,x,y,1,key,"map") then
+        self.coords:SetText(x and string.format("Player position: %.1f, %.1f",x,y) or "Player position unavailable")
+        self.zoomText:SetText("Native world map")
+        return
+    end
+    self.map:prepare(id)
     if x and not self.map.manual then self.map:focus(x,y,self.map.zoom,false) end
     x,y=self.map:update(id)
     if C.renderMapOverlays then C.renderMapOverlays(self.map,id) end
     self.coords:SetText(x and string.format("Player position: %.1f, %.1f",x,y) or "Player position unavailable")
-    self.zoomText:SetText(string.format("%.1fx  •  Drag to pan",self.map.zoom))
+    self.zoomText:SetText(C.worldMapDockStatus() or string.format("%.1fx  •  Drag to pan",self.map.zoom))
 end
-function mapPage:live(dt) self.map:live(dt,true) end
+function mapPage:live(dt) if not C.nativeWorldMapActive() then self.map:live(dt,true) end end
 C.register("map","Map",mapPage)
 
 list("quests","Quests",function()

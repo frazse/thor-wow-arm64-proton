@@ -360,7 +360,7 @@ local function twoLines(fs)
     if fs.SetMaxLines then fs:SetMaxLines(2) end
     if fs.SetWordWrap then fs:SetWordWrap(true) end
 end
-local guide={index=1,pages=1,follow=true,splitIndex=2,headingSize=20}
+local guide={index=1,pages=1,follow=false,splitIndex=2,headingSize=20}
 local splits={204,244,286}
 function guide:layout()
     local lw=splits[self.splitIndex]
@@ -422,21 +422,22 @@ function guide:build(frame)
     C.fill(right,.06,.065,.075)
     self.zone=label(right,6,-4,310,18); twoLines(self.zone)
     local player=C.button(right,"Player",72,34,function()
-        self.follow=true; self.selectedGoal=nil; self.map:reset(); C.refresh()
+        self.follow=true; self.selectedGoal=nil; self.map:reset(); self.focusRevision=(self.focusRevision or 0)+1; C.refresh()
     end)
     player:SetPoint("TOPLEFT",5,-38)
     local target=C.button(right,"Objective",98,34,function()
-        self.follow=false; self.selectedGoal=nil; self.map:reset(); C.refresh()
+        self.follow=false; self.selectedGoal=nil; self.map:reset(); self.focusRevision=(self.focusRevision or 0)+1; C.refresh()
     end)
     target:SetPoint("TOPLEFT",81,-38)
-    local plus=C.button(right,"+",36,34,function() self.map:changeZoom(1.4); C.refresh() end)
+    local plus=C.button(right,"+",36,34,function() if not C.zoomNativeWorldMap(1) then self.map:changeZoom(1.4); C.refresh() end end)
     plus:SetPoint("TOPRIGHT",-5,-38)
-    local minus=C.button(right,"-",36,34,function() self.map:changeZoom(1/1.4); C.refresh() end)
+    local minus=C.button(right,"-",36,34,function() if not C.zoomNativeWorldMap(-1) then self.map:changeZoom(1/1.4); C.refresh() end end)
     minus:SetPoint("TOPRIGHT",-45,-38)
     self.holder=CreateFrame("Frame",nil,right)
     self.holder:SetPoint("TOPLEFT",4,-76); self.holder:SetSize(318,244)
     self.map=C.newMap(self.holder,318,244)
-    self.legend=label(right,6,-331,180,14,{.67,.76,.82})
+    C.createWorldMapDock(self.holder,self.map.art)
+    self.legend=label(right,6,-331,180,14,{.67,.76,.82}); twoLines(self.legend)
     local expand,bg,l=C.button(right,"Expand",78,32,function()
         self.expanded=not self.expanded
         self:layout(); C.refresh()
@@ -462,6 +463,7 @@ function guide:row(i)
         if row.goal and row.goal.map then
             self.follow=false
             self.selectedGoal=row.goal
+            self.focusRevision=(self.focusRevision or 0)+1
             self.map:reset()
             C.refresh()
         end
@@ -529,6 +531,32 @@ function guide:refresh()
     local id=self.follow and playerMap or (target and C.number(target.map)) or playerMap
     local info=id and C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(id)
     self.zone:SetText(info and C.text(info.name,"Map") or C.text(GetZoneText and GetZoneText(),"Map"))
+    -- Native canvas receives the same objective/player target. Only refocus
+    -- when the step, target, zone or explicit selection changes so touch
+    -- panning and native zoom aren't overwritten by periodic refreshes.
+    local px,py=C.playerPosition(id)
+    local x,y,z
+    if self.follow then x,y,z=px,py,1
+    elseif target then
+        x,y=pinPosition(id,target)
+        if inside(x,y) then
+            z=2.5
+            if px then
+                local extent=math.max(math.abs(x-px),math.abs(y-py))+18
+                z=math.max(1,math.min(3.5,100/extent))
+                x,y=(x+px)/2,(y+py)/2
+            end
+        else x,y=nil,nil end
+    end
+    local tx,ty
+    if target then tx,ty=pinPosition(id,target) end
+    local key=table.concat({tostring(id),tostring(idx),self.follow and "player" or "objective",
+        tostring(self.lastGuide),tostring(self.focusRevision or 0),self.follow and "" or tostring(tx),
+        self.follow and "" or tostring(ty)},":")
+    if C.syncWorldMap(id,x,y,z,key) then
+        self.legend:SetText(self.follow and "Native • Player" or "Native • Objective")
+        return
+    end
     self.map:prepare(id)
     if not self.map.manual then
         local px,py=C.playerPosition(id)
@@ -549,7 +577,8 @@ function guide:refresh()
     end
     self.map:update(id)
     renderOverlays(self.map,id)
-    self.legend:SetText(string.format("%.1fx %s",self.map.zoom,self.map.manual and "Manual" or self.follow and "Player" or "Goal"))
+    local status=C.worldMapDockStatus()
+    self.legend:SetText(status or string.format("%.1fx %s",self.map.zoom,self.map.manual and "Manual" or self.follow and "Player" or "Goal"))
 end
-function guide:live(dt) self.map:live(dt,self.follow) end
+function guide:live(dt) if not C.nativeWorldMapActive() then self.map:live(dt,self.follow) end end
 C.register("guide","Guide",guide)
