@@ -15,6 +15,33 @@ local function pos(v)
     if not v or not C.readable(v) then return end
     return coords(read(v.GetXY,v))
 end
+-- Read active tracking spells, never enable tracking on the player's behalf.
+-- Both modern structured and older tuple APIs are supported.
+local function tracking()
+    local active={}
+    local count=C_Minimap and C_Minimap.GetNumTrackingTypes or GetNumTrackingTypes
+    local info=C_Minimap and C_Minimap.GetTrackingInfo or GetTrackingInfo
+    if type(info)~="function" then return active end
+    local n=math.min(C.number(read(count)) or 0,128)
+    local herb=C.text(read(C_Spell and C_Spell.GetSpellName or GetSpellInfo,2383),"Find Herbs")
+    local ore=C.text(read(C_Spell and C_Spell.GetSpellName or GetSpellInfo,2580),"Find Minerals")
+    local fish=C.text(read(C_Spell and C_Spell.GetSpellName or GetSpellInfo,43308),"Find Fish")
+    for i=1,n do
+        local ok,a,_,on,_,_,spell=pcall(info,i)
+        if ok and C.readable(a) then
+            local name=a
+            if type(a)=="table" then name,on,spell=a.name,a.active,a.spellID end
+            if C.readable(on) and (on==true or on==1) then
+                name=C.text(name)
+                spell=C.number(spell)
+                if spell==2383 or name==herb or name=="Find Herbs" then active[182]=true end
+                if spell==2580 or name==ore or name=="Find Minerals" then active[186]=true end
+                if spell==43308 or name==fish or name=="Find Fish" then active[356]=true end
+            end
+        end
+    end
+    return active
+end
 local function nativePins(id)
     local out={}
     local function add(x,y,data)
@@ -69,7 +96,7 @@ end
 -- Some third-party map addons register icons with HereBeDragons. Its
 -- current library keeps registrations in these tables. Feature detect the
 -- optional bridge; do not move icons, run callbacks or hook the library.
-local function addonPins(id,out)
+local function addonPins(id,out,compact)
     if not (LibStub and LibStub.GetLibrary) then return end
     local h=read(LibStub.GetLibrary,LibStub,"HereBeDragons-2.0",true)
     local p=read(LibStub.GetLibrary,LibStub,"HereBeDragons-Pins-2.0",true)
@@ -123,8 +150,8 @@ local function addonPins(id,out)
             end
         end
     end
-    scan(p.worldmapPins)
-    scan(p.minimapPins)
+    -- Do not union world-only and minimap-only registrations.
+    if compact then scan(p.minimapPins) else scan(p.worldmapPins) end
 end
 
 -- Polestar's gathering guide renders known spawn locations using its own
@@ -136,10 +163,16 @@ local function gatheringPins(m,id)
     local compat=p and p.Compat
     if not (n and compat and n.Selected and n.Kinds and n.SpawnsIn and compat.MapToWorld and compat.WorldToMap) then return {} end
     if read(p.Get,"nav.gatherNodes")==false then return {} end
-    if read(p.Get,"nav.worldPins")==false and read(p.Get,"nav.minimapPins")==false then return {} end
+    if read(p.Get,m.compact and "nav.minimapPins" or "nav.worldPins")==false then return {} end
     local selected=rows(read(n.Selected))
+    local kinds=rows(read(n.Kinds))
+    local tracked=tracking()
     local key={}
-    for i,k in ipairs(selected) do if i>32 then break end; if C.number(k) and k>0 then key[#key+1]=k end end
+    for i,k in ipairs(selected) do
+        if i>32 then break end
+        local kind=C.number(k) and k>0 and kinds[k]
+        if kind and tracked[kind.line] then key[#key+1]=k end
+    end
     table.sort(key)
     local stamp=id..":"..table.concat(key,",")
     local now=C.number(read(GetTime)) or 0
@@ -152,7 +185,6 @@ local function gatheringPins(m,id)
     if not (C.number(c) and C.number(c2) and c==c2 and x1 and y1 and x2 and y2 and x1~=x2 and y1~=y2) then return m.nodePins end
     -- Avoid huge continent scans: this dashboard uses local zone maps.
     if math.abs(x1-x2)>30000 or math.abs(y1-y2)>30000 then return m.nodePins end
-    local kinds=rows(read(n.Kinds))
     local polygon={c=c,pts={x1,y1,x1,y2,x2,y2,x2,y1}}
     local seen={}
     for _,k in ipairs(key) do
@@ -185,7 +217,7 @@ function C.mapExtraPins(m,id,viewportOnly)
     m.extraMapId=id
     -- Failure of one optional integration must never hide the dashboard.
     m.nativePins=read(nativePins,id) or {}
-    pcall(addonPins,id,m.nativePins)
+    pcall(addonPins,id,m.nativePins,m.compact)
     m.gatherPins=read(gatheringPins,m,id) or {}
     return m.nativePins,m.gatherPins
 end

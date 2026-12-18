@@ -43,6 +43,7 @@ function C.newHomeAuras(parent,level)
             local f=CreateFrame("Frame",nil,parent)
             f:SetSize(22,22)
             f:SetFrameLevel(level)
+            f:SetFrameStrata("HIGH")
             local col,row=(i-1)%6,math.floor((i-1)/6)
             if filter=="HELPFUL" then
                 f:SetPoint("TOPLEFT",parent,"TOPLEFT",3+col*24,-3-row*24)

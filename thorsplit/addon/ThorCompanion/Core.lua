@@ -194,6 +194,7 @@ local function sync()
     if not db or not db.enabled or not candidate or not candidate:IsVisible() then
         if root then root:Hide() end
         if C.syncControllerDock then C.syncControllerDock(false) end
+        if C.syncMinimapDock then C.syncMinimapDock(false) end
         releaseNative()
         return
     end
@@ -201,6 +202,7 @@ local function sync()
     if not w or not h or w<1 or h<1 then
         if root then root:Hide() end
         if C.syncControllerDock then C.syncControllerDock(false) end
+        if C.syncMinimapDock then C.syncMinimapDock(false) end
         releaseNative()
         return
     end
@@ -209,6 +211,7 @@ local function sync()
     local k=math.min(w/W,h/H)
     if root:GetScale()~=k then root:SetScale(k) end
     if not root:IsShown() then root:Show(); dirty=true end
+    if C.syncMinimapDock then C.syncMinimapDock(true) end
     if dirty then dirty=false; refresh() end
     updateNative()
     if C.syncControllerDock then C.syncControllerDock(true) end
@@ -226,7 +229,7 @@ local events=CreateFrame("Frame")
 events:RegisterEvent("ADDON_LOADED")
 events:RegisterEvent("PLAYER_LOGIN")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
-for _,e in ipairs({"QUEST_LOG_UPDATE","BAG_UPDATE_DELAYED","PLAYER_EQUIPMENT_CHANGED","PLAYER_LEVEL_UP","ZONE_CHANGED_NEW_AREA","ZONE_CHANGED","PLAYER_MONEY","PLAYER_AVG_ITEM_LEVEL_UPDATE","MAP_EXPLORATION_UPDATED","GET_ITEM_INFO_RECEIVED","ITEM_LOCK_CHANGED","CURSOR_CHANGED","PLAYER_REGEN_ENABLED","PLAYER_REGEN_DISABLED"}) do
+for _,e in ipairs({"QUEST_LOG_UPDATE","MINIMAP_UPDATE_TRACKING","BAG_UPDATE_DELAYED","PLAYER_EQUIPMENT_CHANGED","PLAYER_LEVEL_UP","ZONE_CHANGED_NEW_AREA","ZONE_CHANGED","PLAYER_MONEY","PLAYER_AVG_ITEM_LEVEL_UPDATE","MAP_EXPLORATION_UPDATED","GET_ITEM_INFO_RECEIVED","ITEM_LOCK_CHANGED","CURSOR_CHANGED","PLAYER_REGEN_ENABLED","PLAYER_REGEN_DISABLED"}) do
     -- Different client branches may not implement every event.
     pcall(events.RegisterEvent,events,e)
 end
@@ -273,6 +276,10 @@ SlashCmdList.THORCOMPANION=function(arg)
     elseif cmd=="on" or cmd=="" then
         db.enabled=true; dirty=true; sync()
         if not root or not root:IsVisible() then say("Waiting for the v2 bottom canvas. Use /thorsplit mode v2.") end
+    elseif cmd=="minimap" and C.setMinimapMode then
+        local mode=(arg or ""):lower():match("^%s*%S+%s+(%S+)")
+        local ok,msg=C.setMinimapMode(mode)
+        if ok then dirty=true; sync(); say(C.minimapDockStatus()) else say(msg) end
     elseif cmd=="cfreset" and C.resetControllerLayout then
         local mode=(arg or ""):lower():match("^%s*%S+%s+(%S+)")
         if mode and mode~="compact" and mode~="cross" then say("cfreset compact | cfreset cross"); return end
@@ -282,5 +289,5 @@ SlashCmdList.THORCOMPANION=function(arg)
         db.enabled=true; dirty=true; sync()
         db.page=cmd
         if root then selectPage(cmd) end
-    else say("on | off | home | map | guide | quests | bags | character | cfreset compact/cross") end
+    else say("on | off | home | map | guide | quests | bags | character | cfreset compact/cross | minimap native/custom") end
 end

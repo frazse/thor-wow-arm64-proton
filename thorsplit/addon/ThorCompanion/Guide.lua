@@ -224,6 +224,61 @@ local function zonePins(m,id,name,pins,viewportOnly)
     m.layerCache[name]={id=id,source=pins,pins=subset,expires=now+1.5}
     return subset
 end
+local function setting(p,key)
+    if p and p.Get then
+        local ok,v=pcall(p.Get,key)
+        if ok and C.readable(v) then return v end
+    end
+end
+local function routeVisible(p,m)
+    if not p then return false end
+    if p.Hidden then local ok,v=pcall(p.Hidden); if ok and v then return false end end
+    if p.Nav and p.Nav.PinsHiddenWithGuide then
+        local ok,v=pcall(p.Nav.PinsHiddenWithGuide); if ok and v then return false end
+    end
+    if setting(p,m.compact and "nav.minimapPins" or "nav.worldPins")==false then return false end
+    if setting(p,m.compact and "nav.minimapRoute" or "nav.worldRoute")==false then return false end
+    return not (setting(p,"nav.routeLines")==false and setting(p,"nav.trailDots")~=true)
+end
+local function surfaceVisible(p,m,name)
+    if name:match("^nav%.") then
+        if setting(p,m.compact and "nav.minimapPins" or "nav.worldPins")==false then return false end
+        if m.compact and (name=="nav.route" or name=="nav.goals" or name=="nav.goalAreas") then return false end
+    elseif name=="quests.objectives" then
+        if setting(p,m.compact and "qol.minimapObjectives" or "qol.mapObjectives")==false then return false end
+    elseif name=="quests.available" or name=="quests.turnin" then
+        local key=name=="quests.available" and "qol.availableQuests" or "qol.turnInMarkers"
+        if setting(p,key)==false or (m.compact and setting(p,"qol.minimapObjectives")==false) then return false end
+    elseif name=="maps.services" then
+        if m.compact and setting(p,"maps.serviceMinimap")==false then return false end
+    elseif name=="maps.dungeons" then
+        if m.compact then return false end
+    elseif name:match("^maps%.") then
+        if m.compact and setting(p,"maps.travelMinimap")==false then return false end
+    elseif name:match("^rares%.") and p.Rares and p.Rares.Get then
+        local key=(m.compact and "minimap" or "world")..(name=="rares.rare" and "Rares" or "Treasures")
+        local ok,v=pcall(p.Rares.Get,key)
+        if ok and v==false then return false end
+    end
+    return true
+end
+local function routePoint(pt)
+    if type(pt)~="table" then return end
+    -- Polestar publishes {continent, worldX, worldY}. Named fields appeared
+    -- in older adapters and our first mock; accept either shape.
+    return C.number(pt[1] or pt.c),C.number(pt[2] or pt.wx),C.number(pt[3] or pt.wy)
+end
+local function routeColor(p,kind)
+    local rl=p.RouteLines
+    local key=rl and rl.COLOR_KEYS and rl.COLOR_KEYS[kind]
+    local own=key and setting(p,"nav."..key)
+    if type(own)=="table" and C.number(own[1]) and C.number(own[2]) and C.number(own[3]) then return unpack(own) end
+    if rl and rl.DefaultColor then
+        local ok,r,g,b=pcall(rl.DefaultColor,kind)
+        if ok and C.number(r) and C.number(g) and C.number(b) then return r,g,b end
+    end
+    return 1,.92,.57
+end
 local function renderOverlays(m,id,viewportOnly)
     m.lines,m.pins,m.fills=m.lines or {},m.pins or {},m.fills or {}
     m.lineCount,m.pinCount,m.fillCount=0,0,0
@@ -233,18 +288,22 @@ local function renderOverlays(m,id,viewportOnly)
     if not m.drawn or not id then return end
     local p=ps()
     -- Render Polestar's real route, never invent a straight line or walk path.
-    local route=p and p.Nav and p.Nav.GetRouteGeometry and p.Nav.GetRouteGeometry()
+    local route=routeVisible(p,m) and p.Nav and p.Nav.GetRouteGeometry and p.Nav.GetRouteGeometry()
     for _,leg in ipairs(route and route.legs or {}) do
         if leg.kind~="hearth" and leg.kind~="teleport" and leg.kind~="portal" then
-            local last
+            local lc,lx,ly
+            local r,g,b=routeColor(p,leg.kind)
+            local alpha=C.number(setting(p,m.compact and "nav.minimapRouteAlpha" or "nav.worldRouteAlpha")) or 1
+            local later=C.number(setting(p,"nav.laterAlpha")) or .55
             for i,pt in ipairs(leg.pts or {}) do
                 if i>2048 or m.lineCount>=384 then break end
-                if last and last.c==pt.c then
-                    local x,y=worldToMap(id,last.c,last.wx,last.wy)
-                    local nx,ny=worldToMap(id,pt.c,pt.wx,pt.wy)
-                    stroke(m,x,y,nx,ny,1,.92,.57,leg.current and 1 or .55,leg.current and 4 or 2.5)
+                local c,wx,wy=routePoint(pt)
+                if c and wx and wy and lc==c and lx and ly then
+                    local x,y=worldToMap(id,lc,lx,ly)
+                    local nx,ny=worldToMap(id,c,wx,wy)
+                    stroke(m,x,y,nx,ny,r,g,b,alpha*(leg.current and 1 or later),leg.current and 4 or 2.5)
                 end
-                last=pt
+                lc,lx,ly=c,wx,wy
             end
         end
     end
@@ -253,7 +312,7 @@ local function renderOverlays(m,id,viewportOnly)
     if p and p.Pins and p.Pins.GetLayer then
         for _,name in ipairs(layers) do
             -- Read the existing layer. Respect Polestar's own layer switches.
-            if not p.Pins.IsLayerVisible or p.Pins.IsLayerVisible(name) then
+            if surfaceVisible(p,m,name) and (not p.Pins.IsLayerVisible or p.Pins.IsLayerVisible(name)) then
                 for i,pin in ipairs(zonePins(m,id,name,p.Pins.GetLayer(name),viewportOnly)) do
                     if i>4000 or m.pinCount>=(m.compact and 192 or 512) then break end
                     local prior=m.pinCount
@@ -270,7 +329,7 @@ local function renderOverlays(m,id,viewportOnly)
         end
     end
     -- Older Polestar versions may not expose the layers; show known target.
-    if not hasTarget and p and p.Nav and p.Nav.GetTarget and not (p.Pins and p.Pins.GetLayer and p.Pins.GetLayer("nav.target")) then
+    if not hasTarget and p and surfaceVisible(p,m,"nav.target") and p.Nav and p.Nav.GetTarget and not (p.Pins and p.Pins.GetLayer and p.Pins.GetLayer("nav.target")) then
         local t=p.Nav.GetTarget()
         if t then drawPin(m,id,"nav.target",t) end
     end

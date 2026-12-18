@@ -429,3 +429,24 @@ textures, base artwork is retained. Mouseover-only overlays are omitted.
 - The full Map tab can zoom to 24x too. Pin pools are bounded (192 Home,
   512 other views), with a cached zone subset for larger layers; no native
   minimap or aura frames are moved, and no new automation is introduced.
+
+### 0.5 alpha.8 — tracking, actual route and native minimap trial
+
+- Home, Map and Guide filter Polestar's known gathering locations by the
+  active tracking spell (Find Herbs, Find Minerals or Find Fish), using
+  the native tracking API. An unknown/off tracking type displays no
+  corresponding Polestar gathering locations; toggles invalidate the
+  selected-kind cache. Third-party pins are read only from their matching
+  map or minimap registration, not a union of both surfaces.
+- The guide path renderer now reads Polestar's actual positional route
+  triples as well as older named-field adapters. It respects the
+  per-surface route/pin switches and available route colors. Its custom
+  stroke rendering is still an approximation of the native map styling.
+- Experimental opt-in: /thorcompanion minimap native. This moves and scales
+  the existing MinimapCluster into Home as a unit rather than duplicating
+  its drawing. Native minimap zoom buttons remain native and the Home +/-
+  buttons use the same zoom. It restores its original position, scale and
+  visibility when the companion is disabled or /thorcompanion minimap custom
+  is used. It refuses protected/forbidden descendants and combat moves;
+  incompatible layouts leave the custom preview available. No game/addon
+  map is replaced, and Map/Guide still use the custom world map.

@@ -444,16 +444,19 @@ function home:build(frame)
     local mapTap=CreateFrame("Button",nil,mapBox); mapTap:SetAllPoints(mapBox)
     if mapTap.SetFrameLevel and self.map.art.GetFrameLevel then mapTap:SetFrameLevel(self.map.art:GetFrameLevel()+1) end
     mapTap:SetScript("OnClick",function() C.selectPage("map") end)
+    C.createMinimapDock(mapBox,self.map.art,mapTap)
     local level=mapTap:GetFrameLevel()+2
     self.auras=C.newHomeAuras(mapBox,level)
     local function zoomButton(text,y,factor)
         local b,bg,l=C.button(mapBox,text,28,28,function()
+            if C.zoomNativeMinimap(factor>1 and 1 or -1) then return end
             local z=C.number(C.db.homeZoom) or 4
             C.db.homeZoom=math.max(1,math.min(self.map.maxZoom,z*factor))
             C.refresh()
         end)
         b:SetPoint("BOTTOMRIGHT",mapBox,"BOTTOMRIGHT",-3,y)
         b:SetFrameLevel(level+5)
+        b:SetFrameStrata("HIGH")
         b:SetAlpha(.7)
         bg:SetAlpha(.55)
         l:SetFont(STANDARD_TEXT_FONT,20,"OUTLINE")
@@ -493,7 +496,7 @@ function home:live(dt)
         self.cast.f:SetStatusBarColor(.75,.53,.2,1)
         self.cast.text:SetText(C.text(cast).."  "..string.format("%.1fs",math.max(0,finish-now*1000)/1000))
     else self.cast.f:SetMinMaxValues(0,1); self.cast.f:SetValue(0); self.cast.text:SetText("No cast") end
-    self.map:live(dt,true)
+    if not C.nativeMinimapActive() then self.map:live(dt,true) end
 end
 function home:refresh()
     local pd,row=cf()
@@ -520,11 +523,13 @@ function home:refresh()
     end
     self.objective:SetText(t)
     local id=C.playerMap()
-    self.map:prepare(id)
     local x,y=C.playerPosition(id)
-    if x then self.map:focus(x,y,C.number(C.db.homeZoom) or 4,false) end
-    self.map:update(id)
-    if C.renderMapOverlays then C.renderMapOverlays(self.map,id) end
+    if not C.nativeMinimapActive() then
+        self.map:prepare(id)
+        if x then self.map:focus(x,y,C.number(C.db.homeZoom) or 4,false) end
+        self.map:update(id)
+        if C.renderMapOverlays then C.renderMapOverlays(self.map,id) end
+    end
     self.zone:SetText(C.text(call(GetZoneText),"Nearby map")..(x and string.format("  %.1f, %.1f",x,y) or ""))
     updateXP(self.xp)
     self.auras:refresh()

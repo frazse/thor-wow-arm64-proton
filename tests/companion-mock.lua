@@ -175,12 +175,12 @@ Polestar={
     Pins={GetLayer=function(name) return pins[name] end},
     Compat={WorldToMap=function(c,x,y,id) if c==id then return x,y end end,
         MapToWorld=function(id,x,y) return id,x,y end,
-        ItemIcon=function() return 9981 end},
-    Nodes={Selected=function() return {1} end,Kinds=function() return {{name="Copper Vein",line=186,icon=2770}} end,
-        SpawnsIn=function(w,p) assert(w.kinds[1]=="Copper Vein" and p.c==1); return {n=1,x={45},y={63}} end},
+        ItemIcon=function(id) return id==2770 and 9981 or 9983 end},
+    Nodes={Selected=function() return {1,2} end,Kinds=function() return {{name="Copper Vein",line=186,icon=2770},{name="Peacebloom",line=182,icon=2447}} end,
+        SpawnsIn=function(w,p) assert(p.c==1); return {n=1,x={w.line==186 and 45 or 46},y={63}} end},
     Nav={
         GetTarget=function() return {map=1,x=60,y=40} end,
-        GetRouteGeometry=function() return {legs={{kind="walk",current=true,pts={{c=1,wx=40,wy=50},{c=1,wx=60,wy=40}}}}} end,
+        GetRouteGeometry=function() return {legs={{kind="walk",current=true,pts={{1,40,50},{1,60,40}}}}} end,
     },
 }
 C_Map.GetMapInfo=function() return {name="Test map"} end
@@ -191,8 +191,11 @@ C_VignetteInfo={GetVignettes=function() return {"rare1"} end,GetVignetteInfo=fun
 local hbdIcon=new()
 hbdIcon:SetTexture(9982); hbdIcon:Hide()
 local hbd={GetZoneCoordinatesFromWorldInstance=function(_,x,y,c,id) if c==id then return x,y end end}
-local hbdPins={worldmapPins={[hbdIcon]={x=.38,y=.61,instanceID=1}}}
+local hbdPins={worldmapPins={[hbdIcon]={x=.38,y=.61,instanceID=1}},minimapPins={[hbdIcon]={x=.38,y=.61,instanceID=1}}}
 LibStub={GetLibrary=function(_,name) if name=="HereBeDragons-2.0" then return hbd elseif name=="HereBeDragons-Pins-2.0" then return hbdPins end end}
+local herbs,ore=false,true
+C_Minimap={GetNumTrackingTypes=function() return 2 end,
+    GetTrackingInfo=function(i) return i==1 and {name="Find Herbs",spellID=2383,active=herbs} or {name="Find Minerals",spellID=2580,active=ore} end}
 local helpful={{icon=9971,applications=2,duration=30,expirationTime=50}}
 local harmful={{icon=9972,applications=1,duration=10,expirationTime=20}}
 C_UnitAuras={GetAuraDataByIndex=function(unit,i,filter) assert(unit=="player"); return (filter=="HELPFUL" and helpful or harmful)[i] end}
@@ -269,6 +272,18 @@ for i,key in ipairs({"L3","LB","SE","ST","RB","R3"}) do
     f.SetParent=function() error("protected SetParent") end
     extras[i]=f
 end
+local mapParent=new()
+MinimapCluster=CreateFrame("Frame","MinimapCluster",mapParent)
+MinimapCluster:SetSize(192,212)
+MinimapCluster:SetPoint("TOPRIGHT",mapParent,"TOPRIGHT",-8,-8)
+MinimapCluster:SetScale(.85)
+Minimap=CreateFrame("Frame","Minimap",MinimapCluster)
+Minimap:SetSize(140,140)
+local nativeZoom=2
+Minimap.GetZoom=function() return nativeZoom end
+Minimap.GetZoomLevels=function() return 6 end
+Minimap.SetZoom=function(_,v) nativeZoom=v end
+MinimapCluster.GetChildren=function() return Minimap end
 local ns={}
 assert(loadfile("thorsplit/addon/ThorCompanion/Core.lua"))("ThorCompanion",ns)
 local events=frames[#frames]
@@ -277,6 +292,7 @@ assert(loadfile("thorsplit/addon/ThorCompanion/Inventory.lua"))("ThorCompanion",
 assert(loadfile("thorsplit/addon/ThorCompanion/MapMarkers.lua"))("ThorCompanion",ns)
 assert(loadfile("thorsplit/addon/ThorCompanion/Guide.lua"))("ThorCompanion",ns)
 assert(loadfile("thorsplit/addon/ThorCompanion/Auras.lua"))("ThorCompanion",ns)
+assert(loadfile("thorsplit/addon/ThorCompanion/MinimapDock.lua"))("ThorCompanion",ns)
 assert(loadfile("thorsplit/addon/ThorCompanion/Home.lua"))("ThorCompanion",ns)
 events.scripts.OnEvent(events,"ADDON_LOADED","ThorCompanion")
 local function tick() events.scripts.OnUpdate(events,.5) end
@@ -306,6 +322,14 @@ assert(buff.parent.point[1]=="TOPLEFT" and debuff.parent.point[1]=="BOTTOMLEFT")
 assert(visibleArt("Interface/AddOns/Polestar/Media/Map/icon-quest-available"))
 assert(visibleArt("Interface/AddOns/Polestar/Media/Map/icon-rare"))
 assert(visibleArt(9981) and visibleArt(9982))
+assert(not visibleArt(9983))
+ore=false; herbs=true; tick()
+assert(not visibleArt(9981) and visibleArt(9983))
+herbs=false; tick()
+assert(not visibleArt(9981) and not visibleArt(9983))
+ore=true; tick()
+assert(visibleArt(9981))
+
 assert(visibleArt(nil,"test-poi") and visibleArt(nil,"test-vignette") and visibleArt(nil,"QuestNormal"))
 assert(not visibleArt("Interface/AddOns/Polestar/Media/Map/icon-inn"))
 harmful={}; tick(); assert(not debuff:IsVisible())
@@ -324,6 +348,24 @@ local function zoomTap(t)
 end
 zoomTap("+"); tick(); assert(math.abs(ThorCompanionDB.homeZoom-5.6)<.00001)
 zoomTap("-"); tick(); assert(math.abs(ThorCompanionDB.homeZoom-4)<.00001)
+-- Native experiment never changes zoom settings on the custom preview.
+assert(ns.setMinimapMode("native"))
+ns.syncMinimapDock(true)
+assert(ns.nativeMinimapActive() and MinimapCluster:GetParent()~=mapParent and Minimap:GetParent()==MinimapCluster)
+assert(MinimapCluster:GetScale()<1 and not visibleArt(9981))
+zoomTap("+"); assert(nativeZoom==3 and math.abs(ThorCompanionDB.homeZoom-4)<.00001)
+inCombat=true
+assert(not ns.setMinimapMode("custom"))
+ns.syncMinimapDock(false); assert(ns.nativeMinimapActive())
+inCombat=false
+assert(ns.setMinimapMode("custom")); assert(not ns.nativeMinimapActive())
+assert(MinimapCluster:GetParent()==mapParent and MinimapCluster:GetScale()==.85 and MinimapCluster.point[1]=="TOPRIGHT")
+Minimap.IsProtected=function() return true end
+assert(ns.setMinimapMode("native")); ns.syncMinimapDock(true)
+assert(not ns.nativeMinimapActive() and MinimapCluster:GetParent()==mapParent)
+Minimap.IsProtected=nil
+assert(ns.setMinimapMode("custom")); tick()
+
 
 local function barWithText(prefix)
     for _,f in ipairs(frames) do
@@ -798,5 +840,36 @@ local nativeFound=false
 for _,pin in ipairs(m.pins) do if pin:IsShown() and pin.atlas=="test-vignette" then nativeFound=true end end
 assert(nativeFound)
 Polestar=savedPS
+local settings={}
+Polestar.Get=function(k) return settings[k] end
+m.compact=false
+ore=false; herbs=true
+ns.renderMapOverlays(m,1)
+local function hasPin(file)
+    for _,pin in ipairs(m.pins) do if pin:IsShown() and pin.file==file then return true end end
+    return false
+end
+assert(hasPin(9983) and not hasPin(9981))
+settings["nav.worldRoute"]=false
+ns.renderMapOverlays(m,1)
+assert(m.lineCount==4,"world route setting not respected")
+settings["nav.worldRoute"]=true
+ns.renderMapOverlays(m,1)
+assert(m.lineCount==5,"actual route triple not drawn")
+m.compact=true
+settings["nav.minimapRoute"]=false
+ns.renderMapOverlays(m,1)
+assert(m.lineCount==4)
+settings["nav.minimapRoute"]=true
+ns.renderMapOverlays(m,1)
+assert(m.lineCount==5)
+ore=true; herbs=false
+ns.renderMapOverlays(m,1)
+assert(hasPin(9981) and not hasPin(9983))
+-- Legacy tracking tuple, no spell ID: use the known localized name.
+C_Minimap.GetTrackingInfo=function(i) return i==1 and "Find Herbs" or "Find Minerals",0,i==1,"spell",-1 end
+ns.renderMapOverlays(m,1)
+assert(hasPin(9983) and not hasPin(9981))
+
 
 io.write("PASS: companion lifecycle, Guide toggle, long text paging, zoom/crop/pan, directional marker, split/expand, inventory flick/filter, Home resources/cast, safe ControllerForever dock/restore, auras, zoom, shared POIs and bounded marker pools\n")
