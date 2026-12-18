@@ -201,6 +201,7 @@ local harmful={{icon=9972,applications=1,duration=10,expirationTime=20}}
 C_UnitAuras={GetAuraDataByIndex=function(unit,i,filter) assert(unit=="player"); return (filter=="HELPFUL" and helpful or harmful)[i] end}
 
 local hp,power,powerType=80,60,"ENERGY"
+local manaValue,manaMax=75,200
 local xp,xpMax,restedXP=400,1000,250
 local questXPEnabled=true
 UnitXP=function() return xp end
@@ -217,9 +218,9 @@ UnitClass=function() return playerClass,playerClass end
 RAID_CLASS_COLORS={DRUID={r=1,g=.49,b=.04},PRIEST={r=1,g=1,b=1}}
 UnitHealth=function() return hp end
 UnitHealthMax=function() return 100 end
-UnitPowerType=function() return 3,powerType end
-UnitPower=function() return power end
-UnitPowerMax=function() return 100 end
+UnitPowerType=function() return powerType=="MANA" and 0 or powerType=="RAGE" and 1 or 3,powerType end
+UnitPower=function(_,kind) return kind==0 and powerType~="MANA" and manaValue or power end
+UnitPowerMax=function(_,kind) return kind==0 and powerType~="MANA" and manaMax or 100 end
 GetTime=function() return 1 end
 local casting=false
 UnitCastingInfo=function() if casting then return "Test cast",nil,nil,0,2000 end end
@@ -283,7 +284,24 @@ local nativeZoom=2
 Minimap.GetZoom=function() return nativeZoom end
 Minimap.GetZoomLevels=function() return 6 end
 Minimap.SetZoom=function(_,v) nativeZoom=v end
-MinimapCluster.GetChildren=function() return Minimap end
+-- CF skins can make the map and chrome exceed the cluster's reported size.
+-- Coordinates are in the individual frame's scaled units, not parent units.
+local nativeHeader=CreateFrame("Frame",nil,MinimapCluster)
+nativeHeader:SetSize(180,26)
+MinimapCluster.GetCenter=function() return 500/MinimapCluster:GetScale(),400/MinimapCluster:GetScale() end
+Minimap.GetEffectiveScale=function() return MinimapCluster:GetScale()*Minimap:GetScale() end
+Minimap:SetScale(1.5)
+Minimap.GetRect=function()
+    local k=Minimap:GetEffectiveScale()
+    local cx,cy=500/k,400/k
+    return cx-65,cy-100,140,140
+end
+nativeHeader.GetEffectiveScale=function() return MinimapCluster:GetScale() end
+nativeHeader.GetRect=function()
+    local k=nativeHeader:GetEffectiveScale()
+    return 500/k-100,400/k+90,180,26
+end
+MinimapCluster.GetChildren=function() return Minimap,nativeHeader end
 local ns={}
 assert(loadfile("thorsplit/addon/ThorCompanion/Core.lua"))("ThorCompanion",ns)
 local events=frames[#frames]
@@ -353,6 +371,19 @@ assert(ns.setMinimapMode("native"))
 ns.syncMinimapDock(true)
 assert(ns.nativeMinimapActive() and MinimapCluster:GetParent()~=mapParent and Minimap:GetParent()==MinimapCluster)
 assert(MinimapCluster:GetScale()<1 and not visibleArt(9981))
+-- Visible bounds relative to cluster: map left=-97.5, right=112.5,
+-- bottom=-150, top=60; 9% padding extends bottom to -168.9.
+-- Header extends the upper edge to 116; fit that full height.
+local slot=MinimapCluster:GetParent()
+local expected=slot:GetHeight()/(116+168.9)
+assert(math.abs(MinimapCluster:GetScale()-expected)<.00001)
+assert(math.abs(MinimapCluster.point[5]-26.45)<.00001)
+local previousFit=MinimapCluster:GetScale()
+Minimap:SetScale(2)
+ns.syncMinimapDock(true)
+assert(MinimapCluster:GetScale()<previousFit,"changed skin geometry must refit")
+Minimap:SetScale(1.5)
+ns.syncMinimapDock(true)
 zoomTap("+"); assert(nativeZoom==3 and math.abs(ThorCompanionDB.homeZoom-4)<.00001)
 inCombat=true
 assert(not ns.setMinimapMode("custom"))
@@ -397,7 +428,21 @@ for _,f in ipairs(frames) do
         flatBars=flatBars+1
     end
 end
-assert(flatBars==4,"health, resource, cast and XP bars must be flat")
+assert(flatBars==5,"health, resource, mana overlay, cast and XP bars must be flat")
+local manaStrip
+for _,f in ipairs(frames) do
+    if f.parent==energy and f.statusTexture then manaStrip=f end
+end
+assert(manaStrip and manaStrip:IsVisible() and manaStrip.h==4 and manaStrip.w==energy.w)
+assert(manaStrip.value==75 and manaStrip.range[2]==200)
+powerType="RAGE"; manaValue=120; tick()
+assert(manaStrip:IsVisible() and manaStrip.value==120 and visibleText("Rage  60 / 100"))
+manaValue=secret(90); tick()
+assert(manaStrip:IsVisible() and manaStrip.value==manaValue)
+manaValue=75; powerType="MANA"; tick()
+assert(not manaStrip:IsShown())
+powerType="ENERGY"; tick()
+assert(manaStrip:IsShown())
 assert(not visibleText("Show PS") and not visibleText("Hide"),"Home utility controls must stay hidden")
 local xpBar=barWithText("Lv 20")
 assert(xpBar.w==576 and xpBar.h==22 and xpBar.point[3]==-428)
@@ -505,7 +550,7 @@ end
 assert(header and not header:IsVisible())
 powerType="MANA"; power=40; casting=true
 tick()
-assert(visibleText("Mana  40 / 100") and visibleText("Test cast"))
+assert(visibleText("Mana  40 / 100") and visibleText("Test cast") and not manaStrip:IsShown())
 hp,power=secret(75),secret(30)
 tick()
 assert(visibleText("Health  75 / 100") and visibleText("Mana  30 / 100"))

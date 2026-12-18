@@ -41,8 +41,9 @@ end
 function C.createMinimapDock(parent,art,button)
     preview,tap=art,button
     holder=CreateFrame("Frame",nil,parent)
-    holder:SetSize(parent:GetWidth()-4,parent:GetHeight()-4)
-    holder:SetPoint("CENTER",parent,"CENTER")
+    -- Leave a touch-sized lane for Home's translucent zoom controls.
+    holder:SetSize(parent:GetWidth()-36,parent:GetHeight()-8)
+    holder:SetPoint("CENTER",parent,"CENTER",-14,0)
     holder:SetFrameLevel(parent:GetFrameLevel()+1)
     holder:Hide()
 end
@@ -84,6 +85,69 @@ function C.setMinimapMode(mode)
     if mode=="custom" and not restore() then return false,"Native minimap restore deferred." end
     return true
 end
+-- Frame sizes alone are misleading: the native cluster can have a small
+-- layout rectangle while its independently scaled Minimap, header, clock
+-- and coordinate text extend beyond it. Measure the visible footprint in
+-- the docked root's own units, preserving the original child layout.
+local function localBounds(f)
+    local fs=C.number(f:GetEffectiveScale())
+    local fx,fy
+    if f.GetCenter then fx,fy=f:GetCenter() end
+    fx,fy=C.number(fx),C.number(fy)
+    if not fs or fs<=0 or not fx or not fy then return end
+    local left,right,bottom,top
+    local function add(r,padding,parent)
+        if not r.GetRect then return end
+        local x,y,w,h=r:GetRect()
+        x,y,w,h=C.number(x),C.number(y),C.number(w),C.number(h)
+        local k=C.number(r.GetEffectiveScale and r:GetEffectiveScale() or parent:GetEffectiveScale())
+        if not x or not y or not w or not h or w<=0 or h<=0 or not k or k<=0 then return end
+        local x1,y1=(x*k-fx*fs)/fs,(y*k-fy*fs)/fs
+        local x2,y2=x1+w*k/fs,y1+h*k/fs
+        local pad=padding and math.min(w,h)*k/fs*.09 or 0
+        left=math.min(left or x1-pad,x1-pad); right=math.max(right or x2+pad,x2+pad)
+        bottom=math.min(bottom or y1-pad,y1-pad); top=math.max(top or y2+pad,y2+pad)
+    end
+    local m=_G.Minimap
+    if not m or not childOf(m,f) then return end
+    add(m,true,m)
+    if not left then return end
+    local queue={f}
+    local i=1
+    while queue[i] and i<=512 do
+        local n=queue[i]; i=i+1
+        if safe(n) and n:IsShown() and (not n.GetAlpha or n:GetAlpha()>0) then
+            -- Root cluster is an anchor, not the visible content rectangle.
+            if n~=f and n~=m then add(n,false,n) end
+            if n.GetRegions then
+                for _,r in ipairs({n:GetRegions()}) do
+                    if r:IsShown() and (not r.GetAlpha or r:GetAlpha()>0) then add(r,false,n) end
+                end
+            end
+            if n.GetChildren then
+                for _,c in ipairs({n:GetChildren()}) do queue[#queue+1]=c end
+            end
+        end
+    end
+    return left,right,bottom,top
+end
+local function fit()
+    if not state or combat() or not holder:IsVisible() or not safe(state.f) then return end
+    local f=state.f
+    local ok,l,r,b,t=pcall(localBounds,f)
+    if not ok or not l or r<=l or t<=b then return end
+    local scale=math.min(holder:GetWidth()/(r-l),holder:GetHeight()/(t-b),2)
+    if scale<.05 then return end
+    local x,y=-(l+r)/2,-(b+t)/2
+    -- Ignore fractional pixel changes to avoid needless layout churn.
+    local _,_,_,px,py=f:GetPoint()
+    if math.abs(f:GetScale()-scale)<.003 and math.abs((px or 0)-x)<.5 and math.abs((py or 0)-y)<.5 then return end
+    pcall(function()
+        f:SetScale(scale)
+        f:ClearAllPoints()
+        f:SetPoint("CENTER",holder,"CENTER",x,y)
+    end)
+end
 local function attempt(f,name)
     if not f then return false,name.." unavailable" end
     local checked,ordinary,reason=pcall(ordinaryTree,f)
@@ -106,6 +170,7 @@ local function attempt(f,name)
     end)
     if ok then
         presentation(true)
+        fit()
         local m=_G.Minimap
         if not holder:IsVisible() or (m and m:IsVisible() and (not m.GetEffectiveAlpha or m:GetEffectiveAlpha()>0)) then
             return true
@@ -127,6 +192,8 @@ function C.syncMinimapDock(enabled)
             or state.f:GetAlpha()==0 or (m and (not m:IsShown() or m:GetAlpha()==0
                 or (holder:IsVisible() and not m:IsVisible()))) then
             if restore() then failure="Native minimap changed or hidden externally; using custom preview." end
+        else
+            fit()
         end
         return
     end

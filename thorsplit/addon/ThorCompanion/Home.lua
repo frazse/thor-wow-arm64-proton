@@ -70,6 +70,25 @@ local function healthColor()
     return .19,.56,.33 -- fallback if class information is not ready
 end
 local powerColors={MANA={.12,.38,.76},RAGE={.72,.18,.18},ENERGY={.75,.58,.13},FOCUS={.72,.43,.14},RUNIC_POWER={.2,.65,.82}}
+-- Shapeshifted druids keep their underlying mana pool. Use an ordinary
+-- nested statusbar so even secret power values go straight to native setters.
+local function updateManaStrip(b,token)
+    local _,class=call(UnitClass,"player")
+    local shown=C.text(class)=="DRUID" and (token=="ENERGY" or token=="RAGE")
+    if shown then
+        local mana=(Enum and Enum.PowerType and Enum.PowerType.Mana) or 0
+        local v,m=call(UnitPower,"player",mana),call(UnitPowerMax,"player",mana)
+        local function present(n) return not C.readable(n) or type(n)=="number" end
+        shown=present(v) and present(m) and (not C.readable(m) or m>0)
+        if shown then
+            shown=pcall(b.mana.SetMinMaxValues,b.mana,0,m) and pcall(b.mana.SetValue,b.mana,v)
+        end
+    end
+    if b.mana:IsShown()~=shown then
+        b.mana:SetShown(shown)
+        b.text:ClearAllPoints(); b.text:SetPoint("CENTER",b.f,"CENTER",0,shown and 2 or 0)
+    end
+end
 -- Polestar owns its quest calculation (including quests excluded in its
 -- own menu). Read that result; never scan or mutate its quest list or frames.
 local function pendingQuestXP()
@@ -422,6 +441,16 @@ end
 function home:build(frame)
     self.health=bar(frame,0,0,285,26)
     self.power=bar(frame,291,0,285,26)
+    local mana=CreateFrame("StatusBar",nil,self.power.f)
+    mana:SetPoint("BOTTOMLEFT",self.power.f,"BOTTOMLEFT",0,0)
+    mana:SetSize(self.power.w,4)
+    mana:SetFrameLevel(self.power.f:GetFrameLevel()+1)
+    C.fill(mana,.045,.085,.15)
+    mana:SetStatusBarTexture("Interface/Buttons/WHITE8X8")
+    mana:SetStatusBarColor(.20,.56,1,1)
+    mana:SetMinMaxValues(0,1); mana:SetValue(0)
+    mana:Hide()
+    self.power.mana=mana
     self.dock=box(frame,0,-33,576,151)
     self.dockText=label(self.dock,12,-51,552,18)
     self.extraRow=box(frame,0,-187,576,46)
@@ -513,6 +542,7 @@ function home:live(dt)
     local name=C.text(token,"Resource")
     name=name:sub(1,1)..name:sub(2):lower()
     updateBar(self.power,call(UnitPower,"player",power),call(UnitPowerMax,"player",power),name,unpack(color))
+    updateManaStrip(self.power,C.text(token))
     local cast,_,_,startMS,endMS=call(UnitCastingInfo,"player")
     local channel=false
     if not cast then cast,_,_,startMS,endMS=call(UnitChannelInfo,"player"); channel=true end

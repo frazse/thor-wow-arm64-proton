@@ -467,3 +467,15 @@ textures, base artwork is retained. Mouseover-only overlays are omitted.
   The guarded post-hook is inactive when undocked and does not change
   bindings or protected frames. Already-docked ordinary anchors may be
   corrected during combat; new docking/undocking is still deferred.
+
+### 0.5 alpha.10 — native minimap footprint and druid mana
+
+- Home fits the native minimap using the visible map and its child chrome
+  in effective-scale coordinates, not only the cluster's nominal size.
+  The fit preserves the skin and native pins, and reserves a lane for the
+  companion zoom buttons. It rechecks geometry after layout/skin changes
+  outside combat without overriding the user's native skin settings.
+- Cat and Bear Form show a four-unit blue mana stripe inside the bottom
+  of the energy/rage bar. It reads the underlying mana pool explicitly,
+  uses native status bar setters (including secret values), and hides
+  when the druid returns to mana or changes to another power type.
