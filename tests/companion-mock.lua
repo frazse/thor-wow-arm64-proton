@@ -438,7 +438,7 @@ MinimapBorder=nil
 assert(Minimap.mask==squareMask and ns.minimapDockStatus():find("square mask",1,true))
 assert(MinimapCompassTexture:GetAlpha()==0 and legacyBorder:GetAlpha()==0 and cfEdge:GetAlpha()==0 and xpRing:GetAlpha()==0)
 assert(realPin:GetAlpha()==1 and realPin:IsShown())
-assert(diel.point[1]=="TOP" and diel.point[2]==MinimapCluster)
+assert(diel.point[1]=="TOP" and diel.point[2]==MinimapCluster and diel:GetAlpha()==0)
 -- Reapply the rectangle when an external skin reassigns its native mask.
 local newMask="mock-new-mask"
 Minimap:SetMaskTexture(newMask)
@@ -455,8 +455,9 @@ for i=1,3 do
 end
 assert(ns.minimapDockStatus():find("aspect fit",1,true) and not dock.clips)
 assert(Minimap.mask==newMask and MinimapCompassTexture:GetAlpha()==.6 and legacyBorder:GetAlpha()==1 and cfEdge:GetAlpha()==1 and xpRing:GetAlpha()==1)
-assert(diel.point[1]=="TOP" and diel.point[2]==MinimapCluster)
+assert(diel.point[1]=="TOP" and diel.point[2]==MinimapCluster and diel:GetAlpha()==0)
 assert(ns.setMinimapMode("custom"))
+assert(diel:GetAlpha()==1)
 assert(Minimap:GetWidth()==140 and Minimap:GetHeight()==140 and Minimap.point[2]==MinimapCluster and Minimap.point[1]=="TOPLEFT")
 assert(ns.setMinimapMode("native")); ns.syncMinimapDock(true); rectFits()
 assert(ns.setMinimapMode("fit")); ns.syncMinimapDock(true)
@@ -471,7 +472,7 @@ assert(ns.nativeMinimapActive() and ns.minimapDockSummary():find("plain",1,true)
 assert(Minimap.mask==newMask and Minimap:IsVisible())
 MinimapBackdrop.GetRegions=oldRegions
 assert(ns.setMinimapMode("plain")); ns.syncMinimapDock(true); ns.syncMinimapDock(true)
-assert(ns.nativeMinimapActive() and Minimap.mask==newMask and MinimapCompassTexture:GetAlpha()==.6)
+assert(ns.nativeMinimapActive() and Minimap.mask==newMask and MinimapCompassTexture:GetAlpha()==.6 and diel:GetAlpha()==0)
 -- A late login reanchor should get a limited retry, not permanent fallback.
 MinimapCluster:ClearAllPoints(); MinimapCluster:SetPoint("TOPRIGHT",mapParent,"TOPRIGHT",5,0)
 ns.syncMinimapDock(true)
@@ -646,7 +647,7 @@ hp,power=80,40
 cmd("map")
 assert(not cfPicture:IsVisible())
 assert(not mirror(3002):IsVisible() and extras[2]:GetAlpha()==0)
-assert(homeBody.point[3]==-58 and homeBody.h==360 and header:IsVisible())
+assert(homeBody.point[3]==-6 and homeBody.h==450 and header:IsVisible())
 cmd("home")
 assert(cfPicture:IsVisible() and not header:IsVisible() and homeBody.point[3]==-6)
 assert(not visibleText("Show PS") and not visibleText("Hide"))
@@ -789,7 +790,7 @@ WorldMapFrame:SetSize(900,600); WorldMapFrame:SetScale(.9)
 WorldMapFrame:SetPoint("TOPLEFT",worldParent,"TOPLEFT",12,-8)
 WorldMapFrame:Hide()
 local sc=CreateFrame("ScrollFrame",nil,WorldMapFrame)
-sc:SetSize(600,400); WorldMapFrame.ScrollContainer=sc
+sc:SetSize(600,400); sc:SetPoint("TOPLEFT",WorldMapFrame,"TOPLEFT",30,-40); WorldMapFrame.ScrollContainer=sc
 local blackout=CreateFrame("Frame",nil,WorldMapFrame)
 WorldMapFrame.BlackoutFrame=blackout; blackout:Show()
 WorldMapFrame.GetChildren=function() return sc,blackout end
@@ -797,12 +798,15 @@ WorldMapFrame.GetCenter=function() return 400,300 end
 sc.GetCenter=function() return 370,285 end
 sc.GetEffectiveScale=function() return WorldMapFrame:GetEffectiveScale() end
 local mapId=2
-local focusCalls,zoomCalls=0,0
+local focusCalls,zoomCalls,resizeCalls,fadeRemovals=0,0,0,0
+sc.OnCanvasSizeChanged=function() resizeCalls=resizeCalls+1 end
+PlayerMovementFrameFader={RemoveFrame=function(f) assert(f==WorldMapFrame); fadeRemovals=fadeRemovals+1 end}
 WorldMapFrame.GetMapID=function() return mapId end
 WorldMapFrame.SetMapID=function(_,id) mapId=id end
 WorldMapFrame.GetScaleForMinZoom=function() return .5 end
 WorldMapFrame.GetScaleForMaxZoom=function() return 2 end
-WorldMapFrame.InstantPanAndZoom=function(_,z,x,y)
+WorldMapFrame.InstantPanAndZoom=function(_,z,x,y,ignoreScaleRatio)
+    assert(ignoreScaleRatio==true)
     focusCalls=focusCalls+1; WorldMapFrame.focus={z,x,y}
 end
 WorldMapFrame.ZoomIn=function() zoomCalls=zoomCalls+1 end
@@ -811,20 +815,42 @@ tap("Objective")
 assert(ns.nativeWorldMapActive() and mapId==1 and WorldMapFrame:GetParent()~=worldParent)
 assert(visibleText("Native • Objective") and not blackout:IsShown())
 assert(WorldMapFrame.focus[1]>.5 and WorldMapFrame.focus[2]>.4)
+local function assertMapFit()
+    local viewport=WorldMapFrame:GetParent()
+    local scale=sc:GetEffectiveScale()/viewport:GetEffectiveScale()
+    assert(math.abs(sc:GetWidth()*scale-viewport:GetWidth())<.01)
+    assert(math.abs(sc:GetHeight()*scale-viewport:GetHeight())<.01)
+    assert(sc.point[1]=="CENTER" and sc.point[2]==viewport)
+end
+assertMapFit()
+assert(resizeCalls>0 and fadeRemovals>0)
+sc:SetSize(70,50); sc:SetPoint("TOPRIGHT",WorldMapFrame,"TOPRIGHT",0,0)
+WorldMapFrame:SetAlpha(.4)
+tick()
+assertMapFit()
+assert(WorldMapFrame:GetAlpha()==1)
 local oldFocus=focusCalls
 tick(); assert(focusCalls==oldFocus,"native refresh must not reset touch navigation")
 tap("+"); assert(zoomCalls==1)
 tap("Player")
 assert(visibleText("Native • Player") and WorldMapFrame.focus[2]==playerX)
-tap("Expand"); assert(ns.nativeWorldMapActive())
+tap("Expand"); assert(ns.nativeWorldMapActive()); assertMapFit()
 local guideHost=WorldMapFrame:GetParent()
 cmd("map")
 assert(ns.nativeWorldMapActive() and WorldMapFrame:GetParent()~=guideHost and visibleText("Native world map"))
 cmd("guide")
 assert(ns.nativeWorldMapActive() and WorldMapFrame:GetParent()==guideHost)
+inCombat=true
+events.scripts.OnEvent(events,"PLAYER_REGEN_DISABLED")
+assert(not ns.nativeWorldMapActive() and visibleText("Health  80 / 100") and ThorCompanionDB.page=="guide")
+inCombat=false
+events.scripts.OnEvent(events,"PLAYER_REGEN_ENABLED")
+tick()
+assert(ns.nativeWorldMapActive() and ThorCompanionDB.page=="guide")
 cmd("home")
 assert(WorldMapFrame:GetParent()==worldParent and WorldMapFrame:GetScale()==.9 and not WorldMapFrame:IsShown())
 assert(WorldMapFrame.point[1]=="TOPLEFT" and blackout:IsShown() and mapId==2)
+assert(sc:GetWidth()==600 and sc:GetHeight()==400 and sc.point[2]==WorldMapFrame)
 WorldMapFrame.IsProtected=function() return true end
 cmd("guide")
 assert(not ns.nativeWorldMapActive() and WorldMapFrame:GetParent()==worldParent)

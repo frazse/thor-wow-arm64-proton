@@ -135,6 +135,23 @@ local function refreshAppearance()
     end
 
 end
+-- The native day/night badge is not needed in Home's map viewport.
+-- Keep it reversible and independent of the experimental mask/style modes.
+local function suppressDayNight()
+    if not state or not holder:IsVisible() or combat() then return end
+    local cluster=_G.MinimapCluster
+    local diel=cluster and cluster.DielFrame
+    if not diel or not safe(diel) or not childOf(diel,state.f) or childOf(_G.Minimap,diel) then return end
+    local alpha=C.number(diel:GetAlpha())
+    if not alpha then return end
+    if not state.dayNight or alpha~=0 then state.dayNight={f=diel,alpha=alpha} end
+    if alpha~=0 then pcall(diel.SetAlpha,diel,0) end
+end
+local function restoreDayNight(old)
+    local badge=old.dayNight
+    if badge and safe(badge.f) then pcall(badge.f.SetAlpha,badge.f,badge.alpha) end
+    old.dayNight=nil
+end
 local function restoreAppearance(old)
     local app=old.appearance
     if not app then return true end
@@ -201,6 +218,7 @@ local function restore()
     if not state then return true end
     if combat() or not safe(state.f) then return false end
     local old=state
+    restoreDayNight(old)
     if not restoreAppearance(old) or not restoreRenderer(old) then return false end
     local ok=pcall(function()
         local f=old.f
@@ -384,6 +402,7 @@ local function applyFit(allowStyle)
             end
         end
     else fit() end
+    if allowStyle then pcall(suppressDayNight) end
 end
 local function attempt(f,name)
     if not f then return false,name.." unavailable" end

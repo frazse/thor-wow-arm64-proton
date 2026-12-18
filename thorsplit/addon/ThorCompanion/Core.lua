@@ -1,6 +1,7 @@
 local addon, C = ...
 local W,H = 600,520
-local root, host, heading, body, buttons, prev, nextButton, counter, close
+local root, host, heading, body, homeBody, buttons, prev, nextButton, counter, close
+local combatReturn,combatWasActive
 local db, page, elapsed, dirty = nil,nil,0,true
 local liveElapsed=0
 C.explorationRevision=0
@@ -81,24 +82,16 @@ local function refresh()
     counter:SetText(total>1 and ((panel.index or 1).." / "..total) or "")
 end
 C.refresh=refresh
-local function selectPage(id)
+local function selectPage(id,automatic)
     if not modules[id] then return false end
+    if not automatic then combatReturn=nil end
     if id~=page and C.releaseWorldMap then C.releaseWorldMap() end
     page=id
-    db.page=id
-    -- Home owns both edges; keep utility controls on other pages only.
+    if not automatic then db.page=id end
+    -- Both bodies have fixed geometry; combat only switches ordinary panels.
     local isHome=id=="home"
     heading:SetShown(not isHome)
-    body:ClearAllPoints()
-    body:SetPoint("TOPLEFT",12,isHome and -6 or -58)
-    body:SetSize(576,isHome and 450 or 360)
-    close:ClearAllPoints()
-    close:SetSize(80,36)
-    close:SetPoint("TOPRIGHT",-12,-9)
     close:SetShown(not isHome)
-    nativeButton:ClearAllPoints()
-    nativeButton:SetSize(100,36)
-    nativeButton:SetPoint("TOPRIGHT",close,"TOPLEFT",-6,0)
     nativeButton:SetShown(not isHome and nativeFrame~=nil)
     for name,p in pairs(modules) do
         p.frame:SetShown(name==page)
@@ -108,6 +101,23 @@ local function selectPage(id)
     return true
 end
 C.selectPage=selectPage
+-- Temporary combat page is never written to SavedVariables. Manual tab
+-- navigation during combat takes precedence and cancels auto-return.
+local function syncCombat()
+    if not db then return end
+    local active=InCombatLockdown and InCombatLockdown() or false
+    if not active or db.combatHome==false then
+        local back=combatReturn
+        combatReturn,combatWasActive=nil,nil
+        if back and root and modules[back] then selectPage(back,true) end
+    elseif not combatWasActive and db.enabled and root and root:IsVisible() then
+        combatWasActive=true
+        if page and page~="home" then
+            combatReturn=page
+            selectPage("home",true)
+        end
+    end
+end
 -- Hide only the live guide frame, not Polestar's engine, arrow or settings.
 -- Do not change third-party SavedVariables, reparent or move its frames.
 local function canChange(f)
@@ -163,11 +173,15 @@ local function build()
     body=CreateFrame("Frame",nil,root)
     body:SetPoint("TOPLEFT",12,-58)
     body:SetSize(576,360)
+    homeBody=CreateFrame("Frame",nil,root)
+    homeBody:SetPoint("TOPLEFT",12,-6)
+    homeBody:SetSize(576,450)
     buttons={}
     for i,id in ipairs(order) do
         local p=modules[id]
-        p.frame=CreateFrame("Frame",nil,body)
-        p.frame:SetAllPoints(body)
+        local container=id=="home" and homeBody or body
+        p.frame=CreateFrame("Frame",nil,container)
+        p.frame:SetAllPoints(container)
         p:build(p.frame)
         p.frame:Hide()
         local w=(W-24-(#order-1)*6)/#order
@@ -214,6 +228,7 @@ local function sync()
     local k=math.min(w/W,h/H)
     if root:GetScale()~=k then root:SetScale(k) end
     if not root:IsShown() then root:Show(); dirty=true end
+    syncCombat()
     if C.syncMinimapDock then C.syncMinimapDock(true) end
     if page~="guide" and page~="map" and C.releaseWorldMap then C.releaseWorldMap() end
     if dirty then dirty=false; refresh() end
@@ -244,6 +259,7 @@ events:SetScript("OnEvent",function(_,event,name)
         C.db=db
     end
     if event=="ADDON_LOADED" or event=="PLAYER_ENTERING_WORLD" then subscribePolestar() end
+    if event=="PLAYER_REGEN_DISABLED" or event=="PLAYER_REGEN_ENABLED" then syncCombat() end
     if event=="MAP_EXPLORATION_UPDATED" then
         C.explorationRevision=C.explorationRevision+1
     end
@@ -280,6 +296,12 @@ SlashCmdList.THORCOMPANION=function(arg)
     elseif cmd=="on" or cmd=="" then
         db.enabled=true; dirty=true; sync()
         if not root or not root:IsVisible() then say("Waiting for the v2 bottom canvas. Use /thorsplit mode v2.") end
+    elseif cmd=="combat" then
+        local mode=(arg or ""):lower():match("^%s*%S+%s+(%S+)")
+        if mode=="on" or mode=="off" then
+            db.combatHome=mode=="on"; syncCombat(); dirty=true
+        end
+        say("Combat Home: "..(db.combatHome==false and "off" or "on"))
     elseif cmd=="worldmap" and C.setWorldMapMode then
         local mode=(arg or ""):lower():match("^%s*%S+%s+(%S+)")
         if not mode or mode=="status" then say(C.worldMapDockStatus() or "Custom map active."); return end
@@ -299,5 +321,5 @@ SlashCmdList.THORCOMPANION=function(arg)
         db.enabled=true; dirty=true; sync()
         db.page=cmd
         if root then selectPage(cmd) end
-    else say("on | off | home | map | guide | quests | bags | character | cfreset compact/cross | minimap native/plain/fit/custom/status | worldmap native/custom/status") end
+    else say("on | off | home | map | guide | quests | bags | character | cfreset compact/cross | minimap native/plain/fit/custom/status | worldmap native/custom/status | combat on/off/status") end
 end

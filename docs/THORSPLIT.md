@@ -543,3 +543,22 @@ textures, base artwork is retained. Mouseover-only overlays are omitted.
   remains intact. ControllerForever recognizes WorldMapFrame as a game
   window, so controller focus/bindings may change while it is displayed.
   Verify gameplay input and switch to custom mode if necessary.
+
+### 0.5 alpha.15 — native map viewport and combat Home
+
+- Native Map and Guide size the actual ScrollContainer to the available
+  viewport in effective-scale units, recalculate native zoom levels when
+  resized, and restore its original size/anchors on undock. Objective
+  and Player pans use native normalized map coordinates.
+- Only the docked world map is removed from the movement fade manager;
+  the global mapFade setting is untouched. Its ordinary window behavior
+  resumes when opened normally.
+- Home hides the cropped day/night badge using reversible alpha, also
+  in plain and fit modes, without hiding native map pins.
+- Combat Home is on by default. Entering combat from another tab
+  temporarily displays Home; leaving combat returns to the previous
+  tab without changing the saved selection. Manual tab navigation
+  overrides this automatic return. Use /thorcompanion combat off or
+  /thorcompanion combat on to disable or enable it.
+  Home and other panels use independent fixed geometry, and native
+  frame reparenting/restoration remains deferred until out of combat.
