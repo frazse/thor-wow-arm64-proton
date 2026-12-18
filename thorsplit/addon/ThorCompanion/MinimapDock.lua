@@ -32,6 +32,134 @@ local function childOf(f,parent)
     end
     return false
 end
+-- Rectangular view needs an opaque mask, not simply a resized circular
+-- renderer. These are the stock textures used by ControllerForever too.
+local SQUARE_MASK="Interface\\BUTTONS\\WHITE8X8"
+local ROUND_MASK="Interface\\CharacterFrame\\TempPortraitAlphaMask"
+local maskHistory=setmetatable({},{__mode="k"})
+local watchedMasks=setmetatable({},{__mode="k"})
+local decorationIDs={}
+local decorationPaths={
+    "Interface\\Minimap\\UI-Minimap-Border",
+    "Interface\\Minimap\\UI-Minimap-Background",
+    "Interface\\Minimap\\CompassRing",
+}
+local function readMask(m)
+    if m.GetMaskTexture then
+        local ok,asset=pcall(m.GetMaskTexture,m)
+        if ok and C.readable(asset) and asset~=nil then return asset end
+    end
+end
+local function cfSkins()
+    return _G.ControllerForever and _G.ControllerForever.Skins
+end
+local function originalMask(m)
+    local current=readMask(m)
+    if current then return current end
+    if maskHistory[m] then return maskHistory[m] end
+    -- Most clients have no mask getter. Use the installed CF skin plan
+    -- when available; otherwise restore the client's known round mask.
+    local skins=cfSkins()
+    if skins and skins.settings and skins.planMinimap then
+        local ok,plan=pcall(function() return skins.planMinimap(skins.settings("minimap")) end)
+        if ok and plan and plan.mask then return plan.mask end
+    end
+    return ROUND_MASK
+end
+local function watchMask(m)
+    if not m or not m.SetMaskTexture or not hooksecurefunc or watchedMasks[m] then return end
+    local ok=pcall(hooksecurefunc,m,"SetMaskTexture",function(self,asset)
+        local app=state and state.appearance
+        if app and app.map==self and app.applying then return end
+        if C.readable(asset) and asset~=nil then
+            maskHistory[self]=asset
+            if app and app.map==self then
+                app.original=asset; app.dirty=true
+            end
+        end
+    end)
+    if ok then watchedMasks[m]=true end
+end
+watchMask(_G.Minimap)
+local function setMask(app,asset)
+    if not safe(app.map) or not app.map.SetMaskTexture then return false end
+    app.applying=true
+    local ok=pcall(app.map.SetMaskTexture,app.map,asset)
+    app.applying=false
+    return ok
+end
+local function suppressDecoration(app,r)
+    if not r or not safe(r) or not childOf(r,state.f) or not r.GetAlpha or not r.SetAlpha then return end
+    local alpha=C.number(r:GetAlpha())
+    if not alpha then return end
+    if app.art[r]==nil or alpha~=0 then app.art[r]=alpha end
+    if alpha~=0 then pcall(r.SetAlpha,r,0) end
+end
+local function refreshAppearance()
+    if not state or not state.rectangle or combat() or not holder:IsVisible() then return end
+    local m=_G.Minimap
+    if not safe(m) or not childOf(m,state.f) then return end
+    local app=state.appearance
+    if not app then
+        watchMask(m)
+        app={map=m,original=originalMask(m),art={},dirty=true}
+        state.appearance=app
+    end
+    if app.dirty then
+        app.maskApplied=setMask(app,SQUARE_MASK)
+        app.masked=app.masked or app.maskApplied
+        app.dirty=false
+    end
+    local cluster,backdrop=_G.MinimapCluster,_G.MinimapBackdrop
+    local skins=cfSkins()
+    local mm=skins and skins.minimapState
+    -- Only known decorative regions, never the map/backdrop containers,
+    -- native tracking pins, quest blobs or addon marker textures.
+    for _,name in ipairs({"MinimapCompassTexture","MinimapCompassTextureUnderlay","MinimapBorder","MinimapBorderTop"}) do
+        suppressDecoration(app,_G[name])
+    end
+    if mm then suppressDecoration(app,mm.edge) end
+    local xp=_G.ControllerForever and _G.ControllerForever.XPRing
+    if xp then suppressDecoration(app,xp.ring) end
+    for _,parent in pairs({m,backdrop,cluster,cluster and cluster.MinimapContainer}) do
+        if parent and childOf(parent,state.f) and parent.GetRegions then
+            for _,r in ipairs({parent:GetRegions()}) do
+                local file=r.GetTexture and r:GetTexture()
+                if C.readable(file) and file~=nil and decorationIDs[file] then suppressDecoration(app,r) end
+            end
+        end
+    end
+    -- The day/night indicator is a native feature, not border artwork.
+    -- Keep it inside the map instead of clipping it halfway at the top.
+    local diel=cluster and cluster.DielFrame
+    if diel and safe(diel) and childOf(diel,state.f) and diel.GetPoint then
+        local p,rel,rp,x,y=diel:GetPoint()
+        if p~="TOPRIGHT" or rel~=m or rp~="TOPRIGHT" or x~=-4 or y~=-4 then
+            if not app.diel then
+                local points={}
+                for i=1,diel:GetNumPoints() do points[i]={diel:GetPoint(i)} end
+                app.diel={f=diel,points=points}
+            end
+            pcall(function() diel:ClearAllPoints(); diel:SetPoint("TOPRIGHT",m,"TOPRIGHT",-4,-4) end)
+        end
+    end
+end
+local function restoreAppearance(old)
+    local app=old.appearance
+    if not app then return true end
+    if app.masked and not setMask(app,app.original) then return false end
+    for r,alpha in pairs(app.art) do
+        if safe(r) then pcall(r.SetAlpha,r,alpha) end
+    end
+    if app.diel and safe(app.diel.f) then
+        pcall(function()
+            app.diel.f:ClearAllPoints()
+            for _,p in ipairs(app.diel.points) do app.diel.f:SetPoint(unpack(p)) end
+        end)
+    end
+    old.appearance=nil
+    return true
+end
 local function presentation(active)
     if not holder then return end
     holder:SetShown(active)
@@ -45,6 +173,17 @@ function C.createMinimapDock(parent,art,button)
     holder:SetSize(parent:GetWidth()-36,parent:GetHeight()-8)
     holder:SetPoint("CENTER",parent,"CENTER",-14,0)
     holder:SetFrameLevel(parent:GetFrameLevel()+1)
+    -- Resolve stock file names to actual texture IDs on this client.
+    local probe=holder:CreateTexture(nil,"ARTWORK")
+    probe:Hide()
+    for _,path in ipairs(decorationPaths) do
+        decorationIDs[path]=true
+        if pcall(probe.SetTexture,probe,path) then
+            local file=probe:GetTexture()
+            if C.readable(file) and file~=nil then decorationIDs[file]=true end
+        end
+    end
+    probe:SetTexture(nil)
     holder:Hide()
 end
 -- Rectangular native mode uses the whole Home map box; the old
@@ -71,7 +210,7 @@ local function restore()
     if not state then return true end
     if combat() or not safe(state.f) then return false end
     local old=state
-    if not restoreRenderer(old) then return false end
+    if not restoreAppearance(old) or not restoreRenderer(old) then return false end
     local ok=pcall(function()
         local f=old.f
         f:SetParent(old.parent)
@@ -90,7 +229,8 @@ function C.nativeMinimapActive() return state~=nil end
 function C.minimapDockStatus()
     if state then
         local shape=state.rectangle and (state.rectW and string.format("rectangle %.0fx%.0f",state.rectW,state.rectH) or "rectangle pending") or "aspect fit"
-        return "Native minimap docked ("..state.name.."; "..shape..")."
+        local mask=state.appearance and (state.appearance.maskApplied and "; square mask" or "; mask not applied") or ""
+        return "Native minimap docked ("..state.name.."; "..shape..mask..")."
     end
     if failure then return failure end
     if C.db and (C.db.minimapMode=="native" or C.db.minimapMode=="fit") then return "Native minimap requested; waiting for canvas or combat to end." end
@@ -174,7 +314,7 @@ local function fit()
 end
 -- Resize the *renderer*, not just its cluster. Effective scales translate
 -- the Home rectangle into Minimap's own coordinate system, including skins
--- that set independent child scale. Keep Blizzard's native mask and pins.
+-- that set independent child scale. Native pins remain untouched.
 local function fitRectangle()
     if not state or not state.rectangle or combat() or not holder:IsVisible() then return end
     local m=_G.Minimap
@@ -211,14 +351,17 @@ local function fitRectangle()
         return
     end
     -- Do not keep fighting a minimap skin which insists on its own size.
-    if restoreRenderer(state) then
+    if restoreAppearance(state) and restoreRenderer(state) then
         state.rectangle=false
         layoutHolder(false)
         fit()
     end
 end
 local function applyFit()
-    if state.rectangle then fitRectangle() else fit() end
+    if state.rectangle then
+        fitRectangle()
+        if state.rectangle then refreshAppearance() end
+    else fit() end
 end
 local function attempt(f,name)
     if not f then return false,name.." unavailable" end

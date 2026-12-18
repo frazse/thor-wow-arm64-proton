@@ -494,3 +494,18 @@ textures, base artwork is retained. Mouseover-only overlays are omitted.
   /thorcompanion minimap status reports the active mode and its dimensions.
 - The renderer's original dimensions and anchors are restored before
   switching mode or undocking. No changes to the mana overlay.
+
+### 0.5 alpha.12 — borderless native rectangle
+
+- Rectangular native mode sets the stock opaque WHITE8X8 mask on the
+  actual minimap renderer and suppresses only known decorative compass,
+  border and ControllerForever border/XP ring artwork. It does not hide
+  or redraw tracking dots, quest pins, areas or guide routes.
+- The ordinary day/night indicator is placed inside the top-right corner.
+  The original anchors and decorative alpha values are restored on undock
+  or aspect fallback. The mask is restored from its getter if available,
+  otherwise the latest observed SetMaskTexture request, CF's configured
+  mask, or the client's round fallback. CF settings are not changed.
+- A guarded mask observer records external skin changes, and native mode
+  reapplies its own mask outside combat. Status reports whether the mask
+  setter succeeded. The rectangle and renderer dimensions are unchanged.

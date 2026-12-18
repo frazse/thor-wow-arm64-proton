@@ -282,6 +282,29 @@ MinimapCluster:SetScale(.85)
 Minimap=CreateFrame("Frame","Minimap",MinimapCluster)
 Minimap:SetSize(140,140)
 Minimap:SetPoint("TOPLEFT",MinimapCluster,"TOPLEFT",20,-30)
+local squareMask="Interface\\BUTTONS\\WHITE8X8"
+local originalMask="mock-configured-round-mask"
+Minimap.mask=originalMask
+Minimap.SetMaskTexture=function(self,v) self.mask=v end
+-- This game exposes no mask getter; CF's plan supplies the original.
+ControllerForever.Skins={settings=function() return {} end,
+    planMinimap=function() return {mask=originalMask} end,minimapState={}}
+MinimapBackdrop=CreateFrame("Frame","MinimapBackdrop",Minimap)
+MinimapCompassTexture=MinimapBackdrop:CreateTexture()
+MinimapCompassTexture:SetAlpha(.8)
+local legacyBorder=MinimapBackdrop:CreateTexture()
+legacyBorder:SetTexture("Interface\\Minimap\\UI-Minimap-Border")
+local realPin=MinimapBackdrop:CreateTexture()
+realPin:SetTexture(123456)
+MinimapBackdrop.GetRegions=function() return MinimapCompassTexture,legacyBorder,realPin end
+local cfEdge=CreateFrame("Frame",nil,Minimap)
+ControllerForever.Skins.minimapState.edge=cfEdge
+local xpRing=CreateFrame("Frame",nil,Minimap)
+ControllerForever.XPRing={ring=xpRing}
+local diel=CreateFrame("Frame",nil,MinimapCluster)
+MinimapCluster.DielFrame=diel
+diel:SetPoint("TOP",MinimapCluster,"TOP",0,10)
+Minimap.GetChildren=function() return MinimapBackdrop,cfEdge,xpRing end
 local nativeZoom=2
 Minimap.GetZoom=function() return nativeZoom end
 Minimap.GetZoomLevels=function() return 6 end
@@ -303,7 +326,7 @@ nativeHeader.GetRect=function()
     local k=nativeHeader:GetEffectiveScale()
     return 500/k-100,400/k+90,180,26
 end
-MinimapCluster.GetChildren=function() return Minimap,nativeHeader end
+MinimapCluster.GetChildren=function() return Minimap,nativeHeader,diel end
 local ns={}
 assert(loadfile("thorsplit/addon/ThorCompanion/Core.lua"))("ThorCompanion",ns)
 local events=frames[#frames]
@@ -405,6 +428,17 @@ local function rectFits()
 end
 rectFits()
 assert(dock.clips and ns.minimapDockStatus():find("rectangle 256x143",1,true))
+assert(Minimap.mask==squareMask and ns.minimapDockStatus():find("square mask",1,true))
+assert(MinimapCompassTexture:GetAlpha()==0 and legacyBorder:GetAlpha()==0 and cfEdge:GetAlpha()==0 and xpRing:GetAlpha()==0)
+assert(realPin:GetAlpha()==1 and realPin:IsShown())
+assert(diel.point[1]=="TOPRIGHT" and diel.point[2]==Minimap and diel.point[4]==-4)
+-- Reapply the rectangle when an external skin reassigns its native mask.
+local newMask="mock-new-mask"
+Minimap:SetMaskTexture(newMask)
+MinimapCompassTexture:SetAlpha(.6)
+ns.syncMinimapDock(true)
+assert(Minimap.mask==squareMask and MinimapCompassTexture:GetAlpha()==0)
+assert(realPin:GetAlpha()==1)
 Minimap:SetScale(2); ns.syncMinimapDock(true); rectFits()
 Minimap:SetScale(1.5); ns.syncMinimapDock(true); rectFits()
 -- A competing skin that repeatedly resets the map's own rectangle falls back
@@ -413,10 +447,13 @@ for i=1,3 do
     Minimap:SetSize(140,140); ns.syncMinimapDock(true)
 end
 assert(ns.minimapDockStatus():find("aspect fit",1,true) and not dock.clips)
+assert(Minimap.mask==newMask and MinimapCompassTexture:GetAlpha()==.6 and legacyBorder:GetAlpha()==1 and cfEdge:GetAlpha()==1 and xpRing:GetAlpha()==1)
+assert(diel.point[1]=="TOP" and diel.point[2]==MinimapCluster)
 assert(ns.setMinimapMode("custom"))
 assert(Minimap:GetWidth()==140 and Minimap:GetHeight()==140 and Minimap.point[2]==MinimapCluster and Minimap.point[1]=="TOPLEFT")
 assert(ns.setMinimapMode("native")); ns.syncMinimapDock(true); rectFits()
 assert(ns.setMinimapMode("fit")); ns.syncMinimapDock(true)
+assert(Minimap.mask==newMask and MinimapCompassTexture:GetAlpha()==.6)
 assert(Minimap:GetWidth()==140 and Minimap:GetHeight()==140 and Minimap.point[2]==MinimapCluster)
 assert(ns.setMinimapMode("custom"))
 Minimap.IsProtected=function() return true end
