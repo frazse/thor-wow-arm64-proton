@@ -642,23 +642,21 @@ function P.apply()
             for n,c in ipairs(combos) do b:SetAttribute("combo"..n,c) end
             b:SetAttribute("combos",#combos)
             b:SetAttribute("face",(key=="A" or key=="B" or key=="X" or key=="Y") or nil)
-            b:SetAttribute("menukey",(key=="L3" or key=="R3") or nil)
+            b:SetAttribute("menukey",(key=="L3" or key=="R3" or key=="ST" or key=="SE") or nil)
             b:SetAttribute("shoulder",shoulder or nil)
             -- Start / Select / LB / RB are ours on every key (LB / RB: a tap
             -- runs the plain bind, a hold is for the hold sets and the
             -- right-stick targeting below; Start / Select with nothing of
             -- ours press the game's own button with the key)
-            local ownKey=(key=="ST" or key=="SE" or shoulder) or nil
+            local ownKey=shoulder or nil
             b:SetAttribute("own",ownKey)
             b:SetAttribute("tapkey",shoulder and key or nil)
             b:SetAttribute("inputbtn",(key=="ST" or key=="SE") and inputButton(P.KEYS[key]) or nil)
             -- the game's own binding for the key (none: it handles the key itself)
             local own=GetBindingAction and GetBindingAction(P.KEYS[key],false)
             if own and own:match("^CLICK ThorPad_") then own=nil end
-            if (not own or own=="") and (key=="ST" or key=="SE") then
-                local ib=inputButton(P.KEYS[key])
-                own=ib and ("CLICK "..ib..":LeftButton") or nil
-            end
+            -- (Start / Select alone: unbound, the game opens its own menu)
+            if key=="ST" or key=="SE" then own=nil end
             b:SetAttribute("nativebind",(own and own~="") and own or nil)
             -- the game's own button per layer, and a press of it
             local gi=idx[key]
@@ -683,6 +681,7 @@ function P.apply()
             for name in pairs(p.sets) do
                 for _,layer in ipairs(P.LAYERS) do
                     local a=P.get(p,name,key,layer)
+                    if a and a.t=="macro" and type(a.v)=="string" and a.v:match("^/click InputFunctionBindingButton_[%u]+%s*$") then a=nil end
                     local t,v=a and a.t,a and a.t~="clear" and (a.t=="item" and ("item:"..a.v) or a.v) or nil
                     -- a form's own spell is cast as /cast (and /cancelform
                     -- in that form), so it shifts in and out like the bar
@@ -1191,6 +1190,25 @@ function P.command(rest)
         end
     elseif cmd=="icons" and arg=="targets" then startLog("targets"); P.dumpTargets(); say("Saved to the log: /reload, then send the file")
     elseif cmd=="icons" then startLog("icons"); P.dumpIcons(arg~="" and arg:upper() or nil); say("Saved to the log: /reload, then send WTF/Account/<account>/SavedVariables/ThorCompanion.lua")
+    elseif cmd=="keys" then
+        -- what each of these keys is bound to right now, and the trigger
+        -- state, printed whenever it changes for 15 s (into the log)
+        startLog("keys")
+        local list={"PADLSHOULDER","SHIFT-PADLSHOULDER","PADRSHOULDER","SHIFT-PADRSHOULDER","PADFORWARD","SHIFT-PADFORWARD","PADBACK"}
+        local last
+        local f=CreateFrame("Frame")
+        local t=0
+        say("Hold LT, RT, LB, RB and press Start for 15 s...")
+        f:SetScript("OnUpdate",function(_,dt)
+            t=t+dt
+            local h=P.header()
+            local parts={}
+            for _,k in ipairs(list) do parts[#parts+1]=k.."="..tostring(GetBindingAction(k,true)):gsub("InputFunctionBindingButton_","IFB_") end
+            local line=table.concat(parts,"  ").."  | pad-mod="..tostring(h and h:GetAttribute("pad-mod")).." trig-m="..tostring(h and h:GetAttribute("trig-m"))
+                .." trig-p="..tostring(h and h:GetAttribute("trig-p")).." shift="..tostring(IsShiftKeyDown()).." | last: "..tostring(h and h:GetAttribute("lastpress"))
+            if line~=last then last=line; say(string.format("%.1f ",t)..line) end
+            if t>15 then f:SetScript("OnUpdate",nil); say("Done. /reload, then send the file"); logLines=nil end
+        end)
     elseif cmd=="apis" then
         -- every global function (and C_ namespace function) whose name has
         -- the word: /thorcompanion pad apis skill (added to the log)

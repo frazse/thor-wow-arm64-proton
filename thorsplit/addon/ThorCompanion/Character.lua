@@ -209,12 +209,26 @@ local function reputations()
     end
     return rows
 end
+-- The skill list: the old globals, or this client's C_SkillInfo (a table
+-- per line, or the old list of values).
+local function skillLine(i)
+    local S=C_SkillInfo
+    local get=(S and S.GetSkillLineInfo) or GetSkillLineInfo
+    local r={try(get,i)}
+    if type(r[1])=="table" then
+        local t=r[1]
+        return t.skillName or t.name,t.isHeader,nil,t.skillRank or t.rank or t.currentRank,nil,nil,t.skillMaxRank or t.maxRank or t.max
+    end
+    return unpack(r,1,7)
+end
 local function skills()
     local rows={}
-    if ExpandSkillHeader and not combat() then try(ExpandSkillHeader,0) end
-    local n=try(GetNumSkillLines) or 0
+    local S=C_SkillInfo
+    local expand=(S and S.ExpandSkillHeader) or ExpandSkillHeader
+    if expand and not combat() then try(expand,0) end
+    local n=try((S and S.GetNumSkillLines) or GetNumSkillLines) or 0
     for i=1,n do
-        local name,isHeader,_,rank,_,_,max=try(GetSkillLineInfo,i)
+        local name,isHeader,_,rank,_,_,max=skillLine(i)
         if name then
             if isHeader then rows[#rows+1]={name=txt(name),head=true}
             else
@@ -235,7 +249,7 @@ local function skills()
         end
     end
     if #rows==0 then rows[1]={name="This client gives no skill list to addons.",value=""} end
-    if n==0 then rows[#rows+1]={name="(skill list: "..(GetNumSkillLines and "0 lines" or "missing")..")",value=""} end
+    if n==0 then rows[#rows+1]={name="(skill list: 0 lines)",value=""} end
     return rows
 end
 
