@@ -167,6 +167,11 @@ local function iconOf(a)
     return QUESTION
 end
 local function titleOf(a)
+    -- a radar: who (or what) it would act on now
+    if a.radar and C.radar then
+        local _,label,target=C.radar.info(a.radar)
+        return target or label or a.name or ""
+    end
     if a.t=="spell" then
         return (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(a.v)) or (GetSpellInfo and GetSpellInfo(a.v)) or ""
     end
@@ -379,6 +384,8 @@ function view:update(force)
             local h=P.get(p,P.HOLD[hold],key,l)
             a=h and h.t~="clear" and h or nil
             fill(s,a or false,nil,key,l)
+        elseif (key=="LB" or key=="RB") and l=="bare" then
+            a=C.padShoulderArt and C.padShoulderArt[key] or {native=true,name=key=="LB" and "Target friend" or "Target enemy"}
         else
             a=P.resolve(p,key,l,cond,form)
         end

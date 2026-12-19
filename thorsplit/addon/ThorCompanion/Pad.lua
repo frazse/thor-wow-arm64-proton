@@ -258,6 +258,10 @@ for i=1,(self:GetAttribute("count") or 0) do
     -- whatever the modifier, so their keys with nothing of ours are bound
     -- to the game's own input button (a binding: a /click of it does
     -- nothing).
+    if b:GetAttribute("shoulder") then
+        local plain=b:GetAttribute("L:bare")
+        if plain and self:GetAttribute("pad-mod")~="1" then need[plain]=nil; cmd[plain]=nil end
+    end
     if b:GetAttribute("menukey") then
         local nb=b:GetAttribute("nativebind")
         local plain=b:GetAttribute("L:bare")
@@ -564,11 +568,14 @@ function P.apply()
     for _,key in ipairs(P.ORDER) do
         -- LB / RB stay the game's (its right-stick targeting): their hold
         -- sets are read at the other buttons' press.
+        -- LB / RB: only their trigger layers are ours; plain LB / RB stay
+        -- the game's (its right-stick targeting)
+        local shoulder=key=="LB" or key=="RB"
         local used=false
-        if key~="LB" and key~="RB" then
-            for _,keys in pairs(bleed) do if keys[key] then used=true end end
-            for name in pairs(p.sets) do
-                for _,layer in ipairs(P.LAYERS) do if P.get(p,name,key,layer) then used=true end end
+        for _,keys in pairs(bleed) do if keys[key] then used=true end end
+        for name in pairs(p.sets) do
+            for _,layer in ipairs(P.LAYERS) do
+                if P.get(p,name,key,layer) and not (shoulder and layer=="bare") then used=true end
             end
         end
         if used then
@@ -589,6 +596,7 @@ function P.apply()
             b:SetAttribute("combos",#combos)
             b:SetAttribute("face",(key=="A" or key=="B" or key=="X" or key=="Y") or nil)
             b:SetAttribute("menukey",(key=="ST" or key=="SE") or nil)
+            b:SetAttribute("shoulder",shoulder or nil)
             local ib=inputButton(P.KEYS[key])
             b:SetAttribute("nativebind",ib and ("CLICK "..ib..":LeftButton") or nil)
             -- the game's own button per layer, and a press of it
@@ -614,6 +622,7 @@ function P.apply()
             for name in pairs(p.sets) do
                 for _,layer in ipairs(P.LAYERS) do
                     local a=P.get(p,name,key,layer)
+                    if shoulder and layer=="bare" then a=nil end
                     local t,v=a and a.t,a and a.t~="clear" and (a.t=="item" and ("item:"..a.v) or a.v) or nil
                     -- a form's own spell is cast as /cast (and /cancelform
                     -- in that form), so it shifts in and out like the bar
@@ -962,6 +971,43 @@ function P.debug()
 end
 
 -- /thorcompanion pad ...
+-- The game's own LB / RB targeting art: every texture of a Gamepad... frame
+-- whose picture looks like a target / crosshair / reticle / shoulder.
+function P.dumpTargets()
+    local seen,n={},0
+    local words={"target","crosshair","reticle","shoulder","bumper","friend","enemy"}
+    local function look(f,path,depth)
+        if n>150 or not f or seen[f] then return end
+        seen[f]=true
+        local ok,regions=pcall(function() return {f:GetRegions()} end)
+        for _,r in ipairs(ok and regions or {}) do
+            if r.IsObjectType and r:IsObjectType("Texture") then
+                local atlas=r.GetAtlas and r:GetAtlas() or ""
+                local tex=tostring(r:GetTexture() or "")
+                local hay=(atlas..tex..(r.GetParentKey and (r:GetParentKey() or "") or "")):lower()
+                for _,w in ipairs(words) do
+                    if hay:find(w,1,true) then
+                        n=n+1
+                        say(path.." "..tostring(r.GetParentKey and r:GetParentKey() or "?").." shown="..tostring(r:IsVisible()).." atlas="..atlas.." tex="..tex)
+                        break
+                    end
+                end
+            end
+        end
+        if depth<4 then
+            local okc,kids=pcall(function() return {f:GetChildren()} end)
+            for _,c in ipairs(okc and kids or {}) do
+                look(c,path.."/"..tostring(c:GetName() or c.GetParentKey and c:GetParentKey() or "?"),depth+1)
+            end
+        end
+    end
+    for name,f in pairs(_G) do
+        if type(name)=="string" and name:match("^Gamepad") and type(f)=="table" and f.GetRegions and not name:match("ActionButton%d+$") then
+            look(f,name,0)
+        end
+    end
+    say(n.." found")
+end
 -- What the game's own face buttons draw (to check the Home mirror).
 function P.dumpIcons(only)
     local bars=P.gameButtons()
@@ -1004,8 +1050,40 @@ function P.command(rest)
             say(d and ("Default profile from "..tostring(d.from)..(d.time and (", "..d.time) or "")) or "No default profile.")
             say("default make | default load | default fill")
         end
+    elseif cmd=="icons" and arg=="targets" then startLog("targets"); P.dumpTargets(); say("Saved to the log: /reload, then send the file")
     elseif cmd=="icons" then startLog("icons"); P.dumpIcons(arg~="" and arg:upper() or nil); say("Saved to the log: /reload, then send WTF/Account/<account>/SavedVariables/ThorCompanion.lua")
     elseif cmd=="debug" then P.debug()
+    elseif cmd=="rtctrl" and (arg=="on" or arg=="off") then
+        -- RT as the game's emulated Ctrl: RT + key is then a key of its
+        -- own, so RT + LB / RB can be ours in combat too
+        if combat() then say("Not in combat.") return end
+        local set=C_CVar and C_CVar.SetCVar or SetCVar
+        set("GamePadEmulateCtrl",arg=="on" and "PADRTRIGGER" or "none")
+        say("RT as Ctrl: "..arg..".")
+    elseif cmd=="set" then
+        -- /thorcompanion pad set <set> <key> <layer> <rez|dispel|quest|clear|none>
+        local set,key,layer,what=arg:match("^(%S+)%s+(%S+)%s+(%S+)%s+(%S+)$")
+        local keys={}
+        for k in pairs(P.KEYS) do keys[k:lower()]=k end
+        key=key and keys[key]
+        local layers={bare=1,lt=1,rt=1,ltrt=1}
+        if not (set and key and layer and layers[layer] and what) then
+            say("Usage: /thorcompanion pad set <set> <key> <layer> <what>")
+            say("  set: base, friendly, hostile, holdlb, holdrb, lbrb, form:<form>   key: A B X Y Up Down Left Right LB RB L3 R3 SE ST")
+            say("  layer: bare lt rt ltrt   what: rez, dispel, quest, clear (nothing, not even the game's), none (remove)")
+            return
+        end
+        if combat() then say("Not in combat.") return end
+        local p=P.profile()
+        local a
+        if what=="clear" then a={t="clear"}
+        elseif what~="none" then
+            a=C.radar and C.radar.action(what)
+            if not a then say("Unknown action: "..what) return end
+        end
+        P.put(p,set,key,layer,a)
+        P.apply()
+        say(string.format("%s %s %s: %s",set,key,layer,a and (a.name or a.t) or "removed"))
     elseif cmd=="mode" and (arg=="target" or arg=="combat" or arg=="off") then
         P.profile().hostileMode=arg; P.apply(); say("Hostile set: "..arg)
     else
