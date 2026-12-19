@@ -235,7 +235,7 @@ local function skills()
         end
     end
     if #rows==0 then rows[1]={name="This client gives no skill list to addons.",value=""} end
-    if not GetNumSkillLines then rows[#rows+1]={name="(no weapon skills: GetNumSkillLines missing)",value=""} end
+    if not GetNumSkillLines and #rows>0 then rows[#rows+1]={name="Weapon skills: not given to addons by this client",value=""} end
     return rows
 end
 
@@ -251,6 +251,7 @@ local function rowFrame(parent,w)
     -- (equipping from addon code is blocked)
     local r=CreateFrame("Button","ThorCompanionCharRow"..rowCount,parent,"SecureActionButtonTemplate")
     r:RegisterForClicks("AnyUp")
+    r:SetAttribute("useOnKeyDown",false)
     r:SetSize(w,ROW-2)
     r.bg=C.fill(r,.08,.1,.12,1)
     r.icon=r:CreateTexture(nil,"ARTWORK"); r.icon:SetSize(24,24); r.icon:SetPoint("LEFT",3,0)

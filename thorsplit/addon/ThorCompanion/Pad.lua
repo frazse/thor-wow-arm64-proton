@@ -348,6 +348,11 @@ if slot then
     return
 end
 if layer~="bare" and self:GetAttribute("shoulder") then return false end
+if layer=="bare" and self:GetAttribute("menukey") and owner:GetAttribute("pad-mod")=="1" and held then
+    owner:SetAttribute("trig-l",nil); owner:SetAttribute("trig-r",nil)
+    owner:SetAttribute("pad-mod","0")
+    owner:RunAttribute("resolve")
+end
 local nat=self:GetAttribute("native:"..layer) or self:GetAttribute("native")
 if nat then
     self:SetAttribute("type","macro")
@@ -901,13 +906,13 @@ trig:SetScript("OnUpdate",function(_,dt)
     end
     local layer=C.padHeldLayer(P.applied)
     local held=layer~="bare"
-    if held~=trigHeld then
+    local h=P.header()
+    local want=held and "1" or "0"
+    if h and h:GetAttribute("pad-mod")~=want then
         trigHeld=held
-        local h=P.header()
-        if h then
-            h:SetAttribute("pad-mod",held and "1" or "0")
-            h:Execute([[self:RunAttribute("resolve")]])
-        end
+        h:SetAttribute("trig-l",nil); h:SetAttribute("trig-r",nil)
+        h:SetAttribute("pad-mod",want)
+        h:Execute([[self:RunAttribute("resolve")]])
     end
 end)
 ev:SetScript("OnEvent",function(_,event,arg)
