@@ -153,8 +153,10 @@ local function button(name,label)
     if b then return b end
     b=CreateFrame("Button","ThorRadar_"..name,UIParent,"SecureActionButtonTemplate,SecureHandlerBaseTemplate")
     b:SetSize(1,1); b:SetPoint("TOPLEFT",-50,50); b:Hide()
+    -- pressed by a pad key's "/click ThorRadar_<name>", which arrives as a
+    -- release: the button acts on that
     b:RegisterForClicks("AnyDown","AnyUp")
-    b:SetAttribute("useOnKeyDown",true)
+    b:SetAttribute("useOnKeyDown",false)
     -- the picture shown for this button on Home
     b.icon=b:CreateTexture(nil,"ARTWORK")
     b.label=label
