@@ -558,9 +558,19 @@ function home:build(frame)
         self.extras[i]={key=entry[1],frame=slot,icon=icon,cooldown=cd}
         key:SetText(entry[2])
     end
-    self.dockButton,_,self.dockLabel=C.button(frame,"Dock CF",110,27,toggleDock)
-    self.dockButton:SetPoint("TOPRIGHT",frame,"TOPRIGHT",0,-236)
-    self.cast=bar(frame,0,-236,458,27)
+    -- Cast bar: the spell's icon, then the bar across the rest of the row,
+    -- with how much it has been pushed back (+0.5s) on the right.
+    local castIcon=CreateFrame("Frame",nil,frame)
+    castIcon:SetSize(27,27); castIcon:SetPoint("TOPLEFT",0,-236)
+    C.fill(castIcon,.12,.15,.18)
+    self.castIcon=castIcon:CreateTexture(nil,"ARTWORK")
+    self.castIcon:SetPoint("TOPLEFT",1,-1); self.castIcon:SetPoint("BOTTOMRIGHT",-1,1)
+    self.castIcon:SetTexCoord(.08,.92,.08,.92)
+    self.cast=bar(frame,31,-236,545,27)
+    self.castDelay=C.label(self.cast.f,15)
+    self.castDelay:SetFont(STANDARD_TEXT_FONT,15,"OUTLINE")
+    self.castDelay:SetPoint("RIGHT",-8,0)
+    self.castDelay:SetTextColor(1,.35,.3)
     -- The current Polestar step in the Guide tab's style: gold step title,
     -- then goal rows from the current one on (current row highlighted,
     -- finished ones dimmed), as many as fit.
@@ -649,17 +659,31 @@ function home:live(dt)
     name=name:sub(1,1)..name:sub(2):lower()
     updateBar(self.power,call(UnitPower,"player",power),call(UnitPowerMax,"player",power),name,unpack(color))
     updateManaStrip(self.power,C.text(token))
-    local cast,_,_,startMS,endMS=call(UnitCastingInfo,"player")
+    local cast,_,texture,startMS,endMS=call(UnitCastingInfo,"player")
     local channel=false
-    if not cast then cast,_,_,startMS,endMS=call(UnitChannelInfo,"player"); channel=true end
+    if not cast then cast,_,texture,startMS,endMS=call(UnitChannelInfo,"player"); channel=true end
     local start,finish,now=C.number(startMS),C.number(endMS),C.number(call(GetTime))
     if C.text(cast)~="" and start and finish and finish>start and now then
+        -- pushback: how far the end has moved since the cast began (later
+        -- for a cast, earlier for a channel)
+        local key=C.text(cast)..":"..start..(channel and ":c" or "")
+        if self.castKey~=key then self.castKey,self.castEnd=key,finish end
+        local moved=(finish-self.castEnd)/1000
         local duration=finish-start
         local value=math.max(0,math.min(duration,channel and finish-now*1000 or now*1000-start))
         self.cast.f:SetMinMaxValues(0,duration); self.cast.f:SetValue(value)
         self.cast.f:SetStatusBarColor(.75,.53,.2,1)
         self.cast.text:SetText(C.text(cast).."  "..string.format("%.1fs",math.max(0,finish-now*1000)/1000))
-    else self.cast.f:SetMinMaxValues(0,1); self.cast.f:SetValue(0); self.cast.text:SetText("No cast") end
+        if math.abs(moved)>=.05 then
+            self.castDelay:SetText(string.format("%+.1fs",moved))
+        else self.castDelay:SetText("") end
+        if pcall(self.castIcon.SetTexture,self.castIcon,texture) then self.castIcon:Show() end
+    else
+        self.castKey=nil
+        self.cast.f:SetMinMaxValues(0,1); self.cast.f:SetValue(0); self.cast.text:SetText("No cast")
+        self.castDelay:SetText("")
+        self.castIcon:SetTexture(nil); self.castIcon:Hide()
+    end
     if self.worldOn then self:followWorld(dt)
     elseif not C.nativeMinimapActive() then self.map:live(dt,true) end
 end
@@ -736,8 +760,7 @@ function home:refresh()
     end
     local pd,row=cf()
     local configured=C.db and C.db.dockCF
-    self.dockLabel:SetText(configured and "Undock CF" or "Dock CF")
-    self.dockButton:SetShown(pd~=nil and row~=nil and not ours)
+
     self.dockText:SetShown(not home.attached and not ours)
     self.dockText:SetText(not pd and "ControllerForever not loaded" or configured and "Waiting for ControllerForever compact crosses" or "Dock ControllerForever's compact bar here")
     local p=_G.Polestar
