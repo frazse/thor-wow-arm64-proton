@@ -35,7 +35,20 @@ P.LAYERS={"bare","lt","rt","ltrt"}
 P.HOLD={["lb|"]="holdlb",["rb|"]="holdrb",["lbrb|"]="lbrb"}
 
 local function combat() return InCombatLockdown and InCombatLockdown() end
-local function say(t) if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff7fd4f5ThorCompanion|r "..t) end end
+-- Debug output also goes to ThorCompanionAccountDB.log (written to the
+-- SavedVariables file on /reload or logout), to share it as a file.
+local logLines
+local function say(t)
+    if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff7fd4f5ThorCompanion|r "..t) end
+    if logLines and #logLines<2000 then logLines[#logLines+1]=t end
+end
+local function startLog(what)
+    ThorCompanionAccountDB=ThorCompanionAccountDB or {}
+    logLines={}
+    ThorCompanionAccountDB.log=logLines
+    local _,class=UnitClass("player")
+    logLines[1]=what.." "..date("%Y-%m-%d %H:%M:%S").." "..tostring(UnitName("player")).." "..tostring(class)
+end
 local function copy(t)
     if type(t)~="table" then return t end
     local o={}
@@ -832,11 +845,12 @@ end)
 -- secure press code read).
 local watch
 function P.debug()
+    startLog("debug")
     local cvar=C_CVar and C_CVar.GetCVar or GetCVar
     say("Emulate Shift="..tostring(cvar("GamePadEmulateShift")).." Ctrl="..tostring(cvar("GamePadEmulateCtrl")).." Alt="..tostring(cvar("GamePadEmulateAlt")))
     local li,ri=P.triggerIndex()
     say("Trigger index LT="..tostring(li).." RT="..tostring(ri).."  GetGamePadState="..tostring(GetGamePadState~=nil))
-    for _,k in ipairs({"PAD1","PAD2","PAD3","PAD4","PADDUP","PADDDOWN","PADDLEFT","PADDRIGHT","PADLTRIGGER","PADRTRIGGER","PADLSHOULDER","PADRSHOULDER","PADRSTICK"}) do
+    for _,k in ipairs({"PAD1","PAD2","PAD3","PAD4","PADDUP","PADDDOWN","PADDLEFT","PADDRIGHT","PADLTRIGGER","PADRTRIGGER","PADLSHOULDER","PADRSHOULDER","PADRSTICK","PADFORWARD","SHIFT-PADFORWARD","SHIFT-PAD1","SHIFT-PAD2"}) do
         local own=GetBindingAction(k,true)
         local game=GetBindingAction(k)
         say(k..": "..tostring(game)..(own~=game and ("  (now: "..tostring(own)..")") or ""))
@@ -891,7 +905,7 @@ function P.debug()
         local lp=header and header:GetAttribute("lastpress")
         if lp and lp~=last then last=lp; say("our press: "..lp) end
     end)
-    C_Timer.After(20,function() watch:SetScript("OnUpdate",nil); say("Debug done.") end)
+    C_Timer.After(20,function() watch:SetScript("OnUpdate",nil); say("Debug done. Saved to the log: /reload, then send WTF/Account/<account>/SavedVariables/ThorCompanion.lua"); logLines=nil end)
 end
 
 -- /thorcompanion pad ...
@@ -935,7 +949,7 @@ function P.command(rest)
             say(d and ("Default profile from "..tostring(d.from)..(d.time and (", "..d.time) or "")) or "No default profile.")
             say("default make | default load | default fill")
         end
-    elseif cmd=="icons" then P.dumpIcons()
+    elseif cmd=="icons" then startLog("icons"); P.dumpIcons(); say("Saved to the log: /reload, then send WTF/Account/<account>/SavedVariables/ThorCompanion.lua")
     elseif cmd=="debug" then P.debug()
     elseif cmd=="mode" and (arg=="target" or arg=="combat" or arg=="off") then
         P.profile().hostileMode=arg; P.apply(); say("Hostile set: "..arg)
