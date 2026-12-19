@@ -64,15 +64,24 @@ function C.bagItemUsable(bag,slot,sub)
     if not api then return nil end
     local ok,data=pcall(api,bag,slot)
     if not (ok and data and data.lines) then return nil end
-    local usable,typeRed=true,false
+    local usable,typeRed,levelRed=true,false,false
+    local want=sub and sub:lower() or nil
+    local function check(text,col)
+        if text=="" or not isRed(col) then return end
+        usable=false
+        local t=text:lower()
+        if want and (t==want or t:find(want,1,true) or want:find(t,1,true)) then typeRed=true end
+        if t:find("%d") then levelRed=true end
+    end
     for i,line in ipairs(data.lines) do
         if i>1 then
-            local lt,rt=C.text(line.leftText),C.text(line.rightText)
-            local lr,rr=isRed(line.leftColor),isRed(line.rightColor)
-            if lr and lt~="" then usable=false; if sub and lt==sub then typeRed=true end end
-            if rr and rt~="" then usable=false; if sub and rt==sub then typeRed=true end end
+            check(C.text(line.leftText),line.leftColor)
+            check(C.text(line.rightText),line.rightColor)
         end
     end
+    -- (red but not on a line naming the type: the type unless it's a level
+    -- or other numbered requirement)
+    if not usable and not typeRed and not levelRed then typeRed=true end
     return usable,typeRed
 end
 -- The heaviest armour you wear now: bag items heavier than that aren't
