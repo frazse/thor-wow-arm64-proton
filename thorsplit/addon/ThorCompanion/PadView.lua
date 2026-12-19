@@ -235,6 +235,8 @@ local GAMEKEY={
     RB={"Target enemy","Interface/Icons/Ability_Hunter_MarkedForDeath"},
 }
 local FACENAME={A="Jump",B="Back",X="Interact",Y="Inspect"}
+local FACEICON={A="Interface/Icons/Ability_Rogue_Sprint",B="Interface/Icons/Spell_ChargeNegative",
+    X="Interface/Icons/INV_Misc_Bag_08",Y="Interface/Icons/INV_Misc_Spyglass_02"}
 local function gameAction(key,layer)
     local P=C.pad
     local i=P and P.keyIndex and P.keyIndex()[key]
@@ -245,6 +247,8 @@ local function gameAction(key,layer)
     if not tex then
         local icon=shownIcon(btn)
         if icon then return {native=true,icon=icon,name=layer=="bare" and FACENAME[key] or ""} end
+        -- plain A / B / X / Y: the game's own Jump / Back / Interact / Inspect
+        if layer=="bare" and FACENAME[key] then return {native=true,icon=FACEICON[key],name=FACENAME[key]} end
         local g=GAMEKEY[key]
         if g and layer=="bare" and not btn then return {native=true,icon=g[2],name=g[1]} end
         return
