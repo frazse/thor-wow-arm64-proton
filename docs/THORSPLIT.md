@@ -606,3 +606,15 @@ textures, base artwork is retained. Mouseover-only overlays are omitted.
   arguments or THOR_HOST / THOR_WOW_DIR overrides as needed. Existing
   addon folders are backed up outside AddOns; SavedVariables are left
   alone. Neither third-party addon is bundled in this repository.
+
+### 0.5 alpha.18 — persistent Home minimap and clean Guide map
+
+- Keep the docked cluster visible when ControllerForever applies its
+  normal/combat minimap opacity. Preserve CF's latest requested opacity
+  on release. OpenMap MiniMap retains its own transparent native terrain.
+- Repair late minimap anchors in place after combat rather than
+  immediately abandoning the dock; never reparent or resize in combat.
+- Guide hides the native navigation controls and OpenMap's menu/favorite
+  toolbars while retaining map providers, pins and touch panning. Restore
+  controls for the full Map tab and normal map. The OpenMap controller
+  viewport also gains the space previously reserved for Guide map controls.

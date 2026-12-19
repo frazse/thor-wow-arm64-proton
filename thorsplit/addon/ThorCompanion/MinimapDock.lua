@@ -251,7 +251,11 @@ local function restore()
         for _,p in ipairs(old.points) do f:SetPoint(unpack(p)) end
         f:SetFrameStrata(old.strata)
         f:SetFrameLevel(old.level)
-        if old.alpha~=nil then f:SetAlpha(old.alpha) end
+        local alpha=old.fade and old.fade.externalAlpha or old.alpha
+        if alpha~=nil then f:SetAlpha(alpha) end
+        if old.fade and old.fade.forcedShown and alpha==0 and safe(_G.Minimap) then
+            _G.Minimap:Hide()
+        end
         f:SetShown(old.shown)
     end)
     if ok then state=nil; presentation(false) end
@@ -402,18 +406,46 @@ end
 -- Keep cosmetic work separate from the proven rectangle layout. If a
 -- cosmetic operation throws or causes the native map to disappear, undo
 -- only the styling and continue with the renderer whenever possible.
+local cfFadeHooked=setmetatable({},{__mode="k"})
+local function maintainDockVisibility()
+    if not state or not state.fade then return end
+    local f,m=state.f,_G.Minimap
+    if not safe(f) or not safe(m) or not childOf(m,f) then return end
+    local alpha=C.number(f:GetAlpha())
+    if alpha and alpha<1 then
+        state.fade.externalAlpha=alpha
+        pcall(f.SetAlpha,f,1)
+    end
+    -- CF hides the renderer at 0% cluster opacity. OpenMap intentionally
+    -- sets terrain alpha to zero itself, so never touch the renderer alpha.
+    if state.fade.externalAlpha==0 and not m:IsShown() then
+        local ok=pcall(m.Show,m)
+        if ok then state.fade.forcedShown=true end
+    end
+end
+local function watchClusterFade()
+    local skins=cfSkins()
+    if not skins or not skins.minimapAlpha or not hooksecurefunc or cfFadeHooked[skins] then return end
+    local ok=pcall(hooksecurefunc,skins,"minimapAlpha",function(alpha)
+        if not state or not state.fade then return end
+        local a=C.number(alpha)
+        if a then state.fade.externalAlpha=a end
+        maintainDockVisibility()
+    end)
+    if ok then cfFadeHooked[skins]=true end
+end
 local function invalidDock()
     local f,m=state.f,_G.Minimap
     if f:GetParent()~=holder then return "parent changed" end
-    local p,rel=f:GetPoint()
-    if p~="CENTER" or rel~=holder then return "anchor changed" end
+    local p,rel,rp,x,y=f:GetPoint()
+    if p~="CENTER" or rel~=holder or rp~="CENTER" or (x or 0)~=0 or (y or 0)~=0 or f:GetNumPoints()~=1 then return "anchor changed" end
     if not f:IsShown() then return "cluster hidden" end
-    if f:GetAlpha()==0 then return "cluster transparent" end
     if not m then return "renderer missing" end
     if state.omm then
         if not state.omm.body:IsShown() then return "OpenMap body hidden" end
-        return -- the addon intentionally fades the native terrain to zero
+        return -- OpenMap terrain alpha, CF cluster opacity are not dock failures
     end
+    if f:GetAlpha()==0 then return "cluster transparent" end
     if not m:IsShown() then return "renderer hidden" end
     if m:GetAlpha()==0 then return "renderer transparent" end
     if holder:IsVisible() and not m:IsVisible() then return "renderer not visible" end
@@ -421,10 +453,19 @@ local function invalidDock()
 end
 local function fitOpenMap()
     local body=state.omm.body
-    if not safe(body) or not safe(state.f) then return false end
+    if combat() or not safe(body) or not safe(state.f) then return false end
+    local root=state.f
+    if not body:IsShown() or not childOf(body,root) or not childOf(_G.Minimap,root) then return false end
+    -- Edit Mode / CF can reset the cluster after a fight; repair it in
+    -- place rather than releasing and losing our OpenMap body snapshot.
+    if root:GetParent()~=holder then root:SetParent(holder) end
+    local p,r,rp,x,y=root:GetPoint()
+    if p~="CENTER" or r~=holder or rp~="CENTER" or (x or 0)~=0 or (y or 0)~=0 or root:GetNumPoints()~=1 then
+        root:ClearAllPoints(); root:SetPoint("CENTER",holder,"CENTER",0,0)
+    end
+    if not root:IsShown() then root:Show() end
     local w,h,bs,hs=C.number(body:GetWidth()),C.number(body:GetHeight()),C.number(body:GetEffectiveScale()),C.number(holder:GetEffectiveScale())
     if not w or not h or not bs or not hs or w<=0 or h<=0 or bs<=0 or hs<=0 then return false end
-    local root=state.f
     local wanted=root:GetScale()*math.min(holder:GetWidth()*hs/(w*bs),holder:GetHeight()*hs/(h*bs))
     if wanted<.05 or wanted>5 then return false end
     if math.abs(wanted-root:GetScale())>.003 then root:SetScale(wanted) end
@@ -436,8 +477,10 @@ local function fitOpenMap()
 end
 local function applyFit(allowStyle)
     if state.omm then
-        pcall(fitOpenMap)
-        return
+        watchClusterFade()
+        maintainDockVisibility()
+        local ok,fitted=pcall(fitOpenMap)
+        return ok and fitted
     end
     if state.rectangle then
         fitRectangle()
@@ -466,6 +509,7 @@ local function attempt(f,name,body)
     for i=1,f:GetNumPoints() do points[i]={f:GetPoint(i)} end
     state={f=f,name=name,rectangle=rectangle,parent=f:GetParent(),points=points,scale=f:GetScale(),strata=f:GetFrameStrata(),
         level=f:GetFrameLevel(),shown=f:IsShown(),alpha=f:GetAlpha()}
+    if f==_G.MinimapCluster then state.fade={externalAlpha=state.alpha} end
     if body then
         local original={}
         for i=1,body:GetNumPoints() do original[i]={body:GetPoint(i)} end
@@ -481,7 +525,11 @@ local function attempt(f,name,body)
     end)
     if ok then
         presentation(true)
+        watchClusterFade()
+        maintainDockVisibility()
         if body then
+            watchClusterFade()
+            maintainDockVisibility()
             local fitted,result=pcall(fitOpenMap)
             if fitted and result then return true end
             restore()
@@ -502,9 +550,37 @@ function C.syncMinimapDock(enabled)
     if not holder then return end
     local on=enabled and C.db and (C.db.minimapMode=="native" or C.db.minimapMode=="fit" or C.db.minimapMode=="plain" or C.db.minimapMode=="openmap")
     if not on then restore(); return end
+    if state and state.fade then
+        watchClusterFade()
+        maintainDockVisibility()
+    end
+    if state and state.omm then
+        if combat() then return end
+        if applyFit(true) then
+            state.omm.failed=0
+            return
+        end
+        state.omm.failed=(state.omm.failed or 0)+1
+        if state.omm.failed<4 then return end
+        if restore() then
+            failure="OpenMap layout changed; retrying."
+            failureShort="OpenMap layout changed"
+            if (retries or 0)<MAX_RETRIES then retryTicks=3 end
+        end
+        return
+    end
     if combat() then return end
     if state then
         local reason=invalidDock()
+        if state.fade and (reason=="parent changed" or reason=="anchor changed" or reason=="cluster hidden") and safe(state.f) then
+            local f=state.f
+            local repaired=pcall(function()
+                if f:GetParent()~=holder then f:SetParent(holder) end
+                f:ClearAllPoints(); f:SetPoint("CENTER",holder,"CENTER",0,0)
+                if not f:IsShown() then f:Show() end
+            end)
+            if repaired then reason=invalidDock() end
+        end
         if reason then
             -- Login/skin initialization can move a frame after first dock.
             -- Restore then retry a bounded number of times, without styling.
@@ -538,7 +614,7 @@ function C.syncMinimapDock(enabled)
     end
     local clusterReason="MinimapCluster unavailable or does not contain Minimap"
     if f and m and childOf(m,f) then
-        if not m:IsShown() or m:GetAlpha()==0 then
+        if (not m:IsShown() and f:GetAlpha()~=0) or m:GetAlpha()==0 then
             clusterReason="Minimap hidden inside cluster"
         else
             local ok,reason=attempt(f,"MinimapCluster")

@@ -49,6 +49,50 @@ function C.createWorldMapDock(parent,art,surface)
     debug:Hide()
     slots[surface or "guide"]={box=parent,preview=art,clip=frame,debug=debug,debugText=label}
 end
+-- Hide navigation/toolbar chrome only on the small Guide viewport.
+-- Keep pins, quest areas, route lines, player arrow and map interaction.
+local function guideChrome()
+    if not state or activeSlot~=slots.guide or combat() then return end
+    local f=state.f
+    state.guideChrome=state.guideChrome or {}
+    local function hide(frame)
+        if safe(frame) and frame.IsShown and frame.Hide and frame:IsShown() then
+            local ok=pcall(frame.Hide,frame)
+            if ok then state.guideChrome[frame]=true end
+        end
+    end
+    hide(f.NavBar)
+    hide(f.WorldMapTrackingOptionsButton or _G.WorldMapTrackingOptionsButton)
+    hide(f.WorldMapTrackingPinButton or _G.WorldMapTrackingPinButton)
+    hide(f.SidePanelToggle)
+    for _,overlay in ipairs(f.overlayFrames or {}) do
+        -- Native pin-placement control is an overlay, not a data-provider pin.
+        if overlay.SetActive and overlay.ActiveTexture then hide(overlay) end
+    end
+    local border=f.BorderFrame
+    if border then
+        hide(border.CloseButton)
+        hide(border.MaximizeMinimizeFrame)
+    end
+    local om=_G.OpenMap
+    if om and type(om.GetModule)=="function" then
+        local ok,mod=pcall(om.GetModule,om,"worldmap")
+        if ok and mod and type(mod.padRoots)=="table" then
+            for i,frame in ipairs(mod.padRoots) do
+                if frame.GetParent and frame:GetParent()==f then
+                    if frame.main and frame.arrow and frame.favs then hide(frame) end
+                    if frame==_G.OpenMapMenu and i>=4 then
+                        -- Panel.lua registers toggle, tray arrow, favorites and menu together.
+                        for j=i-3,i do
+                            local button=mod.padRoots[j]
+                            if button.GetParent and button:GetParent()==f then hide(button) end
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
 local function restore()
     if not state then return true end
     if combat() or not safe(state.f) then return false end
@@ -56,6 +100,11 @@ local function restore()
     local f=old.f
     local ok=pcall(function()
         f:Hide()
+        if old.guideChrome then
+            for frame in pairs(old.guideChrome) do
+                if safe(frame) then pcall(frame.Show,frame) end
+            end
+        end
         if old.bufferChanged and f.SetIsFrameBuffer then pcall(f.SetIsFrameBuffer,f,old.buffer) end
         if old.blackout and safe(old.blackout) then old.blackout:SetShown(old.blackoutShown) end
         f:SetParent(old.parent)
@@ -349,6 +398,7 @@ function C.syncWorldMap(id,x,y,zoom,key,surface)
     if not state then return false end
     state.w,state.h=box:GetWidth(),box:GetHeight()
     local active=focus(id,x,y,zoom,key) and C.nativeWorldMapActive()
+    if active then guideChrome() end
     C.worldMapDebug()
     return active
 end

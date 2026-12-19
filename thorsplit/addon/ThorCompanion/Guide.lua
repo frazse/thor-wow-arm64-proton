@@ -378,8 +378,11 @@ function guide:layout()
     self.right:SetPoint("TOPLEFT",self.frame,"TOPLEFT",self.expanded and 0 or lw+6,0)
     self.right:SetSize(rw,360)
     self.zone:SetWidth(rw-12)
-    self.holder:SetSize(rw-8,244)
-    self.map:setSize(rw-8,244)
+    local height=self.compactMap and 286 or 244
+    self.holder:ClearAllPoints()
+    self.holder:SetPoint("TOPLEFT",4,self.compactMap and -34 or -76)
+    self.holder:SetSize(rw-8,height)
+    self.map:setSize(rw-8,height)
     self.legend:SetWidth(rw-146)
     self.expandLabel:SetText(self.expanded and "Back" or "Expand")
     self.splitButton:SetShown(not self.expanded)
@@ -558,10 +561,17 @@ function guide:refresh()
         local provider,kind=C.worldMapProvider()
         local mode=self.follow and "Player" or "Objective"
         if kind=="pad" then mode="Touch to pan" end
+        local compact=kind=="pad"
+        if self.compactMap~=compact then
+            self.compactMap=compact
+            self:layout()
+            C.syncWorldMap(id,x,y,z,key)
+        end
         for _,button in ipairs(self.mapControls) do button:SetShown(kind~="pad") end
         self.legend:SetText(provider.." • "..mode)
         return
     end
+    if self.compactMap then self.compactMap=false; self:layout() end
     for _,button in ipairs(self.mapControls) do button:Show() end
     self.map:prepare(id)
     if not self.map.manual then

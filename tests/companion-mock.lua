@@ -476,7 +476,7 @@ assert(ns.nativeMinimapActive() and Minimap.mask==newMask and MinimapCompassText
 -- A late login reanchor should get a limited retry, not permanent fallback.
 MinimapCluster:ClearAllPoints(); MinimapCluster:SetPoint("TOPRIGHT",mapParent,"TOPRIGHT",5,0)
 ns.syncMinimapDock(true)
-assert(not ns.nativeMinimapActive() and ns.minimapDockSummary():find("anchor changed",1,true))
+assert(ns.nativeMinimapActive() and MinimapCluster:GetPoint()=="CENTER")
 for i=1,3 do ns.syncMinimapDock(true) end
 assert(ns.nativeMinimapActive() and MinimapCluster:GetParent()~=mapParent)
 assert(ns.setMinimapMode("custom"))
@@ -496,6 +496,27 @@ assert(ns.minimapDockStatus():find("Native minimap docked (Minimap;",1,true))
 assert(ns.setMinimapMode("custom"))
 assert(Minimap:GetParent()==MinimapCluster and not Minimap:IsShown() and Minimap:GetAlpha()==0)
 MinimapCluster.IsProtected=nil; Minimap:Show(); Minimap:SetAlpha(1)
+-- CF opacity changes must not undock Home in either minimap mode.
+ControllerForever.Skins.minimapAlpha=function(alpha)
+    MinimapCluster:SetAlpha(alpha)
+    Minimap:SetShown(alpha>0)
+end
+assert(ns.setMinimapMode("plain")); ns.syncMinimapDock(true)
+local nativeHost=MinimapCluster:GetParent()
+inCombat=true
+ControllerForever.Skins.minimapAlpha(0)
+assert(MinimapCluster:GetAlpha()==1 and Minimap:IsShown())
+ns.syncMinimapDock(true)
+assert(ns.nativeMinimapActive() and MinimapCluster:GetParent()==nativeHost)
+inCombat=false
+MinimapCluster:SetParent(mapParent); MinimapCluster:SetPoint("TOPRIGHT",mapParent,"TOPRIGHT",10,10)
+ns.syncMinimapDock(true)
+assert(ns.nativeMinimapActive() and MinimapCluster:GetParent()==nativeHost)
+ControllerForever.Skins.minimapAlpha(.6)
+assert(MinimapCluster:GetAlpha()==1)
+assert(ns.setMinimapMode("custom"))
+assert(MinimapCluster:GetAlpha()==.6)
+MinimapCluster:SetAlpha(1)
 -- OpenMap MiniMap body owns its own renderer geometry and deliberately
 -- makes native terrain transparent. Dock the cluster and painted body.
 local omm=CreateFrame("Frame",nil,MinimapCluster)
@@ -513,6 +534,18 @@ assert(ns.nativeMinimapActive() and ns.minimapDockSummary()=="OpenMap MiniMap")
 assert(Minimap:GetAlpha()==0 and Minimap.point[2]==omm and Minimap:GetWidth()==140 and Minimap.mask==newMask)
 assert(omm.point[1]=="CENTER" and omm.point[2]==MinimapCluster:GetParent())
 assert(ns.zoomNativeMinimap(1) and ommWheel==1)
+local ommHost=MinimapCluster:GetParent()
+inCombat=true
+ControllerForever.Skins.minimapAlpha(0)
+assert(MinimapCluster:GetAlpha()==1 and Minimap:IsShown() and Minimap:GetAlpha()==0)
+ns.syncMinimapDock(true)
+assert(ns.nativeMinimapActive() and MinimapCluster:GetParent()==ommHost)
+inCombat=false
+MinimapCluster:SetParent(mapParent); MinimapCluster:SetPoint("TOPRIGHT",mapParent,"TOPRIGHT",5,0)
+omm:SetPoint("TOPLEFT",MinimapCluster,"TOPLEFT",3,-8)
+ns.syncMinimapDock(true)
+assert(ns.nativeMinimapActive() and MinimapCluster:GetParent()==ommHost and omm.point[2]==ommHost)
+ControllerForever.Skins.minimapAlpha(1)
 assert(ns.setMinimapMode("custom"))
 assert(omm.point[1]=="TOPLEFT" and omm.point[2]==MinimapCluster and Minimap:GetAlpha()==0)
 MinimapCluster.GetChildren=function() return Minimap,nativeHeader,diel end
@@ -917,9 +950,24 @@ assert(ns.nativeWorldMapActive() and visibleText("OpenMap • Player") and stitc
 local before=stitchedCalls
 tap("+"); assert(stitchedCalls==before+1)
 OpenMapAPI.Showing=function() return "pad" end
+local nav=CreateFrame("Frame",nil,WorldMapFrame); WorldMapFrame.NavBar=nav
+local toggle=CreateFrame("Button",nil,WorldMapFrame)
+local tray=CreateFrame("Button",nil,WorldMapFrame)
+local fav=CreateFrame("Frame",nil,WorldMapFrame)
+OpenMapMenu=CreateFrame("Frame","OpenMapMenu",WorldMapFrame)
+local rail=CreateFrame("Frame",nil,WorldMapFrame)
+rail.main,rail.arrow,rail.favs={}, {}, {}
+local pin=CreateFrame("Frame",nil,sc)
+OpenMap={GetModule=function(_,name) assert(name=="worldmap"); return {padRoots={toggle,tray,fav,OpenMapMenu,rail}} end}
 local past=focusCalls
 tick()
 assert(visibleText("OpenMap • Touch to pan") and not visibleText("Objective") and focusCalls==past)
+assert(not nav:IsShown() and not toggle:IsShown() and not tray:IsShown() and not fav:IsShown() and not OpenMapMenu:IsShown() and not rail:IsShown())
+assert(pin:IsShown())
+cmd("map")
+assert(nav:IsShown() and toggle:IsShown() and tray:IsShown() and fav:IsShown() and OpenMapMenu:IsShown() and rail:IsShown())
+cmd("guide")
+assert(not nav:IsShown() and not toggle:IsShown() and pin:IsShown())
 OpenMapAPI.Showing=nil
 tick()
 assert(visibleText("Objective"))
