@@ -20,6 +20,7 @@ local CONTINENT=Enum and Enum.UIMapType and Enum.UIMapType.Continent or 2
 local ZONE=Enum and Enum.UIMapType and Enum.UIMapType.Zone or 3
 local DETAIL_FROM,DETAIL_FULL=140,260 -- zone width on screen where its art fades in
 local CITY_AREA=30   -- zones smaller than this (percent^2 of continent) draw above others
+local FRAME_CROP=.07 -- base art drawn without area data (cities): edge cut off each side
 local MARGIN=48      -- screen units kept clear around player and goal
 local SPEED=3        -- higher: the view catches up faster
 local ZOOM_MAX=40    -- 1 = whole continent width in the box
@@ -415,10 +416,12 @@ end
 
 local function place(self,tex,file,layer,px,py,pw,ph,fw,fh,alpha,draw,sub,tint)
     -- clip the tile to its layer, then to the view, in the layer's pixels
+    -- layer.cx0..cx1/cy0..cy1: optional crop inside the layer
     local l,t,sx,sy=self:bounds()
-    local x0,y0=math.max(px,0,(l-layer.ox)/layer.sx),math.max(py,0,(t-layer.oy)/layer.sy)
-    local x1=math.min(px+pw,layer.w,(l+sx-layer.ox)/layer.sx)
-    local y1=math.min(py+ph,layer.h,(t+sy-layer.oy)/layer.sy)
+    local x0=math.max(px,layer.cx0 or 0,(l-layer.ox)/layer.sx)
+    local y0=math.max(py,layer.cy0 or 0,(t-layer.oy)/layer.sy)
+    local x1=math.min(px+pw,layer.cx1 or layer.w,(l+sx-layer.ox)/layer.sx)
+    local y1=math.min(py+ph,layer.cy1 or layer.h,(t+sy-layer.oy)/layer.sy)
     if x1<=x0 or y1<=y0 then tex:Hide(); return end
     if tex.file~=file then tex:SetTexture(file); tex.file=file end
     tex:SetDrawLayer(draw,sub)
@@ -485,10 +488,17 @@ function canvas:draw()
             local zb=not (zone.areas and fogColor()) and zone.base
             if zb then
                 local baseSub=city and 0 or zone==named and -7 or -8
+                -- Without area data (cities) the base art is all there is:
+                -- cut its parchment frame off.
+                local frame=layer
+                if not zone.areas then
+                    frame={ox=layer.ox,oy=layer.oy,sx=layer.sx,sy=layer.sy,w=layer.w,h=layer.h,
+                        cx0=layer.w*FRAME_CROP,cx1=layer.w*(1-FRAME_CROP),cy0=layer.h*FRAME_CROP,cy1=layer.h*(1-FRAME_CROP)}
+                end
                 for j=0,zb.rows-1 do
                     for i=0,zb.cols-1 do
                         m=m+1
-                        place(self,texture(self,zone.basePool,m),zb.files[m],layer,i*zb.tw,j*zb.th,zb.tw,zb.th,zb.tw,zb.th,alpha,"ARTWORK",baseSub)
+                        place(self,texture(self,zone.basePool,m),zb.files[m],frame,i*zb.tw,j*zb.th,zb.tw,zb.th,zb.tw,zb.th,alpha,"ARTWORK",baseSub)
                     end
                 end
             end
