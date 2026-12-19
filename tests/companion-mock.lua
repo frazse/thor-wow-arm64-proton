@@ -1014,6 +1014,61 @@ tick()
 assert(visibleText("OpenMap • Touch to pan") and not visibleText("Objective") and focusCalls==past)
 assert(not nav:IsShown() and not toggle:IsShown() and not tray:IsShown() and not fav:IsShown() and not OpenMapMenu:IsShown() and not rail:IsShown())
 assert(pin:IsShown())
+-- Only decorative native chrome is suppressed, not provider pins.
+local border=CreateFrame("Frame",nil,WorldMapFrame)
+WorldMapFrame.BorderFrame=border
+local edge=new(border)
+edge.IsObjectType=function(_,kind) return kind=="Texture" end
+border.GetRegions=function() return edge end
+-- This is OpenMap's actual camera API shape, distinct from Blizzard.
+local padCalls,view=0,nil
+local module={padRoots={toggle,tray,fav,OpenMapMenu,rail},
+    FitZoom=function() return 5 end,
+    ViewHalfExtents=function(z) return .5/z,.5/z end,
+    ShowNow=function(u,v,z) padCalls=padCalls+1; view={u,v,z} end}
+OpenMap.GetModule=function() return module end
+cmd("guide")
+assert(padCalls==0,"camera must not execute on a tab selection")
+tick(); tick()
+assert(padCalls==1 and not edge:IsShown() and pin:IsShown())
+assert(visibleText("OpenMap • Following player"))
+local start=view[1]
+playerX=.45
+tick(); tick()
+assert(padCalls==2 and view[1]>start,"Guide must track movement")
+tick(); assert(padCalls==2,"stationary player must not reset manual pan")
+-- Reopen in objective mode using the hidden control's original click
+-- handler, as the real default is objective on login.
+for _,f in ipairs(frames) do
+    if f.text=="Objective" and f.parent and f.parent.scripts.OnClick then
+        f.parent.scripts.OnClick(f.parent); break
+    end
+end
+tick(); tick()
+assert(visibleText("OpenMap • Player + goal") and math.abs(view[1]-.2525)<.00001)
+assert(math.abs(view[2]-.4)<.00001)
+local goalX,goalY=.26,.38
+assert(math.abs(view[1]-goalX)<=.5/view[3] and math.abs(view[2]-goalY)<=.5/view[3])
+local oldPadCalls=padCalls
+cmd("map")
+assert(edge:IsShown(),"restore native chrome on Map")
+playerX=.5
+tick(); tick()
+assert(padCalls==oldPadCalls,"full Map must not use Guide follow")
+playerX=.4
+cmd("guide")
+tick(); tick()
+assert(padCalls>oldPadCalls and not edge:IsShown())
+cmd("worldmap follow off")
+assert(table.remove(log):find("Guide auto-follow: off",1,true))
+oldPadCalls=padCalls
+playerX=.5; tick(); tick()
+assert(padCalls==oldPadCalls and visibleText("OpenMap • Touch to pan"))
+cmd("worldmap follow on")
+assert(table.remove(log):find("Guide auto-follow: on",1,true))
+tick(); tick()
+assert(padCalls>oldPadCalls and visibleText("OpenMap • Player + goal"))
+playerX=.4
 cmd("map")
 assert(nav:IsShown() and toggle:IsShown() and tray:IsShown() and fav:IsShown() and OpenMapMenu:IsShown() and rail:IsShown())
 cmd("guide")

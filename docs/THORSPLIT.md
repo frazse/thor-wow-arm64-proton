@@ -675,3 +675,19 @@ textures, base artwork is retained. Mouseover-only overlays are omitted.
   Do not alter action bindings or secure buttons.
 - If touch still fails, /thorcompanion worldmap custom and /thorcompanion
   home distinguish the live world map from the native bottom input path.
+
+### 0.5 alpha.22 — Guide follow and map border artwork
+
+- Guide's OpenMap controller view now follows the player's position and
+  fits the active Polestar objective and player together when both can be
+  projected into OpenMap's stitched coordinates. If the goal is unknown,
+  follow the player instead. Update the camera when the player moves or
+  the objective changes rather than constantly resetting stationary pans.
+- Use OpenMap's own camera methods on the next regular update, not in a
+  touch handler or on the hidden Blizzard canvas. Leave the full Map tab's
+  camera and all map input handlers unchanged. Disable Guide auto-follow
+  with `/thorcompanion worldmap follow off`, enable with `... follow on`.
+- Hide decorative Blizzard world-map title/border textures in Guide only
+  (including the likely source of the horizontal separator). Restore the
+  artwork when undocking or switching to the full Map tab; no pin or
+  route provider changes.

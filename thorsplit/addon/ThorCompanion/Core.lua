@@ -275,6 +275,7 @@ end)
 -- Keep expensive guide/route reads at 2 Hz; player position and facing
 -- alone run up to 30 Hz on the visible map. No extra work on other tabs.
 events:SetScript("OnUpdate",function(_,dt)
+    if C.worldMapCameraTick then C.worldMapCameraTick() end
     elapsed=elapsed+dt
     liveElapsed=liveElapsed+dt
     if elapsed<.5 then
@@ -312,6 +313,16 @@ SlashCmdList.THORCOMPANION=function(arg)
     elseif cmd=="worldmap" and C.setWorldMapMode then
         local mode=(arg or ""):lower():match("^%s*%S+%s+(%S+)")
         if not mode or mode=="status" then say(C.worldMapDockStatus() or "Custom map active."); return end
+        if mode=="follow" then
+            local value=(arg or ""):lower():match("^%s*%S+%s+%S+%s+(%S+)")
+            if value=="on" or value=="off" then
+                db.worldMapFollow=value=="on"
+                if C.invalidateWorldMapCamera then C.invalidateWorldMapCamera() end
+                dirty=true; sync()
+            end
+            say("Guide auto-follow: "..(db.worldMapFollow==false and "off" or "on"))
+            return
+        end
         if mode=="debug" then
             db.worldMapDebug=not db.worldMapDebug
             if C.worldMapDebug then C.worldMapDebug() end

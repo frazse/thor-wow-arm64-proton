@@ -3,6 +3,7 @@
 local _, C = ...
 local box,preview,clip,state,failure,activeSlot
 local slots={}
+local pendingCamera
 local OWNER="ThorCompanion"
 local MAX_REPAIRS=4
 local function combat() return InCombatLockdown and InCombatLockdown() end
@@ -73,6 +74,34 @@ local function guideChrome()
     if border then
         hide(border.CloseButton)
         hide(border.MaximizeMinimizeFrame)
+        -- The title/border artwork is separate from the navigation buttons.
+        -- On a centered, cropped canvas its lower title edge can cross the map.
+        -- Hide only decorative regions of these known chrome containers.
+        local function art(frame)
+            if frame and frame.GetRegions then
+                for _,region in ipairs({frame:GetRegions()}) do
+                    if region.IsObjectType and region:IsObjectType("Texture") then hide(region) end
+                end
+            end
+        end
+        art(border); art(border.NineSlice); art(border.TitleContainer)
+        if border.NineSlice then
+            hide(border.NineSlice.TopEdge)
+            hide(border.NineSlice.BottomEdge)
+        end
+    end
+    -- Some client skins put the separator directly on the outer map.
+    -- Match a wide, thin TOP-anchored texture, never search the pin canvas.
+    if f.GetRegions then
+        for _,region in ipairs({f:GetRegions()}) do
+            if region.IsObjectType and region:IsObjectType("Texture") and region.GetPoint then
+                local point,relative=region:GetPoint()
+                local w,h=C.number(region:GetWidth()),C.number(region:GetHeight())
+                if w and h and w>=f:GetWidth()*.75 and h>0 and h<=12
+                    and type(point)=="string" and point:find("TOP",1,true)
+                    and (relative==f or relative==border or relative==f.NavBar) then hide(region) end
+            end
+        end
     end
     local om=_G.OpenMap
     if om and type(om.GetModule)=="function" then
@@ -97,6 +126,7 @@ local function restore()
     if not state then return true end
     if combat() or not safe(state.f) then return false end
     local old=state
+    pendingCamera=nil
     local f=old.f
     local ok=pcall(function()
         f:Hide()
@@ -243,7 +273,7 @@ local function fit()
             local ok=pcall(s.OnCanvasSizeChanged,s)
             if not ok then return false,"native zoom refit failed" end
         end
-        state.key=nil
+        state.key=nil; state.cameraKey=nil
     end
     state.w,state.h=vw,vh
     return true,changed
@@ -314,6 +344,67 @@ function C.worldMapProvider()
     local kind=openMapKind()
     return kind and "OpenMap" or "Native",kind
 end
+local function padModule()
+    local om=_G.OpenMap
+    if om and type(om.GetModule)=="function" then
+        local ok,mod=pcall(om.GetModule,om,"worldmap")
+        if ok and mod and type(mod.ShowNow)=="function" and type(mod.FitZoom)=="function"
+            and type(mod.ViewHalfExtents)=="function" then return mod end
+    end
+end
+-- The controller view has its own world coordinates and camera. Never pan
+-- the hidden Blizzard canvas or modify OpenMap's input scripts.
+local function guideCamera(tracking)
+    local api,mod=_G.OpenMapAPI,padModule()
+    if not mod or not api or not api.WorldFromMap then return end
+    local function world(id,x,y)
+        if not (id and x and y) then return end
+        local u,v=api.WorldFromMap(id,x/100,y/100)
+        return C.number(u),C.number(v)
+    end
+    local pu,pv=world(tracking.playerMap,tracking.px,tracking.py)
+    local tu,tv=world(tracking.targetMap,tracking.tx,tracking.ty)
+    local id=pu and pv and tracking.playerMap or tu and tv and tracking.targetMap
+    if not id then return end
+    local fit=C.number(mod.FitZoom(id))
+    if not fit or fit<=0 then return end
+    local z=fit*2.5
+    local u,v=pu or tu,pv or tv
+    local mode=pu and pv and "Following player" or "Objective"
+    if pu and pv and tu and tv then
+        local hu,hv=mod.ViewHalfExtents(1)
+        hu,hv=C.number(hu),C.number(hv)
+        if not hu or not hv or hu<=0 or hv<=0 then return end
+        local dx,dy=math.abs(pu-tu),math.abs(pv-tv)
+        -- Both endpoints stay within 80% of the visible width/height.
+        z=math.min(z,dx>0 and 1.6*hu/dx or z,dy>0 and 1.6*hv/dy or z)
+        u,v=(pu+tu)/2,(pv+tv)/2
+        mode="Player + goal"
+    end
+    mod.ShowNow(u,v,math.max(1,z))
+    return mode
+end
+function C.worldMapCameraMode()
+    return state and state.cameraMode
+end
+function C.invalidateWorldMapCamera()
+    pendingCamera=nil
+    if state then state.cameraKey=nil; state.cameraMode=nil end
+end
+function C.worldMapCameraTick()
+    local request=pendingCamera
+    if not request then return end
+    if state~=request.owner or activeSlot~=slots.guide or combat()
+        or not C.nativeWorldMapActive() or C.db.worldMapFollow==false or openMapKind()~="pad" then
+        pendingCamera=nil; return
+    end
+    -- Let a finger/mouse drag finish before applying a queued camera move.
+    if IsMouseButtonDown and IsMouseButtonDown("LeftButton") then return end
+    pendingCamera=nil
+    local ok,mode=pcall(guideCamera,request.tracking)
+    state.cameraMode=ok and mode or nil
+    if state.cameraMode then state.cameraKey=request.key end
+end
 local function focus(id,x,y,zoom,key)
     local f=state.f
     local kind=openMapKind()
@@ -351,7 +442,7 @@ local function focus(id,x,y,zoom,key)
     restore()
     return false
 end
-function C.syncWorldMap(id,x,y,zoom,key,surface)
+function C.syncWorldMap(id,x,y,zoom,key,surface,tracking)
     local slot=slots[surface or "guide"]
     if not slot then return false end
     if slot~=activeSlot then
@@ -398,7 +489,19 @@ function C.syncWorldMap(id,x,y,zoom,key,surface)
     if not state then return false end
     state.w,state.h=box:GetWidth(),box:GetHeight()
     local active=focus(id,x,y,zoom,key) and C.nativeWorldMapActive()
-    if active then guideChrome() end
+    if active then
+        pcall(guideChrome)
+        if activeSlot==slots.guide and tracking and C.db.worldMapFollow~=false and openMapKind()=="pad" then
+            local cameraKey=key..":"..tostring(tracking.playerMap)..":"..
+                tostring(tracking.px and math.floor(tracking.px*4))..":"..
+                tostring(tracking.py and math.floor(tracking.py*4))
+            if state.cameraKey~=cameraKey then
+                pendingCamera={owner=state,key=cameraKey,tracking=tracking}
+            end
+        else
+            C.invalidateWorldMapCamera()
+        end
+    end
     C.worldMapDebug()
     return active
 end

@@ -557,15 +557,18 @@ function guide:refresh()
     local key=table.concat({tostring(id),tostring(idx),self.follow and "player" or "objective",
         tostring(self.lastGuide),tostring(self.focusRevision or 0),self.follow and "" or tostring(tx),
         self.follow and "" or tostring(ty)},":")
-    if C.syncWorldMap(id,x,y,z,key) then
+    local playerX,playerY=C.playerPosition(playerMap)
+    local tracking={playerMap=playerMap,px=playerX,py=playerY,
+        targetMap=not self.follow and inside(tx,ty) and id or nil,tx=tx,ty=ty}
+    if C.syncWorldMap(id,x,y,z,key,"guide",tracking) then
         local provider,kind=C.worldMapProvider()
         local mode=self.follow and "Player" or "Objective"
-        if kind=="pad" then mode="Touch to pan" end
+        if kind=="pad" then mode=C.worldMapCameraMode() or "Touch to pan" end
         local compact=kind=="pad"
         if self.compactMap~=compact then
             self.compactMap=compact
             self:layout()
-            C.syncWorldMap(id,x,y,z,key)
+            C.syncWorldMap(id,x,y,z,key,"guide",tracking)
         end
         for _,button in ipairs(self.mapControls) do button:SetShown(kind~="pad") end
         self.legend:SetText(provider.." • "..mode)
