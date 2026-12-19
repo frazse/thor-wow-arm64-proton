@@ -640,14 +640,14 @@ function guide:refresh()
     self.step:SetText(idx and ("Step "..C.text(step,"?").." / "..C.text(count,"?")) or "Open Polestar to select a guide")
     for _,b in ipairs(self.stepButtons) do b:SetShown(view~=nil) end
     local goals={}
-    -- The step's instructions (Polestar's step note, its "author's tip")
-    -- come first, as an instruction row.
-    local note=view and C.text(view.note)
-    if note and note~="" then goals[1]={status="note",text=note} end
     for _,goal in ipairs(view and view.goals or {}) do
         if not goal.folded and goal.status~="na" then goals[#goals+1]=goal end
         if #goals>=96 then break end
     end
+    -- The step's instructions (Polestar's step note, its "author's tip")
+    -- go below the goals, as Polestar's guide frame shows them.
+    local note=view and C.text(view.note)
+    if note and note~="" then goals[#goals+1]={status="note",text=note} end
     local lw=splits[self.splitIndex]
     local height=0
     for i,goal in ipairs(goals) do
@@ -662,7 +662,7 @@ function guide:refresh()
         local message=prefix..limit(goal.text or goal.t)..(goal.countText and ("  "..C.text(goal.countText)) or "")
         -- A goal's own note (Polestar's goal.note), on the next line.
         local extra=not info and C.text(goal.note) or ""
-        if extra~="" then message=message.."\n|cff9fc7e6"..limit(extra).."|r" end
+        if extra~="" then message=message.."\n|cffc2b9a9"..limit(extra).."|r" end
         r[2]:SetText(message)
         local measured=r[2].GetStringHeight and r[2]:GetStringHeight()
         local rh=math.max(36,(measured and measured>0 and measured or 18)+12)
@@ -670,9 +670,12 @@ function guide:refresh()
         r[1]:SetPoint("TOPLEFT",self.content,"TOPLEFT",0,-height)
         r[1]:SetSize(lw-12,rh)
         height=height+rh+4
-        if info then r[2]:SetTextColor(.62,.78,.9)
+        -- Instructions: a size smaller, in Polestar's dim text colour.
+        r[2]:SetFont(STANDARD_TEXT_FONT,info and 13 or 16,"")
+        if info then r[2]:SetTextColor(.76,.73,.66)
         else r[2]:SetTextColor(goal.status=="done" and .55 or .92,goal.status=="done" and .8 or .94,.82) end
-        r[3]:SetColorTexture(current and .15 or .095,current and .22 or .105,current and .26 or .12,1)
+        if info then r[3]:SetColorTexture(.07,.075,.085,1)
+        else r[3]:SetColorTexture(current and .15 or .095,current and .22 or .105,current and .26 or .12,1) end
     end
     for i=#goals+1,#self.rows do self.rows[i][1]:Hide(); self.rows[i][1].goal=nil end
     local total=math.max(LIST_H,height)
