@@ -235,7 +235,7 @@ local function skills()
         end
     end
     if #rows==0 then rows[1]={name="This client gives no skill list to addons.",value=""} end
-    if not GetNumSkillLines and #rows>0 then rows[#rows+1]={name="Weapon skills: not given to addons by this client",value=""} end
+    if n==0 then rows[#rows+1]={name="(skill list: "..(GetNumSkillLines and "0 lines" or "missing")..")",value=""} end
     return rows
 end
 

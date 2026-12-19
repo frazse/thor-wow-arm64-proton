@@ -221,6 +221,15 @@ end
 -- shoulders, or a layer action over the game's own button). A button with
 -- only a game binding command (Auto Run) on its plain layer gets that
 -- command bound straight.
+-- pad-mod: a trigger held, from the emulated modifiers (trig-m) or the
+-- controller (trig-p); Start / Select / sticks / LB / RB follow it.
+local SETTRIG=[[
+local held=(self:GetAttribute("trig-m") or self:GetAttribute("trig-p")) and "1" or "0"
+if self:GetAttribute("pad-mod")~=held then
+    self:SetAttribute("pad-mod",held)
+    self:RunAttribute("resolve")
+end
+]]
 local RESOLVE=[[
 local st=self:GetAttribute("pad-state") or "N:none"
 local form=self:GetAttribute("pad-form") or "none"
@@ -349,9 +358,8 @@ if slot then
 end
 if layer~="bare" and self:GetAttribute("shoulder") then return false end
 if layer=="bare" and self:GetAttribute("menukey") and owner:GetAttribute("pad-mod")=="1" and held then
-    owner:SetAttribute("trig-l",nil); owner:SetAttribute("trig-r",nil)
-    owner:SetAttribute("pad-mod","0")
-    owner:RunAttribute("resolve")
+    owner:SetAttribute("trig-p",nil); owner:SetAttribute("trig-m",nil)
+    owner:RunAttribute("settrig")
 end
 local nat=self:GetAttribute("native:"..layer) or self:GetAttribute("native")
 if nat then
@@ -381,7 +389,8 @@ local function ensureHeader()
     header:SetAttribute("resolve",RESOLVE)
     header:SetAttribute("_onstate-pad",[[self:SetAttribute("pad-state",newstate) self:RunAttribute("resolve")]])
     header:SetAttribute("_onstate-padform",[[self:SetAttribute("pad-form",newstate) self:RunAttribute("resolve")]])
-    header:SetAttribute("_onstate-padmod",[[self:SetAttribute("pad-mod",newstate) self:RunAttribute("resolve")]])
+    header:SetAttribute("settrig",SETTRIG)
+    header:SetAttribute("_onstate-padmodkey",[[self:SetAttribute("trig-m",newstate=="1" and 1 or nil) self:RunAttribute("settrig")]])
     return header
 end
 P.header=function() return header end
@@ -610,6 +619,10 @@ function P.apply()
             -- the game's own binding for the key (none: it handles the key itself)
             local own=GetBindingAction and GetBindingAction(P.KEYS[key],false)
             if own and own:match("^CLICK ThorPad_") then own=nil end
+            if (not own or own=="") and (key=="ST" or key=="SE") then
+                local ib=inputButton(P.KEYS[key])
+                own=ib and ("CLICK "..ib..":LeftButton") or nil
+            end
             b:SetAttribute("nativebind",(own and own~="") and own or nil)
             -- the game's own button per layer, and a press of it
             local gi=idx[key]
@@ -681,6 +694,7 @@ function P.apply()
     fparts[#fparts+1]="none"
     RegisterStateDriver(h,"padform",table.concat(fparts,";"))
     h:SetAttribute("pad-mod","0")
+    RegisterStateDriver(h,"padmodkey","[mod:shift][mod:ctrl][mod:alt] 1; 0")
     h:Execute([[self:RunAttribute("resolve")]])
     P.applied={count=count,mods=mods,forms=forms,lt=li,rt=ri,lb=lbi,rb=rbi}
     if C.refresh then C.refresh() end
@@ -867,15 +881,21 @@ ev:RegisterEvent("CVAR_UPDATE")
 -- sticks and LB / RB at our buttons straight away, before the next key
 -- arrives; both up hands them back. The game makes these buttons a while
 -- after login, so this is tried until both are there.
+-- A trigger the game treats as Shift / Ctrl / Alt never clicks its own
+-- button: it is followed through that modifier (the padmodkey driver).
+-- The other is read from the controller itself whenever its button is
+-- clicked (down or up), so a missed release can't leave it marked held.
 local TRIGWATCH=[[
-local n=self:GetName() or ""
-if n:find("LTRIGGER") then owner:SetAttribute("trig-l",down and 1 or nil)
-else owner:SetAttribute("trig-r",down and 1 or nil) end
-local held=(owner:GetAttribute("trig-l") or owner:GetAttribute("trig-r")) and "1" or "0"
-if owner:GetAttribute("pad-mod")~=held then
-    owner:SetAttribute("pad-mod",held)
-    owner:RunAttribute("resolve")
+local pad=GetGamePadState and GetGamePadState()
+local b=pad and pad.buttons
+local li,ri=owner:GetAttribute("ltidx"),owner:GetAttribute("rtidx")
+local held=b and ((li and b[li]) or (ri and b[ri]))
+if not b then
+    local n=self:GetName() or ""
+    held=down
 end
+owner:SetAttribute("trig-p",held and 1 or nil)
+owner:RunAttribute("settrig")
 ]]
 local watched={}
 function P.watchTriggers()
@@ -910,9 +930,9 @@ trig:SetScript("OnUpdate",function(_,dt)
     local want=held and "1" or "0"
     if h and h:GetAttribute("pad-mod")~=want then
         trigHeld=held
-        h:SetAttribute("trig-l",nil); h:SetAttribute("trig-r",nil)
-        h:SetAttribute("pad-mod",want)
-        h:Execute([[self:RunAttribute("resolve")]])
+        h:SetAttribute("trig-p",held and 1 or nil)
+        h:SetAttribute("trig-m",nil)
+        h:Execute([[self:RunAttribute("settrig")]])
     end
 end)
 ev:SetScript("OnEvent",function(_,event,arg)
