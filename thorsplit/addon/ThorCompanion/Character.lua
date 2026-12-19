@@ -86,9 +86,38 @@ local function tipLines(bag,slot)
     scan:Hide()
     return out
 end
+-- The proficiency each armour / weapon type needs: its spell, known or
+-- not (by class and subclass ID, so it doesn't depend on the language).
+local PROF={
+    [4]={[1]=9078,[2]=9077,[3]=8737,[4]=750,[6]=9116},
+    [2]={[0]=196,[1]=197,[2]=264,[3]=266,[4]=198,[5]=199,[6]=200,[7]=201,[8]=202,[10]=227,[13]=15590,[15]=1180,[16]=2567,[18]=5011,[19]=5009},
+}
+function C.hasProficiency(classID,subclassID)
+    local id=PROF[classID or -1] and PROF[classID][subclassID or -1]
+    if not id then return true end
+    if IsPlayerSpell then return IsPlayerSpell(id) and true or false end
+    if IsSpellKnown then return IsSpellKnown(id) and true or false end
+    return true
+end
+local function itemClass(bag,slot)
+    local info=C_Container and C_Container.GetContainerItemInfo(bag,slot)
+    local id=info and info.itemID
+    if not id then return end
+    local instant=(C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+    local _,_,_,_,_,classID,subclassID=instant(id)
+    local full=(C_Item and C_Item.GetItemInfo) or GetItemInfo
+    local _,_,_,_,minLevel=full(id)
+    return classID,subclassID,C.number(minLevel) or 0
+end
 function C.bagItemUsable(bag,slot,sub)
+    -- the type's proficiency and the level first (always readable)
+    local okC,classID,subclassID,minLevel=pcall(itemClass,bag,slot)
+    if okC and classID then
+        if not C.hasProficiency(classID,subclassID) then return false,true end
+        if minLevel>(UnitLevel("player") or 1) then return false,false end
+    end
     local lines=tipLines(bag,slot)
-    if not lines then return nil end
+    if not lines then return (okC and classID) and true or nil end
     local usable,typeRed,levelRed=true,false,false
     local want=sub and sub:lower() or nil
     for _,l in ipairs(lines) do
