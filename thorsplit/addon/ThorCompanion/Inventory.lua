@@ -640,7 +640,18 @@ function inv:refresh()
     local o=self.selected
     self.itemName:SetText(o and (o.name or "Empty slot") or "Select an item")
     self.itemName:SetTextColor(color(o and o.quality or 1))
-    self.itemTag:SetText(o and (detail(o)..(o.needed and " - Needed" or "")) or "")
+    -- gear: slot · armour / weapon type · item level
+    local tagText=o and (detail(o)..(o.needed and " - Needed" or "")) or ""
+    if o and o.occupied and category(o)==2 then
+        local slotName=o.equip and o.equip~="" and _G[o.equip] or nil
+        local parts={}
+        if slotName and slotName~="" then parts[#parts+1]=slotName end
+        if o.sub and o.sub~="" then parts[#parts+1]=o.sub end
+        local il=C.itemLevel and o.link and C.itemLevel(o.link)
+        if il and il>0 then parts[#parts+1]="ilvl "..il end
+        if #parts>0 then tagText=table.concat(parts,"  ·  ") end
+    end
+    self.itemTag:SetText(tagText)
     local tr,tg,tb=unpack(tagColors[o and category(o) or 7])
     self.itemTag:SetTextColor(tr,tg,tb)
     local cmp=o and category(o)==2 and compare(o)

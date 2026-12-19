@@ -1225,6 +1225,29 @@ function P.command(rest)
         local last
         local f=CreateFrame("Frame")
         local t=0
+        -- who switches the game's bar to its targeting bars, and who starts
+        -- its target picking (read-only hooks, once)
+        local unit=_G.GamepadMainActionBarFrame and _G.GamepadMainActionBarFrame.PageUnit
+        local logic=_G.GamepadTargetLogic
+        if not P.barHooked then
+            P.barHooked=true
+            local function where()
+                local st=debugstack and debugstack(3,8,0) or ""
+                return (st:gsub("Interface/AddOns/",""):gsub("\n"," < "):sub(1,400))
+            end
+            if unit and unit.SetActiveActionBar then
+                hooksecurefunc(unit,"SetActiveActionBar",function(_,bar)
+                    if logLines then say(string.format("%.1f BAR -> %s  by %s",t,tostring(bar and bar.GetName and bar:GetName() or bar),where())) end
+                end)
+            end
+            if type(logic)=="table" then
+                for _,m in ipairs({"BeginTargeting","EndTargeting"}) do
+                    if logic[m] then hooksecurefunc(logic,m,function(_,a)
+                        if logLines then say(string.format("%.1f %s(%s)  by %s",t,m,tostring(a),where())) end
+                    end) end
+                end
+            end
+        end
         say("Hold LT, RT, LB, RB and press Start for 15 s...")
         f:SetScript("OnUpdate",function(_,dt)
             t=t+dt
