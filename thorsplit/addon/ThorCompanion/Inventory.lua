@@ -417,7 +417,17 @@ function inv:build(frame)
     local alab=C.label(act,16); alab:SetPoint("CENTER"); alab:SetJustifyH("CENTER")
     act:SetScript("OnEnter",function() abg:SetColorTexture(.17,.38,.28,1) end)
     act:SetScript("OnLeave",function() abg:SetColorTexture(.12,.27,.2,1) end)
-    act:HookScript("OnClick",function() C.refresh() end)
+    act:HookScript("OnClick",function()
+        -- a vendor, bank, mail, trade or auction window: the click hands the
+        -- item to it (the game's container use, from this tap)
+        local s=self.actSlot
+        if self.actCtx and s and not combat() then
+            local use=C_Container.UseContainerItem or UseContainerItem
+            local ok=use and pcall(use,s[1],s[2])
+            if not ok then notice(self,"The game didn't take that.") end
+        end
+        C.refresh()
+    end)
     self.act,self.actLabel=act,alab
     self.junk,self.junkLabel=control(detail,"Sell junk",197,36,8,-306,function() self:sellJunk() end)
 end
@@ -576,8 +586,11 @@ function inv:updateAction(o)
         return
     end
     local key=item and (o.bag.." "..o.slot) or nil
+    -- (with a window open the click itself moves the item: see build)
+    self.actCtx=ctx
+    self.actSlot=item and {o.bag,o.slot} or nil
     if key~=self.actKey or verb~=self.actVerb then
-        self.act:SetAttribute("type",key and "item" or nil)
+        self.act:SetAttribute("type",(key and not ctx) and "item" or nil)
         self.act:SetAttribute("item",key)
         self.actKey,self.actVerb=key,verb
     end
@@ -597,11 +610,19 @@ function inv:sellJunk()
     end
     if #list==0 then return notice(self,"No junk to sell.") end
     local use=api.UseContainerItem or UseContainerItem
-    for i,s in ipairs(list) do
-        C_Timer.After((i-1)*.2,function()
-            if self:context()=="merchant" and not combat() then pcall(use,s[1],s[2]) end
-        end)
+    local sold=0
+    for _,s in ipairs(list) do
+        if pcall(use,s[1],s[2]) then sold=sold+1 end
     end
-    notice(self,"Selling "..#list.." junk item"..(#list==1 and "" or "s").."...")
+    notice(self,sold>0 and ("Sold "..sold.." junk item"..(sold==1 and "" or "s")..".") or "The vendor didn't take them.")
 end
 C.register("bags","Bags",inv)
+local opener=CreateFrame("Frame")
+for _,e in ipairs({"MERCHANT_SHOW","BANKFRAME_OPENED","MAIL_SHOW","TRADE_SHOW","AUCTION_HOUSE_SHOW"}) do pcall(opener.RegisterEvent,opener,e) end
+opener:SetScript("OnEvent",function()
+    if C.db and C.db.gameBags=="show" then return end
+    C_Timer.After(0,function()
+        if CloseAllBags then pcall(CloseAllBags) end
+        if C.selectPage then pcall(C.selectPage,"bags",true) end
+    end)
+end)

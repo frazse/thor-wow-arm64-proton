@@ -121,6 +121,10 @@ local function stats()
     for i,name in ipairs({"Strength","Agility","Stamina","Intellect","Spirit"}) do
         local _,eff=try(UnitStat,"player",i); add(name,int(eff))
     end
+    if GetUnitSpeed then
+        local _,run=try(GetUnitSpeed,"player")
+        if num(run) and run>0 then add("Movement speed",string.format("%d%%",run/7*100+.5)) end
+    end
     head("Defence")
     add("Health",int(UnitHealthMax("player")))
     local _,armor=try(UnitArmor,"player"); add("Armor",int(armor))
@@ -157,6 +161,22 @@ local STANDING={"Hated","Hostile","Unfriendly","Neutral","Friendly","Honored","R
 local STANDCOLOR={{.8,.13,.13},{.8,.25,0},{.75,.27,0},{.9,.7,0},{0,.6,.1},{0,.6,.1},{0,.6,.1},{0,.6,.1}}
 local function reputations()
     local rows={}
+    local R=C_Reputation
+    if R and R.GetNumFactions and R.GetFactionDataByIndex then
+        for i=1,(try(R.GetNumFactions) or 0) do
+            local d=try(R.GetFactionDataByIndex,i)
+            if d and d.name then
+                if d.isHeader and not d.isHeaderWithRep then rows[#rows+1]={name=txt(d.name),head=true}
+                else
+                    local lo,hi,v=num(d.currentReactionThreshold) or 0,num(d.nextReactionThreshold) or 1,num(d.currentStanding) or 0
+                    local st=num(d.reaction) or 4
+                    rows[#rows+1]={name=txt(d.name),value=(STANDING[st] or "")..string.format("  %d / %d",v-lo,math.max(0,hi-lo)),
+                        bar=(hi>lo) and (v-lo)/(hi-lo) or 1,color=STANDCOLOR[st]}
+                end
+            end
+        end
+        if #rows>0 then return rows end
+    end
     local n=try(GetNumFactions) or 0
     for i=1,n do
         local name,_,standing,low,high,value,_,_,isHeader,_,hasRep=try(GetFactionInfo,i)
@@ -184,6 +204,18 @@ local function skills()
             end
         end
     end
+    if #rows==0 and GetProfessions and GetProfessionInfo then
+        local list={try(GetProfessions)}
+        if next(list) then rows[#rows+1]={name="Professions",head=true} end
+        for _,index in pairs(list) do
+            local name,icon,rank,max=try(GetProfessionInfo,index)
+            if name then
+                local r,m=num(rank) or 0,num(max) or 0
+                rows[#rows+1]={name=txt(name),icon=icon,value=m>0 and string.format("%d / %d",r,m) or tostring(r),bar=m>0 and r/m or nil,color={.27,.53,.8}}
+            end
+        end
+    end
+    if #rows==0 then rows[1]={name="This client gives no skill list to addons.",value=""} end
     return rows
 end
 
