@@ -212,31 +212,55 @@ local function native(combo,key)
 end
 -- The game's own action on a key and layer: what its controller bar
 -- button there holds now (the game pages it for the form and layer).
--- What a game button shows itself (its icon), for actions that aren't a
--- slot (Jump, Interact...).
-local function shownIcon(btn)
-    if not btn then return end
-    local name=btn.GetName and btn:GetName()
-    for _,t in ipairs({btn.icon,btn.Icon,name and _G[name.."Icon"]}) do
-        if type(t)=="table" and t.GetTexture then
-            local ok,tex=pcall(t.GetTexture,t)
-            local shown=not t.IsShown or t:IsShown()
-            if ok and tex and shown then return tex end
-        end
+-- What the game's own button draws right now (the native controller UI's
+-- art: the context icon on X - interact, attack, wand -, Jump on A...):
+-- the visible picture among its regions and its children's, leaving out
+-- borders, highlights and masks.
+local SKIP={"border","highlight","pushed","flash","normal","mask","shadow","glow","ring","background","checked","cooldown","bling","edge","hotkey","frame"}
+local LAYERRANK={ARTWORK=1,OVERLAY=2,BORDER=3,BACKGROUND=4}
+local function skipped(r)
+    local n=((r.GetDebugName and r:GetDebugName()) or (r.GetName and r:GetName()) or ""):lower()..(r.GetParentKey and (r:GetParentKey() or ""):lower() or "")
+    for _,w in ipairs(SKIP) do if n:find(w,1,true) then return true end end
+    if r.GetAtlas then
+        local a=(r:GetAtlas() or ""):lower()
+        for _,w in ipairs(SKIP) do if a:find(w,1,true) then return true end end
     end
 end
+local function artOf(r)
+    if not (r.IsObjectType and r:IsObjectType("Texture")) or not r:IsShown() then return end
+    if r.GetAlpha and r:GetAlpha()<.05 then return end
+    if skipped(r) then return end
+    local atlas=r.GetAtlas and r:GetAtlas()
+    local tex=r.GetTexture and r:GetTexture()
+    if (atlas and atlas~="") or (tex and tex~="") then
+        local rank=LAYERRANK[(r:GetDrawLayer())] or 5
+        return {atlas=atlas~="" and atlas or nil,file=tex,rank=rank,coords={r:GetTexCoord()}}
+    end
+end
+function P_mirror(btn)
+    if not btn then return end
+    local best
+    local function look(f,depth)
+        for _,r in ipairs({f:GetRegions()}) do
+            local a=artOf(r)
+            if a and (not best or a.rank<best.rank) then best=a end
+        end
+        if depth<2 and f.GetChildren then
+            for _,c in ipairs({f:GetChildren()}) do if c:IsShown() then look(c,depth+1) end end
+        end
+    end
+    pcall(look,btn,0)
+    return best
+end
+local mirror=P_mirror
+P_mirror=nil
+C.padMirror=mirror
+local FACENAME={A="Jump",B="Back",X="Interact",Y="Inspect"}
 -- the game's own keys that aren't on its bar
 local GAMEKEY={
     ST={"Start menu","Interface/Icons/INV_Misc_Gear_01"},
     SE={"Select","Interface/Icons/INV_Misc_GroupNeedMore"},
-    L3={"L3","Interface/Icons/Ability_Rogue_Sprint"},
-    R3={"R3","Interface/Icons/Ability_Hunter_SniperShot"},
-    LB={"Target friend","Interface/Icons/Spell_Holy_PrayerOfHealing"},
-    RB={"Target enemy","Interface/Icons/Ability_Hunter_MarkedForDeath"},
 }
-local FACENAME={A="Jump",B="Back",X="Interact",Y="Inspect"}
-local FACEICON={A="Interface/Icons/Ability_Rogue_Sprint",B="Interface/Icons/Spell_ChargeNegative",
-    X="Interface/Icons/INV_Misc_Bag_08",Y="Interface/Icons/INV_Misc_Spyglass_02"}
 local function gameAction(key,layer)
     local P=C.pad
     local i=P and P.keyIndex and P.keyIndex()[key]
@@ -245,10 +269,8 @@ local function gameAction(key,layer)
     local slot=btn and P.slotOf(btn)
     local tex=slot and GetActionTexture and GetActionTexture(slot)
     if not tex then
-        local icon=shownIcon(btn)
-        if icon then return {native=true,icon=icon,name=layer=="bare" and FACENAME[key] or ""} end
-        -- plain A / B / X / Y: the game's own Jump / Back / Interact / Inspect
-        if layer=="bare" and FACENAME[key] then return {native=true,icon=FACEICON[key],name=FACENAME[key]} end
+        local art=mirror(btn)
+        if art then return {native=true,art=art,name=layer=="bare" and FACENAME[key] or ""} end
         local g=GAMEKEY[key]
         if g and layer=="bare" and not btn then return {native=true,icon=g[2],name=g[1]} end
         return
@@ -262,10 +284,19 @@ end
 local function fill(s,a,combo,key,layer)
     s.hp:Hide()
     s.f:SetAlpha(1)
-    if not a then a=gameAction(key,layer) or native(combo,key) end
+    if a==false then a=nil elseif not a then a=gameAction(key,layer) or native(combo,key) end
     if a and a.native then
         s.icon:SetDesaturated(false)
-        s.icon:SetTexture(a.icon)
+        if a.art and a.art.atlas then
+            s.icon:SetAtlas(a.art.atlas)
+        elseif a.art then
+            s.icon:SetTexture(a.art.file)
+            local c=a.art.coords
+            if c and #c==8 then s.icon:SetTexCoord(unpack(c)) end
+        else
+            s.icon:SetTexture(a.icon)
+            s.icon:SetTexCoord(0,1,0,1)
+        end
         s.name:SetTextColor(.7,.74,.78)
         s.name:SetText(a.name or "")
         if s.text then s.text:SetText(a.name or "") end
@@ -306,6 +337,7 @@ local function fill(s,a,combo,key,layer)
     end
     s.icon:SetDesaturated(false)
     s.icon:SetTexture(iconOf(a))
+    s.icon:SetTexCoord(0,1,0,1)
     s.name:SetTextColor(.92,.94,.82)
     s.name:SetText(titleOf(a))
     if s.text then s.text:SetText(titleOf(a)) end
@@ -324,19 +356,34 @@ function view:update(force)
     local cond=P.condition(p)
     local form=P.currentForm()
     local sig=layer..hold..cond..form
+    -- the game's own face art changes with what's in front of you
+    local bars=P.gameButtons and P.gameButtons()
+    for _,k in ipairs({"A","B","X","Y"}) do
+        local i=P.keyIndex()[k]
+        local art=bars and bars[layer] and i and mirror(bars[layer][i])
+        sig=sig..(art and tostring(art.atlas or art.file) or "-")
+    end
     if not force and sig==self.sig then return end
     self.sig=sig
     for key,s in pairs(self.slots) do
         -- shoulders show their own bare action while a hold set is up
         local l=layer
-        local a=P.resolve(p,key,l,cond,form,hold~="" and hold or nil)
-        local slot=not a and form~="none" and P.bleed and P.bleed[form] and P.bleed[form][key] and P.bleed[form][key][l]
+        local a
+        if hold~="" then
+            -- holding LB / RB: only that hold set
+            local h=P.get(p,P.HOLD[hold],key,l)
+            a=h and h.t~="clear" and h or nil
+            fill(s,a or false,nil,key,l)
+        else
+            a=P.resolve(p,key,l,cond,form)
+        end
+        local slot=hold=="" and not a and form~="none" and P.bleed and P.bleed[form] and P.bleed[form][key] and P.bleed[form][key][l]
         if slot and GetActionTexture and GetActionTexture(slot) then
             local kind,id=GetActionInfo(slot)
             a={native=true,icon=GetActionTexture(slot),slot=slot,
                 name=kind=="spell" and ((C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)) or (GetSpellInfo and GetSpellInfo(id))) or (GetActionText and GetActionText(slot)) or ""}
         end
-        fill(s,a,P.combo(key,l,P.applied.mods) or P.KEYS[key],key,l)
+        if hold=="" then fill(s,a,P.combo(key,l,P.applied.mods) or P.KEYS[key],key,l) end
     end
     local parts={}
     if form~="none" then parts[#parts+1]=form:sub(1,1):upper()..form:sub(2) end

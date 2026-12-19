@@ -895,6 +895,26 @@ function P.debug()
 end
 
 -- /thorcompanion pad ...
+-- What the game's own face buttons draw (to check the Home mirror).
+function P.dumpIcons()
+    local bars=P.gameButtons()
+    for _,k in ipairs({"A","B","X","Y"}) do
+        local b=bars.bare and bars.bare[P.keyIndex()[k]]
+        say(k..": "..tostring(b and b:GetName()))
+        local function look(f,ind,depth)
+            for _,r in ipairs({f:GetRegions()}) do
+                if r.IsObjectType and r:IsObjectType("Texture") then
+                    say(ind..tostring(r:GetDebugName() or "?"):gsub("^.*%.","").." shown="..tostring(r:IsShown()).." layer="..tostring((r:GetDrawLayer()))
+                        .." atlas="..tostring(r.GetAtlas and r:GetAtlas()).." tex="..tostring(r:GetTexture()))
+                end
+            end
+            if depth<2 then for _,c in ipairs({f:GetChildren()}) do look(c,ind.."  ",depth+1) end end
+        end
+        if b then pcall(look,b,"  ",0) end
+        local m=C.padMirror and C.padMirror(b)
+        say("  -> shown on Home: "..tostring(m and (m.atlas or m.file)))
+    end
+end
 function P.command(rest)
     local cmd,arg=(rest or ""):lower():match("^%s*(%S*)%s*(.-)%s*$")
     if cmd=="import" then
@@ -915,6 +935,7 @@ function P.command(rest)
             say(d and ("Default profile from "..tostring(d.from)..(d.time and (", "..d.time) or "")) or "No default profile.")
             say("default make | default load | default fill")
         end
+    elseif cmd=="icons" then P.dumpIcons()
     elseif cmd=="debug" then P.debug()
     elseif cmd=="mode" and (arg=="target" or arg=="combat" or arg=="off") then
         P.profile().hostileMode=arg; P.apply(); say("Hostile set: "..arg)
