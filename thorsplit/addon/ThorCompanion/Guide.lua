@@ -127,6 +127,16 @@ local function outline(m,id,c,points,r,g,b,a)
     end
     if #poly==n/2 then shade(m,poly,r,g,b) end
 end
+-- Semantic fallbacks for published pins without a texture. These only
+-- affect the custom renderer. Docked Guide and Map keep provider artwork.
+local pinArt={
+    ["quests.available"]="Interface/GossipFrame/AvailableQuestIcon",
+    ["quests.objectives"]="Interface/GossipFrame/IncompleteQuestIcon",
+    ["quests.turnin"]="Interface/GossipFrame/ActiveQuestIcon",
+    ["maps.taxi"]="Interface/TaxiFrame/UI-Taxi-Icon-Green",
+    ["rares.rare"]="Interface/TargetingFrame/UI-TargetingFrame-Skull",
+    ["nav.target"]="Interface/Minimap/Ping/ping5",
+}
 local function drawPin(m,id,layer,pin)
     local r,g,b,a=color(layer,pin)
     if pin.hull and pin.c then
@@ -167,6 +177,7 @@ local function drawPin(m,id,layer,pin)
         if p and p.Theme and p.Theme.Media then ok,path=pcall(p.Theme.Media,pin.icon) end
         texture=ok and path or ("Interface/AddOns/Polestar/Media/Nav/"..pin.icon)
     end
+    if not texture and pinArt[layer] then texture=pinArt[layer]; r,g,b=1,1,1 end
     local atlasOK=false
     if atlas~="" and t.SetAtlas then
         local known=true
@@ -185,9 +196,10 @@ local function drawPin(m,id,layer,pin)
         t:SetTexCoord(unpack(pin.uv or {0,1,0,1}))
         t:SetVertexColor(r,g,b,a)
     else
-        t:SetColorTexture(r,g,b,a)
+        -- A generic location dot when the provider supplies only a color.
+        t:SetTexture("Interface/Minimap/Ping/ping5")
         t:SetTexCoord(0,1,0,1)
-        t:SetVertexColor(1,1,1,1)
+        t:SetVertexColor(r,g,b,a)
     end
     if t.SetDrawLayer then t:SetDrawLayer("OVERLAY",layer=="gather" and 3 or 4) end
     local size=C.number(pin.size) or (layer=="nav.target" and 24 or layer=="nav.spots" and 10 or 16)

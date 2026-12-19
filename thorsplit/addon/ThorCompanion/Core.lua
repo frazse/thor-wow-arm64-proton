@@ -283,6 +283,7 @@ events:SetScript("OnUpdate",function(_,dt)
             local interval=liveElapsed
             liveElapsed=liveElapsed%(1/30)
             if C.syncControllerDock and root and root:IsVisible() then C.syncControllerDock(true) end
+            if C.checkMinimapAnchor and root and root:IsVisible() then C.checkMinimapAnchor() end
             local p=modules[page]
             if root and root:IsVisible() and p and p.live and p.frame:IsVisible() then
                 local ok=pcall(p.live,p,interval)

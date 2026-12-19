@@ -701,3 +701,23 @@ textures, base artwork is retained. Mouseover-only overlays are omitted.
 - Run the known OpenMap toolbar cleanup before optional skin artwork
   detection so a skin's region error cannot skip that cleanup. Keep the
   alpha.22 camera and horizontal-border fix unchanged.
+
+### 0.5 alpha.24 — larger Map, Home dock recovery and custom markers
+
+- The OpenMap controller view fills 576 × 396 dashboard units. Its own
+  footer supplies the zone and coordinates. Other renderers retain the
+  controls they need. The live Guide layout and camera are unchanged.
+- Home detects the painted OpenMap MiniMap body in native/plain mode,
+  repairs its anchor even when Home is hidden outside combat and retries
+  a failed dock at a slower rate after the initial attempts. Explicit
+  `/thorcompanion minimap openmap` still requests the provider directly.
+- Try the custom Home renderer with `/thorcompanion minimap custom`.
+  It reads Questie's shared world icons on world views, alternate
+  HereBeDragons registries, available quests, group positions, waypoints
+  and visible saved OpenMap pins. Minimap registrations stay separate
+  from world registrations. Artwork is read from the installed addons.
+  Unrecognized markers use a generic ping. The custom renderer cannot
+  reproduce every provider overlay or identify live resource blips.
+  Polestar gathering data represents known locations filtered by tracking.
+- `/thorcompanion worldmap custom` switches both Map and Guide. Use
+  `/thorcompanion worldmap native` to restore the live map on those tabs.

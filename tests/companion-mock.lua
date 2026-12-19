@@ -556,6 +556,9 @@ assert(ns.nativeMinimapActive() and MinimapCluster:GetParent()==ommHost and omm.
 ControllerForever.Skins.minimapAlpha(1)
 -- OMM's actual inherited OnHide hook explicitly hides the painted body.
 cmd("guide"); omm:Hide()
+omm:SetPoint("TOPLEFT",MinimapCluster,"TOPLEFT",4,-16)
+events.scripts.OnUpdate(events,.04)
+assert(omm.point[2]==ommHost and not omm:IsShown(),"repair hidden body before combat")
 for i=1,8 do tick() end
 assert(ns.nativeMinimapActive() and MinimapCluster:GetParent()==ommHost and not omm:IsShown())
 inCombat=true
@@ -570,6 +573,19 @@ cmd("home")
 assert(omm:IsShown() and MinimapCluster:GetParent()==ommHost)
 assert(ns.setMinimapMode("custom"))
 assert(omm.point[1]=="TOPLEFT" and omm.point[2]==MinimapCluster and Minimap:GetAlpha()==0)
+-- A delayed provider after login must recover after the two fast retries.
+omm:Hide()
+Minimap:SetPoint("TOPLEFT",MinimapCluster,"TOPLEFT",0,0)
+assert(ns.setMinimapMode("openmap"))
+for i=1,9 do tick() end
+assert(not ns.nativeMinimapActive())
+Minimap:SetPoint("CENTER",omm,"CENTER",0,0)
+for i=1,12 do tick() end
+assert(ns.nativeMinimapActive() and omm:IsShown())
+assert(ns.setMinimapMode("custom"))
+assert(ns.setMinimapMode("native")); tick()
+assert(ns.minimapDockSummary()=="OpenMap MiniMap" and Minimap.point[2]==omm)
+assert(ns.setMinimapMode("custom"))
 MinimapCluster.GetChildren=function() return Minimap,nativeHeader,diel end
 Minimap:ClearAllPoints(); Minimap:SetPoint("TOPLEFT",MinimapCluster,"TOPLEFT",0,0)
 Minimap:SetAlpha(1); omm:Hide()
@@ -1079,6 +1095,9 @@ local goalX,goalY=.26,.38
 assert(math.abs(view[1]-goalX)<=.5/view[3] and math.abs(view[2]-goalY)<=.5/view[3])
 local oldPadCalls=padCalls
 cmd("map")
+assertMapFit()
+assert(sc:GetWidth()==576 and sc:GetHeight()==396)
+assert(not visibleText("Player position:") and not visibleText("OpenMap • Touch to pan"))
 assert(edge:IsShown() and toolbar:IsShown() and legend:IsShown(),"restore native chrome on Map")
 playerX=.5
 tick(); tick()
@@ -1365,6 +1384,40 @@ assert(m.lineCount==5)
 ore=true; herbs=false
 ns.renderMapOverlays(m,1)
 assert(hasPin(9981) and not hasPin(9983))
+-- Questie shared registry, sprite artwork, alternate HBD and native pins.
+do
+    m.compact=false
+    local q=new(); q.UiMapID=1; q.x=61; q.y=35
+    local tex=q:CreateTexture(); tex:SetTexture(9011)
+    q.GetRegions=function() return tex end
+    local alt=new(); alt:SetTexture(9012)
+    local reg={[q]={uiMapID=1}}
+    QuestieLoader={_modules={HBDPins={EnumerateRegisteredWorldMapIcons=function() return pairs(reg) end}}}
+    LibStub.IterateLibraries=function() return pairs({["HereBeDragonsOther-Pins-2.0"]={
+        worldmapPins={[alt]={x=.3,y=.4,instanceID=1}}}}) end
+    C_Map.GetUserWaypoint=function() return {uiMapID=1,position={x=.35,y=.38}} end
+    C_QuestLine={GetAvailableQuestLines=function() return {{questID=200,x=.4,y=.5},{questID=201,x=.2,y=.3,isHidden=true}} end}
+    local oldOM=OpenMap
+    local db={pins={list={{map=1,x=.14,y=.84,color=2}}}}
+    OpenMap={GetModule=function() return {db=db} end}
+    local list=ns.mapExtraPins(m,1)
+    local found={}
+    for _,v in ipairs(list) do
+        found[v.questID or v.texture or v.atlas or "other"]=v
+        if v.atlas=="Waypoint-MapPin-Tracked" then found.waypoint=true end
+        if v.atlas=="Waypoint-MapPin-Untracked" then found.saved=v end
+    end
+    assert(found[9011].x==61 and found[9011].y==35 and found[9012])
+    assert(found.waypoint and found[200] and not found[201])
+    assert(found.saved and math.abs(found.saved.x-14)<.001 and found.saved.y==84)
+    db.pinsHidden=true
+    for _,v in ipairs(ns.mapExtraPins(m,1)) do assert(v.atlas~="Waypoint-MapPin-Untracked") end
+    OpenMap=oldOM
+    m.compact=true
+    for _,v in ipairs(ns.mapExtraPins(m,1)) do assert(v.texture~=9011 and v.texture~=9012) end
+    m.compact=false
+    QuestieLoader=nil; LibStub.IterateLibraries=nil; C_QuestLine=nil; C_Map.GetUserWaypoint=nil
+end
 -- Legacy tracking tuple, no spell ID: use the known localized name.
 C_Minimap.GetTrackingInfo=function(i) return i==1 and "Find Herbs" or "Find Minerals",0,i==1,"spell",-1 end
 ns.renderMapOverlays(m,1)

@@ -308,6 +308,7 @@ function mapPage:build(frame)
     self.zone=textAt(frame,20,6,-2,300)
     self.coords=textAt(frame,16,6,-30,300,{.66,.74,.80})
     local holder=CreateFrame("Frame",nil,frame)
+    self.holder=holder
     holder:SetPoint("TOPLEFT",6,-64)
     holder:SetSize(564,290)
     self.map=C.newMap(holder,564,290)
@@ -324,6 +325,19 @@ function mapPage:build(frame)
     control("Center",84,94,function() self.map:reset(); self.focusRevision=(self.focusRevision or 0)+1 end)
     self.zoomText=textAt(frame,14,350,-46,220,{.68,.76,.80})
 end
+-- OpenMap controller view has its own footer and zoom. Use the spare
+-- paging row here too, leaving eight units clear of the dashboard tabs.
+function mapPage:fullMap(full)
+    if self.full==full then return end
+    self.full=full
+    self.zone:SetShown(not full)
+    self.coords:SetShown(not full)
+    self.zoomText:SetShown(not full)
+    for _,button in ipairs(self.mapControls) do button:SetShown(not full) end
+    self.holder:ClearAllPoints()
+    self.holder:SetPoint("TOPLEFT",full and 0 or 6,full and 0 or -64)
+    self.holder:SetSize(full and 576 or 564,full and 396 or 290)
+end
 function mapPage:refresh()
     self.zone:SetText(C.text(GetZoneText and GetZoneText(),"Unknown zone"))
     local id=C.playerMap()
@@ -332,11 +346,13 @@ function mapPage:refresh()
     if C.syncWorldMap(id,x,y,1,key,"map") then
         self.coords:SetText(x and string.format("Player position: %.1f, %.1f",x,y) or "Player position unavailable")
         local provider,kind=C.worldMapProvider()
-        for _,button in ipairs(self.mapControls) do button:SetShown(kind~="pad") end
-        self.zoomText:SetText(kind=="pad" and "OpenMap • Touch to pan" or (provider.." world map"))
-        return
+        local full=kind=="pad"
+        local changed=self.full~=full
+        self:fullMap(full)
+        self.zoomText:SetText(full and "" or provider.." world map")
+        if not changed or C.syncWorldMap(id,x,y,1,key,"map") then return end
     end
-    for _,button in ipairs(self.mapControls) do button:Show() end
+    self:fullMap(false)
     self.map:prepare(id)
     if x and not self.map.manual then self.map:focus(x,y,self.map.zoom,false) end
     x,y=self.map:update(id)

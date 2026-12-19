@@ -13,7 +13,8 @@ local function coords(x,y)
 end
 local function pos(v)
     if not v or not C.readable(v) then return end
-    return coords(read(v.GetXY,v))
+    if v.GetXY then return coords(read(v.GetXY,v)) end
+    return coords(v.x,v.y)
 end
 -- Read active tracking spells, never enable tracking on the player's behalf.
 -- Both modern structured and older tuple APIs are supported.
@@ -49,6 +50,24 @@ local function nativePins(id)
         data.map,data.x,data.y=id,x,y
         out[#out+1]=data
     end
+    local point=read(C_Map and C_Map.GetUserWaypoint)
+    if point and C.number(point.uiMapID)==id then
+        local x,y=pos(point.position)
+        add(x,y,{atlas="Waypoint-MapPin-Tracked",texture="Interface/Minimap/Ping/ping5",color={1,1,1,1},size=22})
+    end
+    local count=math.min(40,C.number(read(GetNumGroupMembers)) or 0)
+    local raid=count>0 and read(IsInRaid)
+    for i=1,raid and count or count-1 do
+        local unit=(raid and "raid" or "party")..i
+        if read(UnitExists,unit) and not read(UnitIsUnit,unit,"player") then
+            local x,y=pos(read(C_Map and C_Map.GetPlayerMapPosition,id,unit))
+            local _,class=read(UnitClass,unit)
+            local c=RAID_CLASS_COLORS and RAID_CLASS_COLORS[C.text(class)]
+            add(x,y,{atlas="WhiteCircle-RaidBlips",texture="Interface/Minimap/Ping/ping5",
+                color=c and {c.r,c.g,c.b,1} or {.5,.8,1,1},size=12})
+        end
+    end
+    local offered={}
     local Q=C_QuestLog
     if Q then
         for _,q in ipairs(rows(read(Q.GetQuestsOnMap,id))) do
@@ -58,8 +77,21 @@ local function nativePins(id)
             local start=C.readable(q.isQuestStart) and q.isQuestStart
             -- Native quest markers supplement Polestar, with duplicate
             -- quest IDs removed by the shared painter.
-            add(x,y,{questID=qid,atlas=start and "QuestNormal" or ready and "QuestTurnin" or "QuestInProgress",
-                color={1,.84,.15,1},size=14})
+            if x and y and qid then offered[qid]=true end
+            add(x,y,{questID=qid,atlas=start and "QuestNormal" or ready and "UI-QuestIcon-TurnIn-Normal" or "Quest-In-Progress-Icon-yellow",
+                texture="Interface/GossipFrame/"..(start and "AvailableQuestIcon" or ready and "ActiveQuestIcon" or "IncompleteQuestIcon"),
+                color={1,1,1,1},size=14})
+        end
+    end
+    local floor=Enum and Enum.QuestLineFloorLocation and Enum.QuestLineFloorLocation.Same or 2
+    for _,q in ipairs(rows(read(C_QuestLine and C_QuestLine.GetAvailableQuestLines,id))) do
+        local qid=C.number(q.questID)
+        if qid and not offered[qid] and not q.isHidden and not q.inProgress
+            and (q.floorLocation==nil or q.floorLocation==floor) then
+            local x,y=coords(q.x,q.y)
+            add(x,y,{questID=qid,atlas="QuestNormal",texture="Interface/GossipFrame/AvailableQuestIcon",
+                color={1,1,1,1},size=16})
+            if x and y then offered[qid]=true end
         end
     end
     local A=C_AreaPoiInfo
@@ -93,15 +125,40 @@ local function nativePins(id)
     return out
 end
 
+-- Read saved pins from the separately installed OpenMap. It stores
+-- normalized zone coordinates, unlike Polestar's percentages.
+local function openMapPins(id,out)
+    local om=_G.OpenMap
+    local mod=om and read(om.GetModule,om,"worldmap")
+    local db=mod and mod.db
+    if not db or db.pinsHidden or not db.pins then return end
+    local colors={{1,1,1,1},{1,.38,.32,1},{.5,.95,.4,1},{.45,.72,1,1},{.82,.55,1,1}}
+    for _,pin in ipairs(rows(db.pins.list)) do
+        if #out>=512 then break end
+        local zone=C.number(pin.map)
+        local x,y=coords(pin.x,pin.y)
+        if zone and x and y then
+            if zone~=id then
+                local api=_G.OpenMapAPI
+                local u,v=read(api and api.WorldFromMap,zone,pin.x,pin.y)
+                x,y=nil,nil
+                if C.number(u) and C.number(v) then x,y=coords(read(api.MapFromWorld,id,u,v)) end
+            end
+            if x and y then
+                out[#out+1]={map=id,x=x,y=y,atlas="Waypoint-MapPin-Untracked",
+                    texture="Interface/Minimap/Ping/ping5",color=colors[C.number(pin.color)] or colors[1],size=18}
+            end
+        end
+    end
+end
+
 -- Some third-party map addons register icons with HereBeDragons. Its
 -- current library keeps registrations in these tables. Feature detect the
 -- optional bridge; do not move icons, run callbacks or hook the library.
 local function addonPins(id,out,compact)
-    if not (LibStub and LibStub.GetLibrary) then return end
-    local h=read(LibStub.GetLibrary,LibStub,"HereBeDragons-2.0",true)
-    local p=read(LibStub.GetLibrary,LibStub,"HereBeDragons-Pins-2.0",true)
-    if not (h and p and h.GetZoneCoordinatesFromWorldInstance) then return end
-    local seen={}
+    local lib=LibStub and LibStub.GetLibrary
+    local h=read(lib,LibStub,"HereBeDragons-2.0",true)
+    local seen,visited,scanned={},0,{}
     local function image(f)
         local function art(t)
             if not t or not C.readable(t) or type(t)~="table" then return end
@@ -126,17 +183,54 @@ local function addonPins(id,out,compact)
             file,atlas,uv=art(f[field])
             if file or atlas then return file,atlas,uv end
         end
-        return art(read(f.GetNormalTexture,f))
+        file,atlas,uv=art(read(f.GetNormalTexture,f))
+        if file or atlas then return file,atlas,uv end
+        if f.GetRegions then
+            for _,r in ipairs({f:GetRegions()}) do
+                if r.GetTexture and (not r.IsShown or read(r.IsShown,r)) then
+                    file,atlas,uv=art(r)
+                    if file or atlas then return file,atlas,uv end
+                end
+            end
+        end
     end
-    local function scan(reg)
-        local visited=0
+    local function location(f,d)
+        -- Questie records percentages on the icon. The library stores yards.
+        local zone=C.number(d.uiMapID)
+        local x,y=C.number(f.x),C.number(f.y)
+        if zone and zone==C.number(f.UiMapID) and x and y then
+            if zone==id then return coords(x/100,y/100) end
+            local api=_G.OpenMapAPI
+            if api and api.MapFromWorld and api.WorldFromMap then
+                local u,v=read(api.WorldFromMap,zone,x/100,y/100)
+                if C.number(u) and C.number(v) then return coords(read(api.MapFromWorld,id,u,v)) end
+            end
+        end
+        local dx,dy,instance=C.number(d.x),C.number(d.y),C.number(d.instanceID)
+        if h and dx and dy and instance then
+            local convert=h.GetZoneCoordinatesFromWorldInstance or h.GetZoneCoordinatesFromWorld
+            return coords(read(convert,h,dx,dy,instance,id))
+        end
+    end
+    local function scan(p,questie)
+        if type(p)~="table" or scanned[p] then return end
+        if questie and Questie and Questie.db and Questie.db.profile and Questie.db.profile.enabled==false then return end
+        scanned[p]=true
+        local reg
+        if compact then
+            reg=p.activeMinimapPins or p.minimapPins
+        else
+            reg=p.worldmapPins
+            if not reg and p.EnumerateRegisteredWorldMapIcons then
+                local _,list=read(p.EnumerateRegisteredWorldMapIcons)
+                reg=list
+            end
+        end
         for f,d in pairs(rows(reg)) do
             visited=visited+1
             if visited>10000 or #out>=512 then return end
-            if type(f)=="table" and type(d)=="table" and not read(f.IsForbidden,f) then
-                local dx,dy,instance=C.number(d.x),C.number(d.y),C.number(d.instanceID)
-                local x,y
-                if dx and dy and instance then x,y=coords(read(h.GetZoneCoordinatesFromWorldInstance,h,dx,dy,instance,id)) end
+            if type(f)=="table" and type(d)=="table" and not read(f.IsForbidden,f) and f.type~="line" then
+                local x,y=location(f,d)
                 if x and y then
                     local file,atlas,uv=image(f)
                     if file or atlas then
@@ -150,8 +244,18 @@ local function addonPins(id,out,compact)
             end
         end
     end
-    -- Do not union world-only and minimap-only registrations.
-    if compact then scan(p.minimapPins) else scan(p.worldmapPins) end
+    local modules=type(QuestieLoader)=="table" and rawget(QuestieLoader,"_modules")
+    if type(modules)=="table" then pcall(scan,rawget(modules,"HBDPins"),true) end
+    for _,name in ipairs({"HereBeDragonsQuestie-Pins-2.0","HereBeDragons-Pins-2.0","HereBeDragons-Pins-ZGV"}) do
+        pcall(scan,read(lib,LibStub,name,true),name:find("Questie",1,true))
+    end
+    if LibStub and LibStub.IterateLibraries then
+        for name,p in LibStub:IterateLibraries() do
+            if type(name)=="string" and name:match("^HereBeDragons.*%-Pins%-2%.0$") then
+                pcall(scan,p,name:find("Questie",1,true))
+            end
+        end
+    end
 end
 
 -- Polestar's gathering guide renders known spawn locations using its own
@@ -217,6 +321,7 @@ function C.mapExtraPins(m,id,viewportOnly)
     m.extraMapId=id
     -- Failure of one optional integration must never hide the dashboard.
     m.nativePins=read(nativePins,id) or {}
+    pcall(openMapPins,id,m.nativePins)
     pcall(addonPins,id,m.nativePins,m.compact)
     m.gatherPins=read(gatheringPins,m,id) or {}
     return m.nativePins,m.gatherPins

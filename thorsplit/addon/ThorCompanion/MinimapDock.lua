@@ -47,7 +47,7 @@ local function openmapBody()
     local p,body,rp=m:GetPoint()
     if p=="CENTER" and rp=="CENTER" and body and body~=cluster and body~=m
         and body:GetParent()==m:GetParent() and childOf(body,cluster)
-        and body:IsShown() and safe(body) and body.GetScript and body:GetScript("OnMouseWheel") then
+        and safe(body) and body.GetScript and body:GetScript("OnMouseWheel") then
         return body,cluster
     end
 end
@@ -246,6 +246,7 @@ local function restore()
         end
         local f=old.f
         f:SetParent(old.parent)
+        if old.clamped and f.SetClampedToScreen then f:SetClampedToScreen(true) end
         f:SetScale(old.scale)
         f:ClearAllPoints()
         for _,p in ipairs(old.points) do f:SetPoint(unpack(p)) end
@@ -463,12 +464,21 @@ local function fitOpenMap()
     if not childOf(body,root) or not childOf(_G.Minimap,root) then return false end
     -- Edit Mode / CF can reset the cluster after a fight; repair it in
     -- place rather than releasing and losing our OpenMap body snapshot.
+    if root.IsClampedToScreen and root.SetClampedToScreen and root:IsClampedToScreen() then
+        root:SetClampedToScreen(false)
+    end
     if root:GetParent()~=holder then root:SetParent(holder) end
     local p,r,rp,x,y=root:GetPoint()
     if p~="CENTER" or r~=holder or rp~="CENTER" or (x or 0)~=0 or (y or 0)~=0 or root:GetNumPoints()~=1 then
         root:ClearAllPoints(); root:SetPoint("CENTER",holder,"CENTER",0,0)
     end
     if not root:IsShown() then root:Show() end
+    -- OpenMap can reposition its body while Home is hidden. Repair the
+    -- anchor before combat can lock layout and auto-select Home.
+    local p,r,rp,x,y=body:GetPoint()
+    if p~="CENTER" or r~=holder or rp~="CENTER" or (x or 0)~=0 or (y or 0)~=0 or body:GetNumPoints()~=1 then
+        body:ClearAllPoints(); body:SetPoint("CENTER",holder,"CENTER",0,0)
+    end
     -- OpenMap hides its painted body on an inherited Minimap OnHide.
     -- Hidden Home is not a failed dock, and its geometry need not be fitted.
     if not holder:IsVisible() then return true end
@@ -479,11 +489,19 @@ local function fitOpenMap()
     local wanted=root:GetScale()*math.min(holder:GetWidth()*hs/(w*bs),holder:GetHeight()*hs/(h*bs))
     if wanted<.05 or wanted>5 then return false end
     if math.abs(wanted-root:GetScale())>.003 then root:SetScale(wanted) end
-    local p,r,rp,x,y=body:GetPoint()
-    if p~="CENTER" or r~=holder or rp~="CENTER" or (x or 0)~=0 or (y or 0)~=0 or body:GetNumPoints()~=1 then
-        body:ClearAllPoints(); body:SetPoint("CENTER",holder,"CENTER",0,0)
-    end
     return true
+end
+-- A provider relayout can land just after the regular half-second sync.
+-- Check only anchors here. Leave mask scans and retries to the slow sync.
+local function centeredOnDock(f)
+    local p,r,rp,x,y=f:GetPoint()
+    return p=="CENTER" and r==holder and rp=="CENTER" and (x or 0)==0 and (y or 0)==0 and f:GetNumPoints()==1
+end
+function C.checkMinimapAnchor()
+    if not state or not state.omm or combat() or not safe(state.f) or not safe(state.omm.body) then return end
+    if state.f:GetParent()~=holder or not centeredOnDock(state.f) or not centeredOnDock(state.omm.body) then
+        pcall(fitOpenMap)
+    end
 end
 local function applyFit(allowStyle)
     if state.omm then
@@ -520,12 +538,14 @@ local function attempt(f,name,body)
     state={f=f,name=name,rectangle=rectangle,parent=f:GetParent(),points=points,scale=f:GetScale(),strata=f:GetFrameStrata(),
         level=f:GetFrameLevel(),shown=f:IsShown(),alpha=f:GetAlpha()}
     if f==_G.MinimapCluster then state.fade={externalAlpha=state.alpha} end
+    if f.IsClampedToScreen and f.SetClampedToScreen then state.clamped=f:IsClampedToScreen() end
     if body then
         local original={}
         for i=1,body:GetNumPoints() do original[i]={body:GetPoint(i)} end
         state.omm={body=body,points=original}
     end
     local ok,err=pcall(function()
+        if state.clamped then f:SetClampedToScreen(false) end
         f:SetParent(holder)
         f:SetScale(scale)
         f:ClearAllPoints(); f:SetPoint("CENTER",holder,"CENTER",0,0)
@@ -560,6 +580,13 @@ function C.syncMinimapDock(enabled)
     if not holder then return end
     local on=enabled and C.db and (C.db.minimapMode=="native" or C.db.minimapMode=="fit" or C.db.minimapMode=="plain" or C.db.minimapMode=="openmap")
     if not on then restore(); return end
+    -- When OpenMap owns the renderer it can legitimately fade it to zero.
+    -- Use its visible body even for a saved native preference.
+    local provider=on and C.db.minimapMode~="fit" and openmapBody()
+    if state and not state.omm and provider and not combat() then
+        if not restore() then return end
+        failure,retryTicks,retries=nil,nil,0
+    end
     if state and state.fade then
         watchClusterFade()
         maintainDockVisibility()
@@ -610,18 +637,22 @@ function C.syncMinimapDock(enabled)
     end
     if failure then
         if not box:IsVisible() then return end
-        if not retryTicks then return end
+        if not retryTicks then
+            -- Late login and combat layout changes can outlast fast retries.
+            -- Probe at low frequency until the requested dock is available.
+            retryTicks=10
+        end
         retryTicks=retryTicks-1
         if retryTicks>0 then return end
         retries=(retries or 0)+1
         failure,failureShort,retryTicks=nil,nil,nil
     end
     local f,m=_G.MinimapCluster,_G.Minimap
-    if C.db.minimapMode=="openmap" then
+    if C.db.minimapMode=="openmap" or provider then
         local body,cluster=openmapBody()
         local ok,reason=false,"OpenMap body not ready"
         if body then ok,reason=attempt(cluster,"OpenMap MiniMap",body) end
-        if ok then return end
+        if ok then retries=0; return end
         failure=reason; failureShort=reason
         if (retries or 0)<MAX_RETRIES then retryTicks=3 end
         return
