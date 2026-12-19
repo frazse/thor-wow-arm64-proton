@@ -213,44 +213,19 @@ end
 -- The game's own action on a key and layer: what its controller bar
 -- button there holds now (the game pages it for the form and layer).
 -- What the game's own button draws right now (the native controller UI's
--- art: the context icon on X - interact, attack, wand -, Jump on A...):
--- the visible picture among its regions and its children's, leaving out
--- borders, highlights and masks.
-local SKIP={"border","highlight","pushed","flash","normal","mask","shadow","glow","ring","background","checked","cooldown","bling","edge","hotkey","frame"}
-local LAYERRANK={ARTWORK=1,OVERLAY=2,BORDER=3,BACKGROUND=4}
-local function skipped(r)
-    local n=((r.GetDebugName and r:GetDebugName()) or (r.GetName and r:GetName()) or ""):lower()..(r.GetParentKey and (r:GetParentKey() or ""):lower() or "")
-    for _,w in ipairs(SKIP) do if n:find(w,1,true) then return true end end
-    if r.GetAtlas then
-        local a=(r:GetAtlas() or ""):lower()
-        for _,w in ipairs(SKIP) do if a:find(w,1,true) then return true end end
-    end
-end
-local function artOf(r)
-    if not (r.IsObjectType and r:IsObjectType("Texture")) or not r:IsShown() then return end
-    if r.GetAlpha and r:GetAlpha()<.05 then return end
-    if skipped(r) then return end
-    local atlas=r.GetAtlas and r:GetAtlas()
-    local tex=r.GetTexture and r:GetTexture()
-    if (atlas and atlas~="") or (tex and tex~="") then
-        local rank=LAYERRANK[(r:GetDrawLayer())] or 5
-        return {atlas=atlas~="" and atlas or nil,file=tex,rank=rank,coords={r:GetTexCoord()}}
-    end
-end
+-- art): its SpecialActionIcon for Jump / Back / Inspect and Interact's
+-- context picture (attack, wand, loot...), else its spell icon.
 function P_mirror(btn)
     if not btn then return end
-    local best
-    local function look(f,depth)
-        for _,r in ipairs({f:GetRegions()}) do
-            local a=artOf(r)
-            if a and (not best or a.rank<best.rank) then best=a end
-        end
-        if depth<2 and f.GetChildren then
-            for _,c in ipairs({f:GetChildren()}) do if c:IsShown() then look(c,depth+1) end end
+    for _,t in ipairs({btn.SpecialActionIcon,btn.icon or btn.Icon}) do
+        if type(t)=="table" and t.IsShown and t:IsShown() then
+            local atlas=t.GetAtlas and t:GetAtlas()
+            local file=t.GetTexture and t:GetTexture()
+            if (atlas and atlas~="") or file then
+                return {atlas=atlas~="" and atlas or nil,file=file,coords={t:GetTexCoord()}}
+            end
         end
     end
-    pcall(look,btn,0)
-    return best
 end
 local mirror=P_mirror
 P_mirror=nil

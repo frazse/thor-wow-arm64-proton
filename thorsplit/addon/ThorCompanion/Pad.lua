@@ -251,13 +251,15 @@ for i=1,(self:GetAttribute("count") or 0) do
             end
         end
     end
-    -- Start / Select: once any layer has something, every one of their
-    -- keys is ours (the game opens its Start menu for the key otherwise,
-    -- whatever the modifier); a layer with nothing presses the game's.
+    -- Start / Select: the game opens its Start menu for an unbound Start
+    -- whatever the modifier, so their keys with nothing of ours are bound
+    -- to the game's own input button (a binding: a /click of it does
+    -- nothing).
     if b:GetAttribute("menukey") then
-        local any=false
-        for c=1,(b:GetAttribute("combos") or 0) do if need[c] then any=true end end
-        if any then for c=1,(b:GetAttribute("combos") or 0) do need[c]=true end end
+        local nb=b:GetAttribute("nativebind")
+        for c=1,(b:GetAttribute("combos") or 0) do
+            if not need[c] and not cmd[c] then cmd[c]=nb end
+        end
     end
     -- A binding key of ours only while it has something to do in the
     -- current state; otherwise the game's own binding is left alone.
@@ -579,6 +581,8 @@ function P.apply()
             b:SetAttribute("combos",#combos)
             b:SetAttribute("face",(key=="A" or key=="B" or key=="X" or key=="Y") or nil)
             b:SetAttribute("menukey",(key=="ST" or key=="SE") or nil)
+            local ib=inputButton(P.KEYS[key])
+            b:SetAttribute("nativebind",ib and ("CLICK "..ib..":LeftButton") or nil)
             -- the game's own button per layer, and a press of it
             local gi=idx[key]
             local nat=nativeClick(P.KEYS[key],key)
