@@ -347,6 +347,7 @@ if slot then
     self:SetAttribute("action",slot)
     return
 end
+if layer~="bare" and self:GetAttribute("shoulder") then return false end
 local nat=self:GetAttribute("native:"..layer) or self:GetAttribute("native")
 if nat then
     self:SetAttribute("type","macro")
@@ -856,13 +857,48 @@ ev:RegisterEvent("UPDATE_SHAPESHIFT_FORMS")
 ev:RegisterEvent("UPDATE_SHAPESHIFT_FORM")
 ev:RegisterEvent("ACTIONBAR_SLOT_CHANGED")
 ev:RegisterEvent("CVAR_UPDATE")
+-- The game's own LT / RT buttons going down and up, watched by the header's
+-- secure code (in combat too): a trigger down points Start / Select, the
+-- sticks and LB / RB at our buttons straight away, before the next key
+-- arrives; both up hands them back. The game makes these buttons a while
+-- after login, so this is tried until both are there.
+local TRIGWATCH=[[
+local n=self:GetName() or ""
+if n:find("LTRIGGER") then owner:SetAttribute("trig-l",down and 1 or nil)
+else owner:SetAttribute("trig-r",down and 1 or nil) end
+local held=(owner:GetAttribute("trig-l") or owner:GetAttribute("trig-r")) and "1" or "0"
+if owner:GetAttribute("pad-mod")~=held then
+    owner:SetAttribute("pad-mod",held)
+    owner:RunAttribute("resolve")
+end
+]]
+local watched={}
+function P.watchTriggers()
+    local h=P.header()
+    if not h or combat() then return false end
+    local all=true
+    for _,k in ipairs({"PADLTRIGGER","PADRTRIGGER"}) do
+        local f=_G["InputFunctionBindingButton_"..k]
+        if f and not watched[k] then
+            local ok=pcall(SecureHandlerWrapScript,f,"OnClick",h,TRIGWATCH)
+            watched[k]=ok and "wrapped" or "failed"
+        end
+        if not f then all=false end
+    end
+    return all
+end
 -- LT / RT held: Start and Select become ours on every key (the game opens
 -- its Start menu for Start whenever its plain key is the game's). Read
 -- from the controller each frame; changed out of combat only.
 local trig=CreateFrame("Frame")
 local trigHeld=false
-trig:SetScript("OnUpdate",function()
+local tries=0
+trig:SetScript("OnUpdate",function(_,dt)
     if not P.applied or not C.padHeldLayer or combat() then return end
+    if tries<120 and not (watched.PADLTRIGGER and watched.PADRTRIGGER) then
+        tries=tries+dt
+        P.watchTriggers()
+    end
     local layer=C.padHeldLayer(P.applied)
     local held=layer~="bare"
     if held~=trigHeld then
@@ -950,6 +986,7 @@ function P.debug()
     local _,class=UnitClass("player")
     local learned={}
     for f in pairs(account().slots and account().slots[class] or {}) do learned[#learned+1]=f end
+    say("trigger watch: LT="..tostring(watched.PADLTRIGGER).." RT="..tostring(watched.PADRTRIGGER).." pad-mod="..tostring(P.header() and P.header():GetAttribute("pad-mod")))
     say("forms learned: "..(#learned>0 and table.concat(learned,", ") or "none"))
     if header then
         header:Execute([[self:SetAttribute("dbg-secure",GetGamePadState and "yes" or "no")]])
