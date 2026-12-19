@@ -415,11 +415,22 @@ end
 function P.importCF()
     local S=_G.ControllerForeverSlotsDB
     local D=_G.ControllerForeverDB
-    if type(S)~="table" or type(S.__chars)~="table" then return false,"ControllerForever's saved binds are not loaded: enable ControllerForever, /reload, then import." end
+    if type(S)~="table" then return false,"ControllerForever's saved binds are not loaded: enable ControllerForever, /reload, then import." end
+    -- While playing, ControllerForever points its saved table at this
+    -- character's own set (all characters' sets are only there at login
+    -- and logout): then this character is the one imported.
+    local chars=S.__chars
+    if type(chars)~="table" then
+        if not (S.slots or S.shoulders or S.formBinds or S.formShoulders or S.holdLb) then
+            return false,"ControllerForever's binds for this character were not found."
+        end
+        chars={S}
+        S.__guid=S.__guid or (guid() and guid():gsub("^Player%-",""))
+    end
     local a=account()
     local mode=type(D)=="table" and D.abxyMode or nil
     local done,report=0,{}
-    for _,c in pairs(S.__chars) do
+    for _,c in pairs(chars) do
         local id=type(c)=="table" and c.__guid
         if id then
             local p=P.fromCF(c,report)
