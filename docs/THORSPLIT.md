@@ -691,3 +691,13 @@ textures, base artwork is retained. Mouseover-only overlays are omitted.
   (including the likely source of the horizontal separator). Restore the
   artwork when undocking or switching to the full Map tab; no pin or
   route provider changes.
+
+### 0.5 alpha.23 — keep Guide map free of toolbar and legend
+
+- Restore Guide-only suppression of fixed edge map controls and the
+  "Quest spawns" overlay, including controls that return after redraw.
+  Exclude the moving OpenMap/native canvases and known data-provider
+  pins. Restore controls when leaving Guide; leave the Map tab alone.
+- Run the known OpenMap toolbar cleanup before optional skin artwork
+  detection so a skin's region error cannot skip that cleanup. Keep the
+  alpha.22 camera and horizontal-border fix unchanged.

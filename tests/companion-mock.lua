@@ -1014,6 +1014,34 @@ tick()
 assert(visibleText("OpenMap • Touch to pan") and not visibleText("Objective") and focusCalls==past)
 assert(not nav:IsShown() and not toggle:IsShown() and not tray:IsShown() and not fav:IsShown() and not OpenMapMenu:IsShown() and not rail:IsShown())
 assert(pin:IsShown())
+-- Fixed-position toolbar / Quest spawns legend can be added after opening.
+local toolbar=CreateFrame("Button",nil,WorldMapFrame)
+toolbar.IsObjectType=function(_,kind) return kind=="Button" end
+toolbar:SetPoint("TOPLEFT",WorldMapFrame,"TOPLEFT",2,-8)
+local viewParent=CreateFrame("Frame",nil,WorldMapFrame)
+local padCanvas=CreateFrame("Frame",nil,viewParent)
+OpenMapAPI.GetPadMap=function() return padCanvas end
+local legend=CreateFrame("Frame",nil,sc)
+local title=legend:CreateFontString()
+title:SetText("|cffffdd00Quest spawns|r")
+legend.GetRegions=function() return title end
+local providerPin=CreateFrame("Button",nil,padCanvas)
+providerPin.IsObjectType=toolbar.IsObjectType
+providerPin:SetPoint("TOPLEFT",padCanvas,"TOPLEFT")
+local directPin=CreateFrame("Button",nil,sc)
+directPin.IsObjectType=toolbar.IsObjectType
+directPin.pinTemplate="QuestPinTemplate"
+directPin:SetPoint("TOPLEFT",sc,"TOPLEFT")
+WorldMapFrame.GetChildren=function() return sc,blackout,toolbar,viewParent end
+sc.GetChildren=function() return pin,legend,directPin end
+viewParent.GetChildren=function() return padCanvas end
+padCanvas.GetChildren=function() return providerPin end
+tick()
+assert(not toolbar:IsShown() and not legend:IsShown())
+assert(directPin:IsShown() and providerPin:IsShown())
+toolbar:Show(); legend:Show()
+tick()
+assert(not toolbar:IsShown() and not legend:IsShown(),"redrawn chrome must stay hidden")
 -- Only decorative native chrome is suppressed, not provider pins.
 local border=CreateFrame("Frame",nil,WorldMapFrame)
 WorldMapFrame.BorderFrame=border
@@ -1051,14 +1079,14 @@ local goalX,goalY=.26,.38
 assert(math.abs(view[1]-goalX)<=.5/view[3] and math.abs(view[2]-goalY)<=.5/view[3])
 local oldPadCalls=padCalls
 cmd("map")
-assert(edge:IsShown(),"restore native chrome on Map")
+assert(edge:IsShown() and toolbar:IsShown() and legend:IsShown(),"restore native chrome on Map")
 playerX=.5
 tick(); tick()
 assert(padCalls==oldPadCalls,"full Map must not use Guide follow")
 playerX=.4
 cmd("guide")
 tick(); tick()
-assert(padCalls>oldPadCalls and not edge:IsShown())
+assert(padCalls>oldPadCalls and not edge:IsShown() and not toolbar:IsShown() and not legend:IsShown())
 cmd("worldmap follow off")
 assert(table.remove(log):find("Guide auto-follow: off",1,true))
 oldPadCalls=padCalls

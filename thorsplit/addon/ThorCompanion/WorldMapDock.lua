@@ -70,39 +70,6 @@ local function guideChrome()
         -- Native pin-placement control is an overlay, not a data-provider pin.
         if overlay.SetActive and overlay.ActiveTexture then hide(overlay) end
     end
-    local border=f.BorderFrame
-    if border then
-        hide(border.CloseButton)
-        hide(border.MaximizeMinimizeFrame)
-        -- The title/border artwork is separate from the navigation buttons.
-        -- On a centered, cropped canvas its lower title edge can cross the map.
-        -- Hide only decorative regions of these known chrome containers.
-        local function art(frame)
-            if frame and frame.GetRegions then
-                for _,region in ipairs({frame:GetRegions()}) do
-                    if region.IsObjectType and region:IsObjectType("Texture") then hide(region) end
-                end
-            end
-        end
-        art(border); art(border.NineSlice); art(border.TitleContainer)
-        if border.NineSlice then
-            hide(border.NineSlice.TopEdge)
-            hide(border.NineSlice.BottomEdge)
-        end
-    end
-    -- Some client skins put the separator directly on the outer map.
-    -- Match a wide, thin TOP-anchored texture, never search the pin canvas.
-    if f.GetRegions then
-        for _,region in ipairs({f:GetRegions()}) do
-            if region.IsObjectType and region:IsObjectType("Texture") and region.GetPoint then
-                local point,relative=region:GetPoint()
-                local w,h=C.number(region:GetWidth()),C.number(region:GetHeight())
-                if w and h and w>=f:GetWidth()*.75 and h>0 and h<=12
-                    and type(point)=="string" and point:find("TOP",1,true)
-                    and (relative==f or relative==border or relative==f.NavBar) then hide(region) end
-            end
-        end
-    end
     local om=_G.OpenMap
     if om and type(om.GetModule)=="function" then
         local ok,mod=pcall(om.GetModule,om,"worldmap")
@@ -121,6 +88,97 @@ local function guideChrome()
             end
         end
     end
+
+    -- Some addons recreate their independent toolbar and legend when a
+    -- guide step changes or the camera redraws. Discover these widgets by
+    -- their actual UI roles, not by walking the map's pin/route layers.
+    local api=_G.OpenMapAPI
+    local canvas
+    if api and type(api.GetPadMap)=="function" then
+        local ok,value=pcall(api.GetPadMap)
+        if ok then canvas=value end
+    end
+    local sc=f.ScrollContainer
+    local nativeCanvas=sc and sc.Child
+    local padView=canvas and canvas.GetParent and canvas:GetParent()
+    local seen={}
+    local function scan(parent,depth)
+        if not parent or seen[parent] or not parent.GetChildren or depth>2 then return end
+        seen[parent]=true
+        for _,child in ipairs({parent:GetChildren()}) do
+            if child~=sc and child~=nativeCanvas and child~=canvas and safe(child) then
+                local legend=false
+                if child.GetRegions then
+                    for _,region in ipairs({child:GetRegions()}) do
+                        if region.GetText then
+                            local ok,value=pcall(region.GetText,region)
+                            if ok and C.text(value):gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r",""):lower():match("^%s*quest spawns%s*$") then
+                                legend=true; break
+                            end
+                        end
+                    end
+                end
+                if legend then hide(child)
+                else
+                    local button=child.IsObjectType and child:IsObjectType("Button")
+                    -- The toolbar buttons are attached to a fixed map edge,
+                    -- not to the moving canvas. Never match actual map pins.
+                    if button and depth==0 and child.GetPoint and not child.GetDataProvider
+                        and not child.pinTemplate and not child.OnAcquired then
+                        local point,relative,rp=child:GetPoint()
+                        local fixed=relative and (relative==f or relative==sc or relative==padView or relative==f.NavBar or state.guideChrome[relative])
+                        local function corner(p)
+                            return p=="TOPLEFT" or p=="TOPRIGHT" or p=="RIGHT" or p=="LEFT"
+                        end
+                        if fixed and (corner(point) or corner(rp)) then hide(child) end
+                    elseif not button then
+                        scan(child,depth+1)
+                    end
+                end
+            end
+        end
+    end
+    -- Keep optional detection isolated so one skin's unusual frame cannot
+    -- prevent the standard toolbar from being hidden.
+    if padView then pcall(scan,padView,0) end
+    pcall(scan,f,0)
+    pcall(scan,sc,0)
+
+    pcall(function()
+        local border=f.BorderFrame
+        if border then
+            hide(border.CloseButton)
+            hide(border.MaximizeMinimizeFrame)
+            -- The title/border artwork is separate from the navigation buttons.
+            -- On a centered, cropped canvas its lower title edge can cross the map.
+            -- Hide only decorative regions of these known chrome containers.
+            local function art(frame)
+                if frame and frame.GetRegions then
+                    for _,region in ipairs({frame:GetRegions()}) do
+                        if region.IsObjectType and region:IsObjectType("Texture") then hide(region) end
+                    end
+                end
+            end
+            art(border); art(border.NineSlice); art(border.TitleContainer)
+            if border.NineSlice then
+                hide(border.NineSlice.TopEdge)
+                hide(border.NineSlice.BottomEdge)
+            end
+        end
+        -- Some client skins put the separator directly on the outer map.
+        -- Match a wide, thin TOP-anchored texture, never search the pin canvas.
+        if f.GetRegions then
+            for _,region in ipairs({f:GetRegions()}) do
+                if region.IsObjectType and region:IsObjectType("Texture") and region.GetPoint then
+                    local point,relative=region:GetPoint()
+                    local w,h=C.number(region:GetWidth()),C.number(region:GetHeight())
+                    if w and h and w>=f:GetWidth()*.75 and h>0 and h<=12
+                        and type(point)=="string" and point:find("TOP",1,true)
+                        and (relative==f or relative==border or relative==f.NavBar) then hide(region) end
+                end
+            end
+        end
+    end)
 end
 local function restore()
     if not state then return true end
