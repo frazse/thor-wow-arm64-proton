@@ -274,6 +274,8 @@ function map:player(x,y)
         self.marker:Show()
     end
 end
+-- Shared with the continent map (WorldCanvas.lua): the player arrow.
+C.mapPlayer=map.player
 function map:update(id)
     self:prepare(id)
     if self.dirty then self:draw() end

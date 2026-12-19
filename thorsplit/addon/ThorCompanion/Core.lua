@@ -338,6 +338,10 @@ SlashCmdList.THORCOMPANION=function(arg)
         end
         local ok,msg=C.setWorldMapMode(mode)
         if ok then dirty=true; sync() else say(msg) end
+    elseif cmd=="guidemap" then
+        local mode=(arg or ""):lower():match("^%s*%S+%s+(%S+)")
+        if mode=="world" or mode=="native" then db.guideMap=mode; dirty=true; sync() end
+        say("Guide map: "..(db.guideMap=="native" and "native (the game's world map)" or "world (ThorCompanion's continent map)"))
     elseif cmd=="minimap" and C.setMinimapMode then
         local mode=(arg or ""):lower():match("^%s*%S+%s+(%S+)")
         if mode=="status" or not mode then say(C.minimapDockStatus()); return end
@@ -352,6 +356,6 @@ SlashCmdList.THORCOMPANION=function(arg)
         db.enabled=true; dirty=true; sync()
         db.page=cmd
         if root then selectPage(cmd) end
-    else say("on | off | home | map | guide | quests | bags | character | cfreset compact/cross | minimap native/plain/fit/custom/status | worldmap native/custom/status/debug | combat on/off/status") end
+    else say("on | off | home | map | guide | quests | bags | character | cfreset compact/cross | guidemap world/native | minimap native/plain/fit/custom/status | worldmap native/custom/status/debug | combat on/off/status") end
 end
 

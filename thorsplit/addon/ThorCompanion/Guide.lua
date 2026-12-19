@@ -24,10 +24,21 @@ local function color(layer,pin)
     return c[1] or c.r or 1,c[2] or c.g or 1,c[3] or c.b or 1,c[4] or c.a or 1
 end
 local function worldToMap(id,c,x,y)
+    if not (c and x and y) then return end
     local api=ps() and ps().Compat
-    if not (api and api.WorldToMap and c and x and y) then return end
-    local ok,a,b=pcall(api.WorldToMap,c,x,y,id)
-    if ok then return C.number(a),C.number(b) end
+    if api and api.WorldToMap then
+        local ok,a,b=pcall(api.WorldToMap,c,x,y,id)
+        if ok and C.number(a) and C.number(b) then return C.number(a),C.number(b) end
+    end
+    -- The client's own conversion, e.g. onto a continent map.
+    if C_Map and C_Map.GetMapPosFromWorldPos and CreateVector2D then
+        local ok,_,pos=pcall(C_Map.GetMapPosFromWorldPos,c,CreateVector2D(x,y),id)
+        if ok and pos and pos.GetXY then
+            local u,v=pos:GetXY()
+            u,v=C.number(u),C.number(v)
+            if u and v then return u*100,v*100 end
+        end
+    end
 end
 local function pinPosition(id,pin)
     local x,y=C.number(pin.x),C.number(pin.y)
@@ -57,6 +68,10 @@ local function clip(x1,y1,x2,y2)
         return x1+a*dx,y1+a*dy,x1+b*dx,y1+b*dy
     end
 end
+-- Overlays are collected once per refresh as plain shapes in map percent
+-- (lines, area polygons, pins), then drawn into whichever map shows them:
+-- the small zone map or the continent map. Drawing alone runs while the
+-- view pans or zooms.
 local function stroke(m,x1,y1,x2,y2,r,g,b,a,size)
     if not m.art.CreateLine or m.lineCount>=512 then return end
     x1,y1=m:normalized(x1,y1)
@@ -113,19 +128,22 @@ local function shade(m,poly,r,g,b)
         end
     end
 end
-local function outline(m,id,c,points,r,g,b,a)
+local function addLine(P,x1,y1,x2,y2,r,g,b,a,size)
+    if not (x1 and y1 and x2 and y2) or #P.lines>=2048 then return end
+    P.lines[#P.lines+1]={x1,y1,x2,y2,r,g,b,a,size or 2}
+end
+local function outline(P,id,c,points,r,g,b,a)
     local n=math.min(#points,256)
     if n<6 or n%2~=0 then return end
     local poly={}
     local x,y=worldToMap(id,c,points[n-1],points[n])
     for i=1,n,2 do
         local nx,ny=worldToMap(id,c,points[i],points[i+1])
-        local ax,ay=m:normalized(nx,ny)
-        if ax and ay then poly[#poly+1]={ax,ay} end
-        stroke(m,x,y,nx,ny,r,g,b,a,2.5)
+        if nx and ny then poly[#poly+1]={nx,ny} end
+        addLine(P,x,y,nx,ny,r,g,b,a,2.5)
         x,y=nx,ny
     end
-    if #poly==n/2 then shade(m,poly,r,g,b) end
+    if #poly==n/2 and #P.polys<128 then P.polys[#P.polys+1]={poly=poly,r=r,g=g,b=b} end
 end
 -- Semantic fallbacks for published pins without a texture. These only
 -- affect the custom renderer. Docked Guide and Map keep provider artwork.
@@ -137,10 +155,12 @@ local pinArt={
     ["rares.rare"]="Interface/TargetingFrame/UI-TargetingFrame-Skull",
     ["nav.target"]="Interface/Minimap/Ping/ping5",
 }
-local function drawPin(m,id,layer,pin)
+local PIN_LIMIT=3000
+-- Collect one pin (and its area). True when a pin was kept.
+local function drawPin(P,id,layer,pin,compact)
     local r,g,b,a=color(layer,pin)
     if pin.hull and pin.c then
-        outline(m,id,pin.c,pin.hull,r,g,b,a)
+        outline(P,id,pin.c,pin.hull,r,g,b,a)
     elseif C.number(pin.area) and pin.area>0 then
         local c,x,y=pin.c,C.number(pin.wx),C.number(pin.wy)
         local compat=ps() and ps().Compat
@@ -154,16 +174,12 @@ local function drawPin(m,id,layer,pin)
                 points[#points+1]=x+math.cos(angle)*pin.area
                 points[#points+1]=y+math.sin(angle)*pin.area
             end
-            outline(m,id,c,points,r,g,b,a)
+            outline(P,id,c,points,r,g,b,a)
         end
     end
-    if pin.areaOnly or m.pinCount>=(m.compact and 192 or 512) then return end
+    if pin.areaOnly or #P.pins>=PIN_LIMIT then return end
     local x,y=pinPosition(id,pin)
-    x,y=m:normalized(x,y)
     if not inside(x,y) then return end
-    m.pinCount=m.pinCount+1
-    local t=m.pins[m.pinCount]
-    if not t then t=m.art:CreateTexture(nil,"OVERLAY",nil,4); m.pins[m.pinCount]=t end
     -- Reuse the installed artwork, including native atlas and sprite icons.
     local icon=type(pin.icon)=="string" and pin.icon:match("^map:([%w_-]+)$")
     local texture=pin.texture
@@ -178,40 +194,70 @@ local function drawPin(m,id,layer,pin)
         texture=ok and path or ("Interface/AddOns/Polestar/Media/Nav/"..pin.icon)
     end
     if not texture and pinArt[layer] then texture=pinArt[layer]; r,g,b=1,1,1 end
-    local atlasOK=false
-    if atlas~="" and t.SetAtlas then
-        local known=true
-        if C_Texture and C_Texture.GetAtlasInfo then
-            local ok,info=pcall(C_Texture.GetAtlasInfo,atlas); known=ok and info~=nil
-        end
-        if known then
-            local ok,result=pcall(t.SetAtlas,t,atlas)
-            atlasOK=ok and result~=false
-        end
+    if atlas~="" and C_Texture and C_Texture.GetAtlasInfo then
+        local ok,info=pcall(C_Texture.GetAtlasInfo,atlas)
+        if not (ok and info~=nil) then atlas="" end
     end
-    if atlasOK then
-        t:SetVertexColor(r,g,b,a)
-    elseif C.readable(texture) and (type(texture)=="string" or type(texture)=="number") then
-        t:SetTexture(texture)
-        t:SetTexCoord(unpack(pin.uv or {0,1,0,1}))
-        t:SetVertexColor(r,g,b,a)
-    else
-        -- A generic location dot when the provider supplies only a color.
-        t:SetTexture("Interface/Minimap/Ping/ping5")
-        t:SetTexCoord(0,1,0,1)
-        t:SetVertexColor(r,g,b,a)
-    end
-    if t.SetDrawLayer then t:SetDrawLayer("OVERLAY",layer=="gather" and 3 or 4) end
+    if not (C.readable(texture) and (type(texture)=="string" or type(texture)=="number")) then texture=nil end
     local size=C.number(pin.size) or (layer=="nav.target" and 24 or layer=="nav.spots" and 10 or 16)
-    if m.compact then size=math.max(7,math.min(19,size*.78))
+    if compact then size=math.max(7,math.min(19,size*.78))
     else size=math.max(8,math.min(26,size)) end
+    P.pins[#P.pins+1]={x=x,y=y,atlas=atlas~="" and atlas or nil,texture=texture,uv=pin.uv,
+        r=r,g=g,b=b,a=a,size=size,sub=layer=="gather" and 3 or 4}
+    return true
+end
+local function paintPin(m,p)
+    local x,y=m:normalized(p.x,p.y)
+    if not inside(x,y) then return end
+    m.pinCount=m.pinCount+1
+    local t=m.pins[m.pinCount]
+    if not t then t=m.art:CreateTexture(nil,"OVERLAY",nil,4); m.pins[m.pinCount]=t end
+    local atlasOK=false
+    if p.atlas and t.SetAtlas then
+        local ok,result=pcall(t.SetAtlas,t,p.atlas)
+        atlasOK=ok and result~=false
+    end
+    if not atlasOK then
+        -- A generic location dot when the provider supplies only a color.
+        t:SetTexture(p.texture or "Interface/Minimap/Ping/ping5")
+        t:SetTexCoord(unpack(p.texture and p.uv or {0,1,0,1}))
+    end
+    t:SetVertexColor(p.r,p.g,p.b,p.a)
+    if t.SetDrawLayer then t:SetDrawLayer("OVERLAY",p.sub) end
     -- Keep icon edges inside the image.
     local w,h=m.art:GetWidth(),m.art:GetHeight()
+    local size=p.size
     t:SetSize(size,size)
     t:ClearAllPoints()
     t:SetPoint("CENTER",m.art,"TOPLEFT",math.max(size/2,math.min(w-size/2,x*w/100)),
         -math.max(size/2,math.min(h-size/2,y*h/100)))
     t:Show()
+end
+local function paint(m,P)
+    m.lines,m.pins,m.fills=m.lines or {},m.pins or {},m.fills or {}
+    m.lineCount,m.pinCount,m.fillCount=0,0,0
+    if m.drawn and P then
+        for _,l in ipairs(P.lines) do
+            if m.lineCount>=512 then break end
+            stroke(m,l[1],l[2],l[3],l[4],l[5],l[6],l[7],l[8],l[9])
+        end
+        for _,q in ipairs(P.polys) do
+            local poly={}
+            for _,pt in ipairs(q.poly) do
+                local x,y=m:normalized(pt[1],pt[2])
+                poly[#poly+1]={x,y}
+            end
+            shade(m,poly,q.r,q.g,q.b)
+        end
+        local cap=m.compact and 192 or 512
+        for _,p in ipairs(P.pins) do
+            if m.pinCount>=cap then break end
+            paintPin(m,p)
+        end
+    end
+    for i=m.lineCount+1,#m.lines do m.lines[i]:Hide() end
+    for i=m.pinCount+1,#m.pins do m.pins[i]:Hide() end
+    for i=m.fillCount+1,#m.fills do m.fills[i]:Hide() end
 end
 -- Cache the zone subset of larger Polestar layers. Camera movement should
 -- not rescan all rare spawns or every quest across the entire continent.
@@ -291,13 +337,8 @@ local function routeColor(p,kind)
     end
     return 1,.92,.57
 end
-local function renderOverlays(m,id,viewportOnly)
-    m.lines,m.pins,m.fills=m.lines or {},m.pins or {},m.fills or {}
-    m.lineCount,m.pinCount,m.fillCount=0,0,0
-    for _,t in ipairs(m.lines) do t:Hide() end
-    for _,t in ipairs(m.pins) do t:Hide() end
-    for _,t in ipairs(m.fills) do t:Hide() end
-    if not m.drawn or not id then return end
+local function collect(m,id,viewportOnly)
+    local P={lines={},pins={},polys={}}
     local p=ps()
     -- Render Polestar's real route, never invent a straight line or walk path.
     local route=routeVisible(p,m) and p.Nav and p.Nav.GetRouteGeometry and p.Nav.GetRouteGeometry()
@@ -308,12 +349,12 @@ local function renderOverlays(m,id,viewportOnly)
             local alpha=C.number(setting(p,m.compact and "nav.minimapRouteAlpha" or "nav.worldRouteAlpha")) or 1
             local later=C.number(setting(p,"nav.laterAlpha")) or .55
             for i,pt in ipairs(leg.pts or {}) do
-                if i>2048 or m.lineCount>=384 then break end
+                if i>2048 or #P.lines>=384 then break end
                 local c,wx,wy=routePoint(pt)
                 if c and wx and wy and lc==c and lx and ly then
                     local x,y=worldToMap(id,lc,lx,ly)
                     local nx,ny=worldToMap(id,c,wx,wy)
-                    stroke(m,x,y,nx,ny,r,g,b,alpha*(leg.current and 1 or later),leg.current and 4 or 2.5)
+                    addLine(P,x,y,nx,ny,r,g,b,alpha*(leg.current and 1 or later),leg.current and 4 or 2.5)
                 end
                 lc,lx,ly=c,wx,wy
             end
@@ -326,11 +367,10 @@ local function renderOverlays(m,id,viewportOnly)
             -- Read the existing layer. Respect Polestar's own layer switches.
             if surfaceVisible(p,m,name) and (not p.Pins.IsLayerVisible or p.Pins.IsLayerVisible(name)) then
                 for i,pin in ipairs(zonePins(m,id,name,p.Pins.GetLayer(name),viewportOnly)) do
-                    if i>4000 or m.pinCount>=(m.compact and 192 or 512) then break end
-                    local prior=m.pinCount
-                    drawPin(m,id,name,pin)
-                    if name=="nav.target" and m.pinCount>prior then hasTarget=true end
-                    if m.pinCount>prior and name:match("^quests%.") then
+                    if i>4000 or #P.pins>=PIN_LIMIT then break end
+                    local kept=drawPin(P,id,name,pin,m.compact)
+                    if name=="nav.target" and kept then hasTarget=true end
+                    if kept and name:match("^quests%.") then
                         if C.number(pin.questID) then seenQuests[pin.questID]=true end
                         for _,qid in ipairs(type(pin.refs)=="table" and pin.refs or {}) do
                             if C.number(qid) then seenQuests[qid]=true end
@@ -343,19 +383,49 @@ local function renderOverlays(m,id,viewportOnly)
     -- Older Polestar versions may not expose the layers; show known target.
     if not hasTarget and p and surfaceVisible(p,m,"nav.target") and p.Nav and p.Nav.GetTarget and not (p.Pins and p.Pins.GetLayer and p.Pins.GetLayer("nav.target")) then
         local t=p.Nav.GetTarget()
-        if t then drawPin(m,id,"nav.target",t) end
+        if t then drawPin(P,id,"nav.target",t,m.compact) end
     end
-    if C.mapExtraPins then
-        local native,gather=C.mapExtraPins(m,id,viewportOnly)
+    -- Native and gathering pins are read per zone. On the continent map,
+    -- m.extraZones lists the zones to read (the player's and the goal's),
+    -- each with its rectangle in continent percent.
+    local function extras(holder,zone,place)
+        local native,gather=C.mapExtraPins(holder,zone,viewportOnly)
         for _,pin in ipairs(native) do
-            if not pin.questID or not seenQuests[pin.questID] then drawPin(m,id,"native",pin) end
+            if not pin.questID or not seenQuests[pin.questID] then drawPin(P,id,"native",place(pin),m.compact) end
         end
         for _,pin in ipairs(gather) do
-            if m.pinCount>=(m.compact and 192 or 512) then break end
-            drawPin(m,id,"gather",pin)
+            if #P.pins>=PIN_LIMIT then break end
+            drawPin(P,id,"gather",place(pin),m.compact)
         end
     end
+    if C.mapExtraPins and m.extraZones then
+        m.zoneHolders=m.zoneHolders or {}
+        for _,z in ipairs(m.extraZones) do
+            local holder=m.zoneHolders[z.id] or {compact=m.compact}
+            m.zoneHolders[z.id]=holder
+            extras(holder,z.id,function(pin)
+                local q={}
+                for k,v in pairs(pin) do q[k]=v end
+                q.map=id
+                q.x=z.x0+(C.number(pin.x) or 0)/100*(z.x1-z.x0)
+                q.y=z.y0+(C.number(pin.y) or 0)/100*(z.y1-z.y0)
+                return q
+            end)
+        end
+    elseif C.mapExtraPins then
+        extras(m,id,function(pin) return pin end)
+    end
+    return P
 end
+-- Collect (unless only the view moved) and draw.
+local function renderOverlays(m,id,viewportOnly)
+    if not m.drawn or not id then paint(m,nil); return end
+    if not (viewportOnly and m.prims and m.primsId==id) then
+        m.prims,m.primsId=collect(m,id,viewportOnly),id
+    end
+    paint(m,m.prims)
+end
+
 
 C.renderMapOverlays=renderOverlays
 local function label(parent,x,y,w,font,color)
@@ -414,6 +484,7 @@ function guide:layout()
     self.holder:SetPoint("TOPLEFT",4,-top)
     self.holder:SetSize(rw-8,height)
     self.map:setSize(rw-8,height)
+    if self.world then self.world:setSize(rw-8,height) end
     self.legend:ClearAllPoints()
     self.legend:SetPoint("TOPLEFT",6,-(PAGE_H-29))
     self.legend:SetWidth(rw-146)
@@ -458,21 +529,35 @@ function guide:build(frame)
     C.fill(right,.06,.065,.075)
     self.zone=label(right,6,-4,310,18); twoLines(self.zone)
     local player=C.button(right,"Player",72,34,function()
-        self.follow=true; self.selectedGoal=nil; self.map:reset(); self.focusRevision=(self.focusRevision or 0)+1; C.refresh()
+        self.follow=true; self.selectedGoal=nil; self.map:reset(); self.focusRevision=(self.focusRevision or 0)+1
+        if self.world then self.world.handUntil=nil end
+        C.refresh()
     end)
     player:SetPoint("TOPLEFT",5,-38)
     local target=C.button(right,"Objective",98,34,function()
-        self.follow=false; self.selectedGoal=nil; self.map:reset(); self.focusRevision=(self.focusRevision or 0)+1; C.refresh()
+        self.follow=false; self.selectedGoal=nil; self.map:reset(); self.focusRevision=(self.focusRevision or 0)+1
+        if self.world then self.world.handUntil=nil end
+        C.refresh()
     end)
     target:SetPoint("TOPLEFT",81,-38)
-    local plus=C.button(right,"+",36,34,function() if not C.zoomNativeWorldMap(1) then self.map:changeZoom(1.4); C.refresh() end end)
+    local plus=C.button(right,"+",36,34,function()
+        if self.worldOn then self.world:zoomBy(1.4) return end
+        if not C.zoomNativeWorldMap(1) then self.map:changeZoom(1.4); C.refresh() end
+    end)
     plus:SetPoint("TOPRIGHT",-5,-38)
-    local minus=C.button(right,"-",36,34,function() if not C.zoomNativeWorldMap(-1) then self.map:changeZoom(1/1.4); C.refresh() end end)
+    local minus=C.button(right,"-",36,34,function()
+        if self.worldOn then self.world:zoomBy(1/1.4) return end
+        if not C.zoomNativeWorldMap(-1) then self.map:changeZoom(1/1.4); C.refresh() end
+    end)
     minus:SetPoint("TOPRIGHT",-45,-38)
     self.mapControls={player,target,plus,minus}
     self.holder=CreateFrame("Frame",nil,right)
     self.holder:SetPoint("TOPLEFT",4,-76); self.holder:SetSize(318,244)
     self.map=C.newMap(self.holder,318,244)
+    if C.newWorldCanvas then
+        self.world=C.newWorldCanvas(self.holder,318,244)
+        self.world.art:Hide()
+    end
     C.createWorldMapDock(self.holder,self.map.art)
     self.legend=label(right,6,-331,180,14,{.67,.76,.82}); twoLines(self.legend)
     local expand,bg,l=C.button(right,"Expand",78,32,function()
@@ -568,6 +653,17 @@ function guide:refresh()
     local id=self.follow and playerMap or (target and C.number(target.map)) or playerMap
     local info=id and C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(id)
     self.zone:SetText(info and C.text(info.name,"Map") or C.text(GetZoneText and GetZoneText(),"Map"))
+    -- The continent map (default; /thorcompanion guidemap native for the
+    -- game's own map).
+    if self.world and C.db and C.db.guideMap~="native" then
+        self:worldMap(playerMap,target)
+        return
+    end
+    if self.worldOn then
+        self.worldOn=false
+        self.world.art:Hide()
+        self.map.art:Show()
+    end
     -- Native canvas receives the same objective/player target. Only refocus
     -- when the step, target, zone or explicit selection changes so touch
     -- panning and native zoom aren't overwritten by periodic refreshes.
@@ -637,6 +733,61 @@ function guide:refresh()
     local status=C.worldMapDockStatus()
     self.legend:SetText(status or string.format("%.1fx %s",self.map.zoom,self.map.manual and "Manual" or self.follow and "Player" or "Goal"))
 end
-function guide:live(dt) if not C.nativeWorldMapActive() then self.map:live(dt,self.follow) end end
+-- Guide on the continent map. Objective: the camera fits player and goal
+-- (zooming out across zones and in as the goal gets near); Player: it
+-- follows the player. A goal on another continent shows that continent.
+-- The view jumps only on first show and on the Player/Objective buttons;
+-- step and goal changes ease there like any other move.
+function guide:worldMap(playerMap,target)
+    local w=self.world
+    if not self.worldOn then
+        self.worldOn=true
+        if C.releaseWorldMap then C.releaseWorldMap() end
+        self.map.art:Hide()
+        w.art:Show()
+        w.snap=true
+    end
+    if self.compactMap or not self.dockedMap then
+        self.compactMap=false; self.dockedMap=true
+        self:layout()
+    end
+    for _,button in ipairs(self.mapControls) do button:Show() end
+    local cid=C.continentOf(playerMap)
+    local goalCid=target and C.continentOf(target.map)
+    if not self.follow and goalCid and goalCid~=cid then cid=goalCid end
+    cid=cid or goalCid
+    w:setMap(cid)
+    if not cid then
+        w:update(); renderOverlays(w,nil)
+        self.legend:SetText("World map: not on a continent")
+        return
+    end
+    local px,py=C.playerPosition(cid)
+    local gx,gy
+    if target and not self.follow then
+        gx,gy=pinPosition(cid,target)
+        if not inside(gx,gy) then gx,gy=nil,nil end
+    end
+    w.playerZone=w:zoneFor(playerMap)
+    w.goalZone=target and w:zoneFor(target.map) or nil
+    local zones={}
+    if w.playerZone then zones[1]=w.playerZone end
+    if w.goalZone and w.goalZone~=w.playerZone then zones[#zones+1]=w.goalZone end
+    w.extraZones=zones
+    local key=tostring(self.focusRevision or 0)..":"..tostring(self.follow)
+    local snap=w.aimKey~=key
+    w.aimKey=key
+    w:aim(px,py,gx,gy,not self.follow,snap)
+    w:update()
+    renderOverlays(w,cid)
+    w.markerState=nil
+    w:player()
+    local mode=w.mode or (self.follow and "Player" or "Objective")
+    self.legend:SetText(string.format("World map • %s • %.1fx",mode,w.z))
+end
+function guide:live(dt)
+    if self.worldOn then self.world:live(dt)
+    elseif not C.nativeWorldMapActive() then self.map:live(dt,self.follow) end
+end
 C.register("guide","Guide",guide)
 

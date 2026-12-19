@@ -1,12 +1,13 @@
 ## Interface: 16001, 16002, 16003, 16100, 16101, 16200, 120105
 ## Title: ThorCompanion
 ## Notes: Touchscreen dashboard for ThorSplit v2.
-## Version: 0.5.0-alpha.29
+## Version: 0.5.0-alpha.30
 ## Dependencies: ThorSplit
 ## OptionalDeps: Polestar, ControllerForever, OpenMap, OpenMap_MiniMap
 ## SavedVariablesPerCharacter: ThorCompanionDB
 Core.lua
 Panels.lua
+WorldCanvas.lua
 Inventory.lua
 MapMarkers.lua
 WorldMapDock.lua

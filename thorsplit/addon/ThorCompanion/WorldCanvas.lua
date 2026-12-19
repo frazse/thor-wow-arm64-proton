@@ -1,0 +1,397 @@
+-- ThorCompanion's own continent map for the Guide: every zone of the
+-- continent drawn in one picture, so the view can zoom smoothly from a few
+-- yards to the whole continent with no map switches.
+--
+-- Picture: the continent's own art underneath, and on top of it each zone's
+-- explored-area art placed at the zone's rectangle on the continent
+-- (C_Map.GetMapRectOnMap). Zone art fades in as a zone grows on screen.
+-- Unexplored ground shows the continent art. Positions are continent map
+-- coordinates in percent (0..100), the same units as the Guide's overlays,
+-- so its pins, areas and route draw here unchanged.
+--
+-- Like the small map in Panels.lua, textures are cropped to the viewport
+-- with texture coordinates; no frame larger than the viewport is made.
+local _, C = ...
+local canvas={}
+canvas.__index=canvas
+
+local CONTINENT=Enum and Enum.UIMapType and Enum.UIMapType.Continent or 2
+local ZONE=Enum and Enum.UIMapType and Enum.UIMapType.Zone or 3
+local DETAIL_FROM,DETAIL_FULL=140,260 -- zone width on screen where its art fades in
+local CITY_AREA=30   -- zones smaller than this (percent^2 of continent) draw above others
+local MARGIN=48      -- screen units kept clear around player and goal
+local SPEED=3        -- higher: the view catches up faster
+local ZOOM_MAX=40    -- 1 = whole continent width in the box
+local HAND=4         -- seconds a touch or +/- holds the view
+canvas.MARGIN,canvas.SPEED=MARGIN,SPEED
+
+local function clamp(v,lo,hi) return math.max(lo,math.min(hi,v)) end
+local function now() return GetTime and C.number(GetTime()) or 0 end
+
+-- The continent a map belongs to (itself, or a parent), or nil for maps
+-- above continents and maps not placed on one.
+function C.continentOf(id)
+    for _=1,10 do
+        id=C.number(id)
+        local info=id and C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(id)
+        if not info then return end
+        local kind=C.number(info.mapType)
+        if kind==CONTINENT then return id end
+        if not kind or kind<CONTINENT then return end
+        id=info.parentMapID
+    end
+end
+
+local function artLayer(id)
+    local layers=C_Map and C_Map.GetMapArtLayers and C_Map.GetMapArtLayers(id)
+    local L=layers and layers[1]
+    if not L then return end
+    local w,h,tw,th=C.number(L.layerWidth),C.number(L.layerHeight),C.number(L.tileWidth),C.number(L.tileHeight)
+    if not (w and h and tw and th) or math.min(w,h,tw,th)<=0 then return end
+    return {w=w,h=h,tw=tw,th=th}
+end
+local function baseArt(id)
+    local d=artLayer(id)
+    if not d then return end
+    d.cols,d.rows=math.ceil(d.w/d.tw),math.ceil(d.h/d.th)
+    if d.cols*d.rows>64 then return end
+    local files=C_Map.GetMapArtLayerTextures and C_Map.GetMapArtLayerTextures(id,1)
+    if not files or #files<d.cols*d.rows then return end
+    d.files=files
+    return d
+end
+-- The last texture of a row or column may be padded to a power of two.
+local function padded(n)
+    local p=16
+    while p<n do p=p*2 end
+    return p
+end
+local function exploredArt(id,d)
+    local out={}
+    local api=C_MapExplorationInfo and C_MapExplorationInfo.GetExploredMapTextures
+    if not api then return out end
+    local ok,regions=pcall(api,id)
+    if not ok or type(regions)~="table" or not C.readable(regions) then return out end
+    for _,region in ipairs(regions) do
+        local w,h,x,y=C.number(region.textureWidth),C.number(region.textureHeight),
+            C.number(region.offsetX),C.number(region.offsetY)
+        local files=region.fileDataIDs
+        if w and h and x and y and w>0 and h>0 and type(files)=="table" and not region.isShownByMouseOver then
+            local cols,rows=math.ceil(w/d.tw),math.ceil(h/d.th)
+            for j=0,rows-1 do
+                for i=0,cols-1 do
+                    if #out>=512 then return out end
+                    local file=files[j*cols+i+1]
+                    local pw,ph=math.min(d.tw,w-i*d.tw),math.min(d.th,h-j*d.th)
+                    if file and pw>0 and ph>0 then
+                        out[#out+1]={file=file,x=x+i*d.tw,y=y+j*d.th,w=pw,h=ph,
+                            fw=i==cols-1 and padded(pw) or d.tw,fh=j==rows-1 and padded(ph) or d.th,
+                            top=region.isDrawOnTopLayer and 1 or 0}
+                    end
+                end
+            end
+        end
+    end
+    return out
+end
+local function rectOn(zone,cid)
+    local fn=C_Map and C_Map.GetMapRectOnMap
+    if not fn then return end
+    local ok,x0,x1,y0,y1=pcall(fn,zone,cid)
+    x0,x1,y0,y1=C.number(x0),C.number(x1),C.number(y0),C.number(y1)
+    if not ok or not (x0 and x1 and y0 and y1) or x1<=x0 or y1<=y0 then return end
+    return x0*100,x1*100,y0*100,y1*100
+end
+
+function C.newWorldCanvas(parent,w,h)
+    local self=setmetatable({w=w,h=h,cx=50,cy=50,z=1,zones={},basePool={},dirty=true,arrow={}},canvas)
+    local art=CreateFrame("Frame",nil,parent)
+    self.art=art
+    art:SetPoint("CENTER",parent,"CENTER")
+    art:SetSize(w,h)
+    if art.SetClipsChildren then pcall(art.SetClipsChildren,art,true) end
+    C.fill(art,.075,.08,.09)
+    self.note=C.label(art,15)
+    self.note:SetPoint("CENTER")
+    self.note:SetText("Map unavailable")
+    -- Zone under the middle of the view, top left.
+    self.nameBg=art:CreateTexture(nil,"OVERLAY",nil,6)
+    self.nameBg:SetColorTexture(0,0,0,.55)
+    self.name=C.label(art,15,{.92,.86,.66})
+    self.name:SetPoint("TOPLEFT",art,"TOPLEFT",8,-6)
+    self.name:SetDrawLayer("OVERLAY",7)
+    self.nameBg:SetPoint("TOPLEFT",self.name,"TOPLEFT",-5,4)
+    self.nameBg:SetPoint("BOTTOMRIGHT",self.name,"BOTTOMRIGHT",5,-4)
+    self.marker=art:CreateTexture(nil,"OVERLAY",nil,7)
+    self.marker:SetColorTexture(.3,.88,1,1)
+    self.marker:SetSize(9,9)
+    self.marker:Hide()
+    art:EnableMouse(true)
+    art:EnableMouseWheel(true)
+    art:SetScript("OnMouseWheel",function(_,d) self:zoomBy(d>0 and 1.4 or 1/1.4) end)
+    local function stop(f) f:SetScript("OnUpdate",nil) end
+    art:SetScript("OnMouseUp",stop)
+    art:SetScript("OnHide",stop)
+    art:SetScript("OnMouseDown",function(f,button)
+        if button~="LeftButton" or not GetCursorPosition then return end
+        local x,y=GetCursorPosition()
+        f:SetScript("OnUpdate",function()
+            if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then stop(f); return end
+            local nx,ny=GetCursorPosition()
+            local scale=f:GetEffectiveScale()
+            if scale>0 and (nx~=x or ny~=y) then self:pan((nx-x)/scale,(ny-y)/scale) end
+            x,y=nx,ny
+        end)
+    end)
+    return self
+end
+
+-- Size of the continent picture in its own pixels (the aspect for spans).
+function canvas:dims()
+    local b=self.base
+    if b then return b.w,b.h end
+    return 1002,668
+end
+function canvas:spans(z)
+    local lw,lh=self:dims()
+    z=z or self.z
+    local sx=100/z
+    return sx,(lw/z*self.h/self.w)/lh*100
+end
+function canvas:zoomRange()
+    local lw,lh=self:dims()
+    return math.min(1,lw*self.h/(self.w*lh)),ZOOM_MAX
+end
+function canvas:clampView(x,y,z)
+    local lo,hi=self:zoomRange()
+    z=clamp(z,lo,hi)
+    local sx,sy=self:spans(z)
+    x=sx>=100 and 50 or clamp(x,sx/2,100-sx/2)
+    y=sy>=100 and 50 or clamp(y,sy/2,100-sy/2)
+    return x,y,z
+end
+function canvas:bounds()
+    local sx,sy=self:spans()
+    return self.cx-sx/2,self.cy-sy/2,sx,sy
+end
+-- Continent percent -> percent of the viewport (what the overlays use).
+function canvas:normalized(x,y)
+    if not x or not y then return end
+    local l,t,sx,sy=self:bounds()
+    return (x-l)*100/sx,(y-t)*100/sy
+end
+function canvas:setView(x,y,z)
+    x,y,z=self:clampView(x,y,z)
+    if x~=self.cx or y~=self.cy or z~=self.z then
+        self.cx,self.cy,self.z=x,y,z
+        self.dirty=true
+    end
+end
+function canvas:setSize(w,h)
+    if w~=self.w or h~=self.h then
+        self.w,self.h=w,h
+        self.art:SetSize(w,h)
+        self.dirty=true
+    end
+end
+-- Hand input: pan, wheel and +/- hold the view for HAND seconds.
+function canvas:hold() self.handUntil=now()+HAND end
+function canvas:pan(dx,dy)
+    local sx,sy=self:spans()
+    self:hold()
+    self:setView(self.cx-dx/self.w*sx,self.cy+dy/self.h*sy,self.z)
+    self:paint()
+end
+function canvas:zoomBy(f)
+    self:hold()
+    self:setView(self.cx,self.cy,self.z*f)
+    self:paint()
+end
+
+function canvas:hideZone(zone)
+    for _,t in ipairs(zone.pool) do t:Hide() end
+end
+function canvas:setMap(cid)
+    if cid==self.cid and self.explorationRevision==C.explorationRevision then return end
+    if cid~=self.cid then
+        for _,zone in ipairs(self.zones) do self:hideZone(zone) end
+        self.cid=cid
+        self.base=cid and baseArt(cid)
+        self.zones={}
+        local kids=cid and C_Map.GetMapChildrenInfo and C_Map.GetMapChildrenInfo(cid,ZONE,false)
+        for _,kid in ipairs(type(kids)=="table" and kids or {}) do
+            local id=C.number(kid.mapID)
+            local x0,x1,y0,y1
+            if id then x0,x1,y0,y1=rectOn(id,cid) end
+            local d=x0 and artLayer(id)
+            if d then
+                self.zones[#self.zones+1]={id=id,name=C.text(kid.name),x0=x0,x1=x1,y0=y0,y1=y1,d=d,
+                    area=(x1-x0)*(y1-y0),pool={}}
+            end
+        end
+        -- Big zones first; cities and other small maps above them.
+        table.sort(self.zones,function(a,b) return a.area>b.area end)
+        self.snap=true
+    end
+    for _,zone in ipairs(self.zones) do zone.explored=exploredArt(zone.id,zone.d) end
+    self.explorationRevision=C.explorationRevision
+    self.dirty=true
+end
+-- The zone entry a map belongs to (the map itself or a parent).
+function canvas:zoneFor(id)
+    for _=1,6 do
+        id=C.number(id)
+        if not id then return end
+        for _,zone in ipairs(self.zones) do if zone.id==id then return zone end end
+        local info=C_Map.GetMapInfo and C_Map.GetMapInfo(id)
+        id=info and info.parentMapID
+    end
+end
+-- The view that frames the zone with a little room around it.
+function canvas:zoneZoom(zone)
+    local lw,lh=self:dims()
+    local zw=(zone.x1-zone.x0)/100*lw
+    local zh=(zone.y1-zone.y0)/100*lh
+    local s=math.min(self.w*.9/zw,self.h*.9/zh)
+    return s*lw/self.w
+end
+
+-- Where the camera should go. Objective: player and goal just inside the
+-- box (in screen units); goal alone: its zone; Player: the player at the
+-- current zoom (its zone on the first frame). snap: jump there now.
+function canvas:aim(px,py,gx,gy,objective,snap)
+    if not self.cid then return end
+    snap=snap or self.snap
+    self.snap=nil
+    local lw,lh=self:dims()
+    local target
+    if objective and gx and gy and px and py then
+        local dx=math.abs(gx-px)/100*lw
+        local dy=math.abs(gy-py)/100*lh
+        local s=math.min((self.w-2*MARGIN)/math.max(dx,1),(self.h-2*MARGIN)/math.max(dy,1))
+        target={x=(gx+px)/2,y=(gy+py)/2,z=s*lw/self.w,mode="Player + goal"}
+    elseif objective and gx and gy then
+        local zone=self.goalZone
+        target={x=gx,y=gy,z=zone and self:zoneZoom(zone) or 8,mode="Objective"}
+    elseif px and py then
+        local zone=self.playerZone
+        target={x=px,y=py,z=(snap or not self.followZoom) and zone and self:zoneZoom(zone) or nil,mode="Following player"}
+        if target.z then self.followZoom=true end
+    end
+    self.target=target
+    self.mode=target and target.mode or nil
+    if target and snap then
+        self:setView(target.x,target.y,target.z or self.z)
+        self.target=nil
+    end
+end
+
+-- Ease toward the target; true when the view moved.
+function canvas:ease(dt)
+    local t=self.target
+    if not t then return false end
+    local n=now()
+    if (self.handUntil and n<self.handUntil) or (IsMouseButtonDown and IsMouseButtonDown("LeftButton")) then return false end
+    local tx,ty,tz=self:clampView(t.x,t.y,t.z or self.z)
+    local k=1-math.exp(-math.min(dt,.1)*SPEED)
+    local x=self.cx+(tx-self.cx)*k
+    local y=self.cy+(ty-self.cy)*k
+    local z=self.z*(tz/self.z)^k -- zoom in log space: in and out feel the same
+    if math.abs(tx-x)<.002 and math.abs(ty-y)<.002 and math.abs(z/tz-1)<.002 then
+        x,y,z=tx,ty,tz
+        self.target=nil
+    end
+    self:setView(x,y,z)
+    return true
+end
+
+local function place(self,tex,file,layer,px,py,pw,ph,fw,fh,alpha,draw,sub)
+    -- clip the tile to its layer, then to the view, in the layer's pixels
+    local l,t,sx,sy=self:bounds()
+    local x0,y0=math.max(px,0,(l-layer.ox)/layer.sx),math.max(py,0,(t-layer.oy)/layer.sy)
+    local x1=math.min(px+pw,layer.w,(l+sx-layer.ox)/layer.sx)
+    local y1=math.min(py+ph,layer.h,(t+sy-layer.oy)/layer.sy)
+    if x1<=x0 or y1<=y0 then tex:Hide(); return end
+    if tex.file~=file then tex:SetTexture(file); tex.file=file end
+    tex:SetDrawLayer(draw,sub)
+    local W,H=self.w,self.h
+    tex:ClearAllPoints()
+    tex:SetPoint("TOPLEFT",self.art,"TOPLEFT",(layer.ox+x0*layer.sx-l)/sx*W,-(layer.oy+y0*layer.sy-t)/sy*H)
+    tex:SetSize((x1-x0)*layer.sx/sx*W,(y1-y0)*layer.sy/sy*H)
+    tex:SetTexCoord((x0-px)/fw,(x1-px)/fw,(y0-py)/fh,(y1-py)/fh)
+    tex:SetAlpha(alpha)
+    tex:Show()
+end
+local function texture(self,pool,i)
+    local t=pool[i]
+    if not t then
+        t=self.art:CreateTexture(nil,"ARTWORK")
+        if t.SetSnapToPixelGrid then t:SetSnapToPixelGrid(false); t:SetTexelSnappingBias(0) end
+        pool[i]=t
+    end
+    return t
+end
+function canvas:draw()
+    self.dirty=false
+    local b=self.base
+    if not b then
+        for _,t in ipairs(self.basePool) do t:Hide() end
+        for _,zone in ipairs(self.zones) do self:hideZone(zone) end
+        self.note:SetText(self.cid and "Map artwork unavailable" or "Map unavailable")
+        self.name:SetText(""); self.nameBg:Hide()
+        self.drawn=false
+        return
+    end
+    self.note:SetText("")
+    local base={ox=0,oy=0,sx=100/b.w,sy=100/b.h,w=b.w,h=b.h}
+    for j=0,b.rows-1 do
+        for i=0,b.cols-1 do
+            local n=j*b.cols+i+1
+            place(self,texture(self,self.basePool,n),b.files[n],base,i*b.tw,j*b.th,b.tw,b.th,b.tw,b.th,1,"BACKGROUND",0)
+        end
+    end
+    local l,t,sx,sy=self:bounds()
+    local named
+    for _,zone in ipairs(self.zones) do
+        local width=(zone.x1-zone.x0)/sx*self.w
+        local alpha=clamp((width-DETAIL_FROM)/(DETAIL_FULL-DETAIL_FROM),0,1)
+        local visible=zone.x1>l and zone.x0<l+sx and zone.y1>t and zone.y0<t+sy
+        local n=0
+        if alpha>0 and visible then
+            local d=zone.d
+            local layer={ox=zone.x0,oy=zone.y0,sx=(zone.x1-zone.x0)/d.w,sy=(zone.y1-zone.y0)/d.h,w=d.w,h=d.h}
+            local sub=zone.area<CITY_AREA and 2 or -4
+            for _,r in ipairs(zone.explored or {}) do
+                n=n+1
+                place(self,texture(self,zone.pool,n),r.file,layer,r.x,r.y,r.w,r.h,r.fw,r.fh,alpha,"ARTWORK",sub+r.top)
+            end
+        end
+        for i=n+1,#zone.pool do zone.pool[i]:Hide() end
+        -- smallest zone under the middle of the view names it
+        if zone.x0<=self.cx and zone.x1>=self.cx and zone.y0<=self.cy and zone.y1>=self.cy
+            and (not named or zone.area<named.area) then named=zone end
+    end
+    local info=not named and C_Map.GetMapInfo and C_Map.GetMapInfo(self.cid)
+    local text=named and named.name or (info and C.text(info.name)) or ""
+    self.name:SetText(text)
+    self.nameBg:SetShown(text~="")
+    self.drawn=true
+end
+function canvas:player()
+    if C.mapPlayer then C.mapPlayer(self,C.playerPosition(self.cid)) end
+end
+-- Redraw the art and the Guide's overlays (cached, viewport only).
+function canvas:paint()
+    if self.dirty then self:draw() end
+    if C.renderMapOverlays then C.renderMapOverlays(self,self.cid,true) end
+    self.markerState=nil
+    self:player()
+end
+function canvas:update()
+    if self.dirty then self:draw() end
+    self:player()
+end
+function canvas:live(dt)
+    if self:ease(dt) and self.dirty then self:paint()
+    else self:player() end
+end
