@@ -67,21 +67,26 @@ local function padded(n)
     while p<n do p=p*2 end
     return p
 end
+-- Explored areas from the game; seen: every texture file among them, to
+-- tell which areas of the full table (Overlays.lua) are explored.
 local function exploredArt(id,d)
-    local out={}
+    local out,seen={},{}
     local api=C_MapExplorationInfo and C_MapExplorationInfo.GetExploredMapTextures
-    if not api then return out end
+    if not api then return out,seen end
     local ok,regions=pcall(api,id)
-    if not ok or type(regions)~="table" or not C.readable(regions) then return out end
+    if not ok or type(regions)~="table" or not C.readable(regions) then return out,seen end
     for _,region in ipairs(regions) do
         local w,h,x,y=C.number(region.textureWidth),C.number(region.textureHeight),
             C.number(region.offsetX),C.number(region.offsetY)
         local files=region.fileDataIDs
+        if type(files)=="table" then
+            for _,file in ipairs(files) do if C.number(file) then seen[file]=true end end
+        end
         if w and h and x and y and w>0 and h>0 and type(files)=="table" and not region.isShownByMouseOver then
             local cols,rows=math.ceil(w/d.tw),math.ceil(h/d.th)
             for j=0,rows-1 do
                 for i=0,cols-1 do
-                    if #out>=512 then return out end
+                    if #out>=512 then return out,seen end
                     local file=files[j*cols+i+1]
                     local pw,ph=math.min(d.tw,w-i*d.tw),math.min(d.th,h-j*d.th)
                     if file and pw>0 and ph>0 then
@@ -93,7 +98,47 @@ local function exploredArt(id,d)
             end
         end
     end
+    return out,seen
+end
+-- Every area of a zone from the game's own data (Overlays.lua), with the
+-- explored ones marked. nil when there is no data for this zone's art.
+local function allAreas(id,d,seen)
+    local data=C.OVERLAYS
+    if not data then return end
+    local art
+    if C_Map.GetMapArtID then
+        local ok,value=pcall(C_Map.GetMapArtID,id)
+        art=ok and C.number(value) or nil
+    end
+    art=art or (C.OVERLAY_ART and C.OVERLAY_ART[id])
+    local list=art and data[art]
+    if not list then return end
+    local out={}
+    for _,o in ipairs(list) do
+        local x,y,w,h,cols,rows,files=o[1],o[2],o[3],o[4],o[5],o[6],o[7]
+        local explored=files[1] and seen[files[1]] or false
+        for j=0,rows-1 do
+            for i=0,cols-1 do
+                local file=files[j*cols+i+1]
+                local pw,ph=math.min(d.tw,w-i*d.tw),math.min(d.th,h-j*d.th)
+                if file and file~=0 and pw>0 and ph>0 and #out<1024 then
+                    out[#out+1]={file=file,x=x+i*d.tw,y=y+j*d.th,w=pw,h=ph,
+                        fw=i==cols-1 and padded(pw) or d.tw,fh=j==rows-1 and padded(ph) or d.th,
+                        top=0,fog=not explored}
+                end
+            end
+        end
+    end
     return out
+end
+-- Unexplored areas: drawn with this tint, or hidden ("off").
+-- /thorcompanion fog on|off|<r> <g> <b>
+local FOG={.62,.78,1}
+local function fogColor()
+    local f=C.db and C.db.fog
+    if f=="off" then return end
+    if type(f)=="table" and C.number(f[1]) and C.number(f[2]) and C.number(f[3]) then return f end
+    return FOG
 end
 local function rectOn(zone,cid)
     local fn=C_Map and C_Map.GetMapRectOnMap
@@ -104,8 +149,17 @@ local function rectOn(zone,cid)
     return x0*100,x1*100,y0*100,y1*100
 end
 
+local all={}
+-- After a fog setting change: draw every continent map again.
+function C.redrawWorldMaps()
+    for _,m in ipairs(all) do
+        m.dirty=true
+        if m.art:IsVisible() then m:paint() end
+    end
+end
 function C.newWorldCanvas(parent,w,h)
     local self=setmetatable({w=w,h=h,cx=50,cy=50,z=1,zones={},basePool={},dirty=true,arrow={}},canvas)
+    all[#all+1]=self
     local art=CreateFrame("Frame",nil,parent)
     self.art=art
     art:SetPoint("CENTER",parent,"CENTER")
@@ -249,7 +303,11 @@ function canvas:setMap(cid)
         table.sort(self.zones,function(a,b) return a.area>b.area end)
         self.snap=true
     end
-    for _,zone in ipairs(self.zones) do zone.explored=exploredArt(zone.id,zone.d) end
+    for _,zone in ipairs(self.zones) do
+        local seen
+        zone.explored,seen=exploredArt(zone.id,zone.d)
+        zone.areas=allAreas(zone.id,zone.d,seen)
+    end
     self.explorationRevision=C.explorationRevision
     self.dirty=true
 end
@@ -335,7 +393,7 @@ function canvas:ease(dt)
     return true
 end
 
-local function place(self,tex,file,layer,px,py,pw,ph,fw,fh,alpha,draw,sub)
+local function place(self,tex,file,layer,px,py,pw,ph,fw,fh,alpha,draw,sub,tint)
     -- clip the tile to its layer, then to the view, in the layer's pixels
     local l,t,sx,sy=self:bounds()
     local x0,y0=math.max(px,0,(l-layer.ox)/layer.sx),math.max(py,0,(t-layer.oy)/layer.sy)
@@ -350,6 +408,8 @@ local function place(self,tex,file,layer,px,py,pw,ph,fw,fh,alpha,draw,sub)
     tex:SetSize((x1-x0)*layer.sx/sx*W,(y1-y0)*layer.sy/sy*H)
     tex:SetTexCoord((x0-px)/fw,(x1-px)/fw,(y0-py)/fh,(y1-py)/fh)
     tex:SetAlpha(alpha)
+    if tint then tex:SetVertexColor(tint[1],tint[2],tint[3],1)
+    else tex:SetVertexColor(1,1,1,1) end
     tex:Show()
 end
 local function texture(self,pool,i)
@@ -411,9 +471,14 @@ function canvas:draw()
                 end
             end
             local sub=city and 2 or -4
-            for _,r in ipairs(zone.explored or {}) do
-                n=n+1
-                place(self,texture(self,zone.pool,n),r.file,layer,r.x,r.y,r.w,r.h,r.fw,r.fh,alpha,"ARTWORK",sub+r.top)
+            -- With the full table: every area, unexplored ones tinted (or
+            -- left out with fog off). Without it: the explored ones only.
+            local fog=zone.areas and fogColor()
+            for _,r in ipairs(zone.areas or zone.explored or {}) do
+                if not r.fog or fog then
+                    n=n+1
+                    place(self,texture(self,zone.pool,n),r.file,layer,r.x,r.y,r.w,r.h,r.fw,r.fh,alpha,"ARTWORK",sub+r.top,r.fog and fog or nil)
+                end
             end
         end
         for i=n+1,#zone.pool do zone.pool[i]:Hide() end

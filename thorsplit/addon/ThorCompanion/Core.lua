@@ -343,6 +343,19 @@ SlashCmdList.THORCOMPANION=function(arg)
         local mode=(arg or ""):lower():match("^%s*%S+%s+(%S+)")
         if mode=="world" or mode=="native" then db.guideMap=mode; dirty=true; sync() end
         say("Map source: "..(db.guideMap=="native" and "native (the game's world map)" or "world (ThorCompanion's continent map)"))
+    elseif cmd=="fog" then
+        -- Unexplored areas on the continent map: tinted (on), hidden (off)
+        -- or tinted with a colour: /thorcompanion fog .6 .8 1
+        local rest=(arg or ""):lower():match("^%s*%S+%s+(.+)$") or ""
+        local r,g,b=rest:match("^([%d.]+)%s+([%d.]+)%s+([%d.]+)")
+        r,g,b=tonumber(r),tonumber(g),tonumber(b)
+        if r and g and b then db.fog={math.min(1,r),math.min(1,g),math.min(1,b)}
+        elseif rest:match("^off") then db.fog="off"
+        elseif rest:match("^on") then db.fog=nil end
+        if C.redrawWorldMaps then C.redrawWorldMaps() end
+        local f=db.fog
+        say("Fog: "..(f=="off" and "off (unexplored areas hidden)" or type(f)=="table" and string.format("tint %.2f %.2f %.2f",f[1],f[2],f[3]) or "on (unexplored areas tinted)")
+            ..(C.OVERLAYS and "" or " - no area data installed, explored areas only"))
     elseif cmd=="minimap" and C.setMinimapMode then
         local mode=(arg or ""):lower():match("^%s*%S+%s+(%S+)")
         if mode=="status" or not mode then say(C.minimapDockStatus()); return end
@@ -357,6 +370,6 @@ SlashCmdList.THORCOMPANION=function(arg)
         db.enabled=true; dirty=true; sync()
         db.page=cmd
         if root then selectPage(cmd) end
-    else say("on | off | home | map | guide | quests | bags | character | cfreset compact/cross | mapsource world/native | minimap native/plain/fit/custom/status | worldmap native/custom/status/debug | combat on/off/status") end
+    else say("on | off | home | map | guide | quests | bags | character | cfreset compact/cross | mapsource world/native | fog on/off/r g b | minimap native/plain/fit/custom/status | worldmap native/custom/status/debug | combat on/off/status") end
 end
 
