@@ -97,6 +97,7 @@ local function selectPage(id,automatic)
         p.frame:SetShown(name==page)
         buttons[name][3]:SetTextColor(name==page and .49 or .89,name==page and .84 or .93,.96)
     end
+    if C.syncMinimapDock then C.syncMinimapDock(true) end
     refresh()
     return true
 end

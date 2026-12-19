@@ -329,22 +329,22 @@ function mapPage:refresh()
     local id=C.playerMap()
     local x,y=C.playerPosition(id)
     local key="map:"..tostring(id)..":"..tostring(self.focusRevision or 0)
-    if C.syncWorldMap(id,x,y,1,key,"map") then
+    if C.syncWorldMap(id,nil,nil,1,key,"map") then
         self.coords:SetText(x and string.format("Player position: %.1f, %.1f",x,y) or "Player position unavailable")
         local provider,kind=C.worldMapProvider()
-        for _,button in ipairs(self.mapControls) do button:SetShown(kind~="pad") end
+        for i,button in ipairs(self.mapControls) do button:SetShown(kind~="pad" or i==3) end
         self.zoomText:SetText(kind=="pad" and "OpenMap • Touch to pan" or (provider.." world map"))
         return
     end
     for _,button in ipairs(self.mapControls) do button:Show() end
     self.map:prepare(id)
-    if x and not self.map.manual then self.map:focus(x,y,self.map.zoom,false) end
+    -- Keep the whole named zone in view; the marker moves over it.
     x,y=self.map:update(id)
     if C.renderMapOverlays then C.renderMapOverlays(self.map,id) end
     self.coords:SetText(x and string.format("Player position: %.1f, %.1f",x,y) or "Player position unavailable")
     self.zoomText:SetText(C.worldMapDockStatus() or string.format("%.1fx  •  Drag to pan",self.map.zoom))
 end
-function mapPage:live(dt) if not C.nativeWorldMapActive() then self.map:live(dt,true) end end
+function mapPage:live(dt) if not C.nativeWorldMapActive() then self.map:live(dt,false) end end
 C.register("map","Map",mapPage)
 
 list("quests","Quests",function()

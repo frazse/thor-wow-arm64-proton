@@ -618,3 +618,24 @@ textures, base artwork is retained. Mouseover-only overlays are omitted.
   toolbars while retaining map providers, pins and touch panning. Restore
   controls for the full Map tab and normal map. The OpenMap controller
   viewport also gains the space previously reserved for Guide map controls.
+
+### 0.5 alpha.19 — Home tab lifecycle and separate map cameras
+
+- OpenMap MiniMap hides its painted body on an inherited minimap OnHide.
+  Keep a hidden Home dock alive instead of treating this as a failed map;
+  repair ordinary anchors out of combat and restore body visibility when
+  Home opens (including automatic combat Home).
+- Map opens on the centre of the current zone, at its fitted zoom, and
+  refits on zone changes. Manual panning persists within the zone; Center
+  returns to the zone.
+- Guide follows player movement in half-percentage-point increments.
+  Objective mode fits both player and objective into the view when their
+  world coordinates are available; player mode centres near the player.
+  Touch pan while stationary is retained until movement/step changes.
+- OpenMap 0.8.19.1 Forever's controller view exposes ShowNow, FitZoom and
+  ViewHalfExtents on its worldmap module. Use those guarded internal
+  methods only for the actual controller view; do not navigate the hidden
+  Blizzard gamepad map. Other versions can still use their manual map.
+- Hide the controller crosshair's lines, map toolbar controls and a
+  detected Quest spawns legend on Guide only; restore them on release.
+  No settings or pin providers in third-party addons are modified.

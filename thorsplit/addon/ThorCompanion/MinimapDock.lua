@@ -422,6 +422,11 @@ local function maintainDockVisibility()
         local ok=pcall(m.Show,m)
         if ok then state.fade.forcedShown=true end
     end
+    -- Inherited OnHide can leave the painted sibling explicitly hidden.
+    -- Only reveal it on the visible dock, including an auto-Home in combat.
+    local body=state.omm and state.omm.body
+    if body and holder:IsVisible() and f:GetParent()==holder and m:IsShown()
+        and safe(body) and not body:IsShown() then pcall(body.Show,body) end
 end
 local function watchClusterFade()
     local skins=cfSkins()
@@ -438,7 +443,7 @@ local function invalidDock()
     local f,m=state.f,_G.Minimap
     if f:GetParent()~=holder then return "parent changed" end
     local p,rel,rp,x,y=f:GetPoint()
-    if p~="CENTER" or rel~=holder or rp~="CENTER" or (x or 0)~=0 or (y or 0)~=0 or f:GetNumPoints()~=1 then return "anchor changed" end
+    if p~="CENTER" or rel~=holder or rp~="CENTER" or (state.rectangle and ((x or 0)~=0 or (y or 0)~=0)) or f:GetNumPoints()~=1 then return "anchor changed" end
     if not f:IsShown() then return "cluster hidden" end
     if not m then return "renderer missing" end
     if state.omm then
@@ -455,7 +460,7 @@ local function fitOpenMap()
     local body=state.omm.body
     if combat() or not safe(body) or not safe(state.f) then return false end
     local root=state.f
-    if not body:IsShown() or not childOf(body,root) or not childOf(_G.Minimap,root) then return false end
+    if not childOf(body,root) or not childOf(_G.Minimap,root) then return false end
     -- Edit Mode / CF can reset the cluster after a fight; repair it in
     -- place rather than releasing and losing our OpenMap body snapshot.
     if root:GetParent()~=holder then root:SetParent(holder) end
@@ -464,6 +469,11 @@ local function fitOpenMap()
         root:ClearAllPoints(); root:SetPoint("CENTER",holder,"CENTER",0,0)
     end
     if not root:IsShown() then root:Show() end
+    -- OpenMap hides its painted body on an inherited Minimap OnHide.
+    -- Hidden Home is not a failed dock, and its geometry need not be fitted.
+    if not holder:IsVisible() then return true end
+    if not body:IsShown() and _G.Minimap:IsShown() then body:Show() end
+    if not body:IsShown() then return false end
     local w,h,bs,hs=C.number(body:GetWidth()),C.number(body:GetHeight()),C.number(body:GetEffectiveScale()),C.number(holder:GetEffectiveScale())
     if not w or not h or not bs or not hs or w<=0 or h<=0 or bs<=0 or hs<=0 then return false end
     local wanted=root:GetScale()*math.min(holder:GetWidth()*hs/(w*bs),holder:GetHeight()*hs/(h*bs))
@@ -558,6 +568,7 @@ function C.syncMinimapDock(enabled)
         if combat() then return end
         if applyFit(true) then
             state.omm.failed=0
+            retries=0
             return
         end
         state.omm.failed=(state.omm.failed or 0)+1
@@ -572,7 +583,8 @@ function C.syncMinimapDock(enabled)
     if combat() then return end
     if state then
         local reason=invalidDock()
-        if state.fade and (reason=="parent changed" or reason=="anchor changed" or reason=="cluster hidden") and safe(state.f) then
+        if not holder:IsVisible() and reason~="parent changed" and reason~="anchor changed" and reason~="cluster hidden" then return end
+        if (reason=="parent changed" or reason=="anchor changed" or reason=="cluster hidden") and safe(state.f) then
             local f=state.f
             local repaired=pcall(function()
                 if f:GetParent()~=holder then f:SetParent(holder) end
@@ -581,6 +593,7 @@ function C.syncMinimapDock(enabled)
             end)
             if repaired then reason=invalidDock() end
         end
+        if not holder:IsVisible() then return end
         if reason then
             -- Login/skin initialization can move a frame after first dock.
             -- Restore then retry a bounded number of times, without styling.
@@ -596,6 +609,7 @@ function C.syncMinimapDock(enabled)
         return
     end
     if failure then
+        if not box:IsVisible() then return end
         if not retryTicks then return end
         retryTicks=retryTicks-1
         if retryTicks>0 then return end

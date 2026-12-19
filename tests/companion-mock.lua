@@ -546,6 +546,20 @@ omm:SetPoint("TOPLEFT",MinimapCluster,"TOPLEFT",3,-8)
 ns.syncMinimapDock(true)
 assert(ns.nativeMinimapActive() and MinimapCluster:GetParent()==ommHost and omm.point[2]==ommHost)
 ControllerForever.Skins.minimapAlpha(1)
+-- OMM's actual inherited OnHide hook explicitly hides the painted body.
+cmd("guide"); omm:Hide()
+for i=1,8 do tick() end
+assert(ns.nativeMinimapActive() and MinimapCluster:GetParent()==ommHost and not omm:IsShown())
+inCombat=true
+events.scripts.OnEvent(events,"PLAYER_REGEN_DISABLED")
+assert(ThorCompanionDB.page=="guide" and omm:IsShown() and MinimapCluster:GetParent()==ommHost)
+inCombat=false
+events.scripts.OnEvent(events,"PLAYER_REGEN_ENABLED")
+omm:Hide()
+for i=1,8 do tick() end
+assert(ns.nativeMinimapActive() and MinimapCluster:GetParent()==ommHost)
+cmd("home")
+assert(omm:IsShown() and MinimapCluster:GetParent()==ommHost)
 assert(ns.setMinimapMode("custom"))
 assert(omm.point[1]=="TOPLEFT" and omm.point[2]==MinimapCluster and Minimap:GetAlpha()==0)
 MinimapCluster.GetChildren=function() return Minimap,nativeHeader,diel end
@@ -958,16 +972,52 @@ OpenMapMenu=CreateFrame("Frame","OpenMapMenu",WorldMapFrame)
 local rail=CreateFrame("Frame",nil,WorldMapFrame)
 rail.main,rail.arrow,rail.favs={}, {}, {}
 local pin=CreateFrame("Frame",nil,sc)
-OpenMap={GetModule=function(_,name) assert(name=="worldmap"); return {padRoots={toggle,tray,fav,OpenMapMenu,rail}} end}
+local cameraCalls=0
+local camera={}
+local mod={padRoots={toggle,tray,fav,OpenMapMenu,rail},
+    FitZoom=function(id) return id==1 and 10 or 12 end,
+    ViewHalfExtents=function(z) return .6/z,.5/z end,
+    ShowNow=function(u,v,z) camera={u,v,z}; cameraCalls=cameraCalls+1 end}
+OpenMap={GetModule=function(_,name) assert(name=="worldmap"); return mod end}
+local pointer=CreateFrame("Frame",nil,WorldMapFrame)
+pointer.diamond=pointer:CreateTexture()
+pointer.lines={pointer:CreateTexture(),pointer:CreateTexture(),pointer:CreateTexture(),pointer:CreateTexture()}
+local legend=CreateFrame("Frame",nil,WorldMapFrame)
+local legendTitle=legend:CreateFontString(); legendTitle:SetText("Quest spawns")
+legend.GetRegions=function() return legendTitle end
+local toolbar=CreateFrame("Button",nil,WorldMapFrame)
+toolbar.IsObjectType=function(_,kind) return kind=="Button" end
+toolbar:SetPoint("TOPLEFT",sc,"TOPLEFT",0,0)
+WorldMapFrame.GetChildren=function() return sc,blackout,pointer,legend,toolbar end
 local past=focusCalls
 tick()
-assert(visibleText("OpenMap • Touch to pan") and not visibleText("Objective") and focusCalls==past)
+assert(visibleText("OpenMap • Following player") and not visibleText("Objective") and focusCalls==past)
+assert(cameraCalls>0 and math.abs(camera[1]-(.2+.1*playerX))<.00001)
+local cameraBefore=cameraCalls
+tick(); assert(cameraCalls==cameraBefore)
+playerX=.45; tick()
+assert(cameraCalls>cameraBefore and math.abs(camera[1]-.245)<.00001)
+assert(not legend:IsShown() and not pointer.lines[1]:IsShown() and pointer.diamond:IsShown() and not toolbar:IsShown())
 assert(not nav:IsShown() and not toggle:IsShown() and not tray:IsShown() and not fav:IsShown() and not OpenMapMenu:IsShown() and not rail:IsShown())
 assert(pin:IsShown())
 cmd("map")
 assert(nav:IsShown() and toggle:IsShown() and tray:IsShown() and fav:IsShown() and OpenMapMenu:IsShown() and rail:IsShown())
+assert(legend:IsShown() and pointer.lines[1]:IsShown() and toolbar:IsShown())
+assert(math.abs(camera[1]-.25)<.00001 and math.abs(camera[2]-.4)<.00001 and camera[3]==10)
+local cameraBefore=cameraCalls
+playerX=.4; tick(); assert(cameraCalls==cameraBefore)
+local oldBest=C_Map.GetBestMapForUnit
+C_Map.GetBestMapForUnit=function() return 2 end
+tick(); assert(camera[3]==12 and cameraCalls>cameraBefore)
+C_Map.GetBestMapForUnit=oldBest
 cmd("guide")
 assert(not nav:IsShown() and not toggle:IsShown() and pin:IsShown())
+OpenMapAPI.Showing=function() return "stitched" end
+tick(); tap("Objective")
+OpenMapAPI.Showing=function() return "pad" end
+tick()
+assert(visibleText("OpenMap • Following objective"))
+assert(math.abs(camera[1]-.25)<.00001 and math.abs(camera[2]-.4)<.00001)
 OpenMapAPI.Showing=nil
 tick()
 assert(visibleText("Objective"))

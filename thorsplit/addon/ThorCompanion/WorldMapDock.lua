@@ -51,6 +51,13 @@ function C.createWorldMapDock(parent,art,surface)
 end
 -- Hide navigation/toolbar chrome only on the small Guide viewport.
 -- Keep pins, quest areas, route lines, player arrow and map interaction.
+local function openMapModule()
+    local om=_G.OpenMap
+    if om and type(om.GetModule)=="function" then
+        local ok,mod=pcall(om.GetModule,om,"worldmap")
+        if ok then return mod end
+    end
+end
 local function guideChrome()
     if not state or activeSlot~=slots.guide or combat() then return end
     local f=state.f
@@ -67,17 +74,15 @@ local function guideChrome()
     hide(f.SidePanelToggle)
     for _,overlay in ipairs(f.overlayFrames or {}) do
         -- Native pin-placement control is an overlay, not a data-provider pin.
-        if overlay.SetActive and overlay.ActiveTexture then hide(overlay) end
+        if (overlay.SetActive and overlay.ActiveTexture) or (overlay.IsObjectType and overlay:IsObjectType("Button")) then hide(overlay) end
     end
     local border=f.BorderFrame
     if border then
         hide(border.CloseButton)
         hide(border.MaximizeMinimizeFrame)
     end
-    local om=_G.OpenMap
-    if om and type(om.GetModule)=="function" then
-        local ok,mod=pcall(om.GetModule,om,"worldmap")
-        if ok and mod and type(mod.padRoots)=="table" then
+    local mod=openMapModule()
+    if mod and type(mod.padRoots)=="table" then
             for i,frame in ipairs(mod.padRoots) do
                 if frame.GetParent and frame:GetParent()==f then
                     if frame.main and frame.arrow and frame.favs then hide(frame) end
@@ -90,8 +95,45 @@ local function guideChrome()
                     end
                 end
             end
+    end
+    -- Direct map chrome, not canvas pins. The controller crosshair's
+    -- four line textures and the quest-spawn legend are separate widgets.
+    local api=_G.OpenMapAPI
+    local canvas=api and api.GetPadMap and api.GetPadMap()
+    local function scan(parent,depth)
+        if not parent or not parent.GetChildren or depth>2 then return end
+        for _,child in ipairs({parent:GetChildren()}) do
+            if child~=f.ScrollContainer and child~=(f.ScrollContainer and f.ScrollContainer.Child) and child~=canvas and safe(child) then
+                if child.diamond and type(child.lines)=="table" and #child.lines==4 then
+                    for _,line in ipairs(child.lines) do hide(line) end
+                end
+                local legend=false
+                if child.GetRegions then
+                    for _,r in ipairs({child:GetRegions()}) do
+                        if r.GetText and C.text(r:GetText()):gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r",""):lower():match("^%s*quest spawns%s*$") then legend=true; break end
+                    end
+                end
+                if legend then hide(child)
+                else
+                    local name=child.GetName and child:GetName() or ""
+                    local button=child.IsObjectType and child:IsObjectType("Button")
+                    local point,relative,rp
+                    if button and child.GetPoint then point,relative,rp=child:GetPoint() end
+                    local corner=relative==f or relative==f.ScrollContainer or relative==f.NavBar
+                    if button and depth==0
+                        and (name:lower():find("map",1,true) or name:lower():find("questie",1,true)
+                        or (corner and (point=="TOPLEFT" or rp=="TOPLEFT"))) then
+                        hide(child)
+                    end
+                    -- Never traverse the provider's painted canvas.
+                    if depth<2 and not (child.IsObjectType and child:IsObjectType("Button")) then scan(child,depth+1) end
+                end
+            end
         end
     end
+    scan(f,0)
+    -- Blizzard attaches some overlay widgets to the ScrollContainer itself.
+    scan(f.ScrollContainer,0)
 end
 local function restore()
     if not state then return true end
@@ -312,27 +354,70 @@ local function openMapKind()
 end
 function C.worldMapProvider()
     local kind=openMapKind()
-    return kind and "OpenMap" or "Native",kind
+    local mod=kind=="pad" and openMapModule()
+    return kind and "OpenMap" or "Native",kind,mod and type(mod.ShowNow)=="function"
 end
-local function focus(id,x,y,zoom,key)
+-- OpenMap 0.8.19.1 exposes the controller view's own ShowNow, FitZoom
+-- and ViewHalfExtents on its worldmap module. These never write Blizzard's
+-- hidden gamepad canvas. Guard them so other versions can keep manual pan.
+local function focusOpenMap(kind,id,x,y,zoom,tracking)
+    local api=_G.OpenMapAPI
+    if not api or not api.WorldFromMap then return false end
+    local mod=openMapModule()
+    local function world(mid,mx,my)
+        if not mid or not mx or not my then return end
+        local u,v=api.WorldFromMap(mid,mx/100,my/100)
+        return C.number(u),C.number(v)
+    end
+    local u,v=world(id,x or 50,y or 50)
+    local l,t=world(id,0,0)
+    local r,b=world(id,100,100)
+    if not (u and v and l and t and r and b) and tracking then
+        id=tracking.playerMap
+        u,v=world(id,tracking.px,tracking.py)
+        l,t=world(id,0,0)
+        r,b=world(id,100,100)
+    end
+    if not (u and v and l and t and r and b) then return false end
+    local extent=math.max(math.abs(r-l),math.abs(b-t))
+    if extent<=0 then return false end
+    local fit=mod and mod.FitZoom and C.number(mod.FitZoom(id))
+    local z=(fit and fit>0 and fit or 1/extent)*(zoom or 1)
+    if tracking then
+        local pu,pv=world(tracking.playerMap,tracking.px,tracking.py)
+        local tu,tv=world(tracking.targetMap,tracking.tx,tracking.ty)
+        if pu and pv then
+            u,v=pu,pv
+            if tu and tv and mod and mod.ViewHalfExtents then
+                u,v=(pu+tu)/2,(pv+tv)/2
+                local hu,hv=mod.ViewHalfExtents(1)
+                hu,hv=C.number(hu),C.number(hv)
+                if hu and hv and hu>0 and hv>0 then
+                    -- Fit both points, with 20% breathing room on every edge.
+                    local dx,dy=math.abs(pu-tu),math.abs(pv-tv)
+                    z=math.min(z,dx>0 and 1.6*hu/dx or z,dy>0 and 1.6*hv/dy or z)
+                end
+            end
+        end
+    end
+    z=math.max(1,z)
+    if kind=="pad" then
+        if mod and type(mod.ShowNow)=="function" then mod.ShowNow(u,v,z); return true end
+        return false
+    end
+    if api.ShowWorld then return api.ShowWorld(u,v,z) end
+    return false
+end
+local function focus(id,x,y,zoom,key,tracking)
     local f=state.f
     local kind=openMapKind()
     key=key..":"..tostring(kind)
     if state.key==key then return true end
     local ok,err=pcall(function()
-        -- OpenMap's controller view deliberately leaves Blizzard's map
-        -- alone. Its public API does not expose a controller-view pan.
-        if kind=="pad" then return end
-        local api=_G.OpenMapAPI
-        if kind=="stitched" and api.WorldFromMap and api.ShowWorld then
-            local u,v=api.WorldFromMap(id,(x or 50)/100,(y or 50)/100)
-            local l,t=api.WorldFromMap(id,0,0)
-            local r,b=api.WorldFromMap(id,1,1)
-            u,v,l,t,r,b=C.number(u),C.number(v),C.number(l),C.number(t),C.number(r),C.number(b)
-            if u and v and l and t and r and b then
-                local extent=math.max(math.abs(r-l),math.abs(b-t))
-                if extent>0 and api.ShowWorld(u,v,math.max(1,(zoom or 1)/extent)) then return end
-            end
+        if kind=="pad" or kind=="stitched" then
+            local worked,result=pcall(focusOpenMap,kind,id,x,y,zoom,tracking)
+            if worked and result then return end
+            if kind=="pad" then return end -- never mutate hidden Blizzard map
         end
         if f:GetMapID()~=id then f:SetMapID(id) end
         if f:GetMapID()~=id then error("map ID rejected") end
@@ -351,7 +436,7 @@ local function focus(id,x,y,zoom,key)
     restore()
     return false
 end
-function C.syncWorldMap(id,x,y,zoom,key,surface)
+function C.syncWorldMap(id,x,y,zoom,key,surface,tracking)
     local slot=slots[surface or "guide"]
     if not slot then return false end
     if slot~=activeSlot then
@@ -397,8 +482,8 @@ function C.syncWorldMap(id,x,y,zoom,key,surface)
     end
     if not state then return false end
     state.w,state.h=box:GetWidth(),box:GetHeight()
-    local active=focus(id,x,y,zoom,key) and C.nativeWorldMapActive()
-    if active then guideChrome() end
+    local active=focus(id,x,y,zoom,key,tracking) and C.nativeWorldMapActive()
+    if active then pcall(guideChrome) end
     C.worldMapDebug()
     return active
 end
