@@ -1,7 +1,7 @@
 -- Optional native world map for Guide and Map. Reuse the live singleton and its
 -- registered providers; never copy pins, providers, or secure controls.
 local _, C = ...
-local box,preview,clip,state,failure,activeSlot,pendingCamera
+local box,preview,clip,state,failure,activeSlot
 local slots={}
 local OWNER="ThorCompanion"
 local MAX_REPAIRS=4
@@ -51,13 +51,6 @@ function C.createWorldMapDock(parent,art,surface)
 end
 -- Hide navigation/toolbar chrome only on the small Guide viewport.
 -- Keep pins, quest areas, route lines, player arrow and map interaction.
-local function openMapModule()
-    local om=_G.OpenMap
-    if om and type(om.GetModule)=="function" then
-        local ok,mod=pcall(om.GetModule,om,"worldmap")
-        if ok then return mod end
-    end
-end
 local function guideChrome()
     if not state or activeSlot~=slots.guide or combat() then return end
     local f=state.f
@@ -74,15 +67,17 @@ local function guideChrome()
     hide(f.SidePanelToggle)
     for _,overlay in ipairs(f.overlayFrames or {}) do
         -- Native pin-placement control is an overlay, not a data-provider pin.
-        if (overlay.SetActive and overlay.ActiveTexture) or (overlay.IsObjectType and overlay:IsObjectType("Button")) then hide(overlay) end
+        if overlay.SetActive and overlay.ActiveTexture then hide(overlay) end
     end
     local border=f.BorderFrame
     if border then
         hide(border.CloseButton)
         hide(border.MaximizeMinimizeFrame)
     end
-    local mod=openMapModule()
-    if mod and type(mod.padRoots)=="table" then
+    local om=_G.OpenMap
+    if om and type(om.GetModule)=="function" then
+        local ok,mod=pcall(om.GetModule,om,"worldmap")
+        if ok and mod and type(mod.padRoots)=="table" then
             for i,frame in ipairs(mod.padRoots) do
                 if frame.GetParent and frame:GetParent()==f then
                     if frame.main and frame.arrow and frame.favs then hide(frame) end
@@ -95,48 +90,10 @@ local function guideChrome()
                     end
                 end
             end
-    end
-    -- Direct map chrome, not canvas pins. The controller crosshair's
-    -- four line textures and the quest-spawn legend are separate widgets.
-    local api=_G.OpenMapAPI
-    local canvas=api and api.GetPadMap and api.GetPadMap()
-    local function scan(parent,depth)
-        if not parent or not parent.GetChildren or depth>2 then return end
-        for _,child in ipairs({parent:GetChildren()}) do
-            if child~=f.ScrollContainer and child~=(f.ScrollContainer and f.ScrollContainer.Child) and child~=canvas and safe(child) then
-                if child.diamond and type(child.lines)=="table" and #child.lines==4 then
-                    for _,line in ipairs(child.lines) do hide(line) end
-                end
-                local legend=false
-                if child.GetRegions then
-                    for _,r in ipairs({child:GetRegions()}) do
-                        if r.GetText and C.text(r:GetText()):gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r",""):lower():match("^%s*quest spawns%s*$") then legend=true; break end
-                    end
-                end
-                if legend then hide(child)
-                else
-                    local name=child.GetName and child:GetName() or ""
-                    local button=child.IsObjectType and child:IsObjectType("Button")
-                    local point,relative,rp
-                    if button and child.GetPoint then point,relative,rp=child:GetPoint() end
-                    local corner=relative==f or relative==f.ScrollContainer or relative==f.NavBar
-                    if button and depth==0
-                        and (name:lower():find("map",1,true) or name:lower():find("questie",1,true)
-                        or (corner and (point=="TOPLEFT" or rp=="TOPLEFT"))) then
-                        hide(child)
-                    end
-                    -- Never traverse the provider's painted canvas.
-                    if depth<2 and not (child.IsObjectType and child:IsObjectType("Button")) then scan(child,depth+1) end
-                end
-            end
         end
     end
-    scan(f,0)
-    -- Blizzard attaches some overlay widgets to the ScrollContainer itself.
-    scan(f.ScrollContainer,0)
 end
 local function restore()
-    pendingCamera=nil
     if not state then return true end
     if combat() or not safe(state.f) then return false end
     local old=state
@@ -159,8 +116,6 @@ local function restore()
         f:SetFrameStrata(old.strata)
         f:SetFrameLevel(old.level)
         f:SetAlpha(old.alpha)
-        if old.hitInsets and f.SetHitRectInsets then pcall(f.SetHitRectInsets,f,unpack(old.hitInsets)) end
-        if old.mouse~=nil and f.EnableMouse then pcall(f.EnableMouse,f,old.mouse) end
         if old.canvas and safe(old.canvas) then
             local s=old.canvas
             s:ClearAllPoints()
@@ -261,12 +216,6 @@ local function placeWindow()
     if math.abs(f:GetWidth()-w)>.5 or math.abs(f:GetHeight()-h)>.5 then
         f:SetSize(w,h); changed=true
     end
-    -- Clip the outer shell's hit rectangle to the real canvas, rather than
-    -- giving decorative title/resize chrome a hit surface beyond the dock.
-    if state.hitInsets and f.SetHitRectInsets then pcall(f.SetHitRectInsets,f,3,3,35,35) end
-    -- The native canvas and OpenMap's own view still accept input themselves.
-    -- The outer window is just a docked shell, not a draggable mouse target.
-    if state.mouse~=nil and f.IsMouseEnabled and f:IsMouseEnabled() then pcall(f.EnableMouse,f,false) end
     if f:GetFrameStrata()~="MEDIUM" then f:SetFrameStrata("MEDIUM") end
     if f:GetFrameLevel()~=clip:GetFrameLevel()+1 then f:SetFrameLevel(clip:GetFrameLevel()+1) end
     return true,changed
@@ -324,14 +273,6 @@ local function attempt()
         width=f:GetWidth(),height=f:GetHeight(),clamped=f.IsClampedToScreen and f:IsClampedToScreen(),repairs=0,
         blackout=f.BlackoutFrame,blackoutShown=f.BlackoutFrame and f.BlackoutFrame:IsShown(),
         canvasPoints=points(f.ScrollContainer),canvasW=f.ScrollContainer:GetWidth(),canvasH=f.ScrollContainer:GetHeight()}
-    if f.GetHitRectInsets and f.SetHitRectInsets then
-        local ok,l,r,t,b=pcall(f.GetHitRectInsets,f)
-        if ok and C.number(l) and C.number(r) and C.number(t) and C.number(b) then old.hitInsets={l,r,t,b} end
-    end
-    if f.IsMouseEnabled and f.EnableMouse then
-        local ok,v=pcall(f.IsMouseEnabled,f)
-        if ok and type(v)=="boolean" then old.mouse=v end
-    end
     state=old
     local moved,err=pcall(function()
         clip:SetSize(box:GetWidth(),box:GetHeight())
@@ -371,88 +312,27 @@ local function openMapKind()
 end
 function C.worldMapProvider()
     local kind=openMapKind()
-    local mod=kind=="pad" and openMapModule()
-    return kind and "OpenMap" or "Native",kind,mod and type(mod.ShowNow)=="function" and C.db.worldMapFollow==true
+    return kind and "OpenMap" or "Native",kind
 end
--- OpenMap 0.8.19.1 exposes the controller view's own ShowNow, FitZoom
--- and ViewHalfExtents on its worldmap module. These never write Blizzard's
--- hidden gamepad canvas. Guard them so other versions can keep manual pan.
-local function focusOpenMap(kind,id,x,y,zoom,tracking)
-    local api=_G.OpenMapAPI
-    if not api or not api.WorldFromMap then return false end
-    local mod=openMapModule()
-    local function world(mid,mx,my)
-        if not mid or not mx or not my then return end
-        local u,v=api.WorldFromMap(mid,mx/100,my/100)
-        return C.number(u),C.number(v)
-    end
-    local u,v=world(id,x or 50,y or 50)
-    local l,t=world(id,0,0)
-    local r,b=world(id,100,100)
-    if not (u and v and l and t and r and b) and tracking then
-        id=tracking.playerMap
-        u,v=world(id,tracking.px,tracking.py)
-        l,t=world(id,0,0)
-        r,b=world(id,100,100)
-    end
-    if not (u and v and l and t and r and b) then return false end
-    local extent=math.max(math.abs(r-l),math.abs(b-t))
-    if extent<=0 then return false end
-    local fit=mod and mod.FitZoom and C.number(mod.FitZoom(id))
-    local z=(fit and fit>0 and fit or 1/extent)*(zoom or 1)
-    if tracking then
-        local pu,pv=world(tracking.playerMap,tracking.px,tracking.py)
-        local tu,tv=world(tracking.targetMap,tracking.tx,tracking.ty)
-        if pu and pv then
-            u,v=pu,pv
-            if tu and tv and mod and mod.ViewHalfExtents then
-                u,v=(pu+tu)/2,(pv+tv)/2
-                local hu,hv=mod.ViewHalfExtents(1)
-                hu,hv=C.number(hu),C.number(hv)
-                if hu and hv and hu>0 and hv>0 then
-                    -- Fit both points, with 20% breathing room on every edge.
-                    local dx,dy=math.abs(pu-tu),math.abs(pv-tv)
-                    z=math.min(z,dx>0 and 1.6*hu/dx or z,dy>0 and 1.6*hv/dy or z)
-                end
-            end
-        end
-    end
-    z=math.max(1,z)
-    if kind=="pad" then
-        if mod and type(mod.ShowNow)=="function" then mod.ShowNow(u,v,z); return true end
-        return false
-    end
-    if api.ShowWorld then return api.ShowWorld(u,v,z) end
-    return false
-end
--- Programmatic pad-camera changes are deferred to an ordinary OnUpdate.
--- Never run unfamiliar third-party view mutations inside a hardware tap.
-function C.invalidateWorldMapCamera()
-    pendingCamera=nil
-    if state then state.key=nil end
-end
-function C.worldMapCameraTick()
-    local request=pendingCamera
-    pendingCamera=nil
-    if not request or state~=request.owner or combat() or not C.nativeWorldMapActive()
-        or C.db.worldMapFollow~=true or openMapKind()~="pad" then return end
-    pcall(focusOpenMap,"pad",request.id,request.x,request.y,request.zoom,request.tracking)
-end
-local function focus(id,x,y,zoom,key,tracking)
+local function focus(id,x,y,zoom,key)
     local f=state.f
     local kind=openMapKind()
     key=key..":"..tostring(kind)
     if state.key==key then return true end
     local ok,err=pcall(function()
-        if kind=="pad" then
-            if C.db.worldMapFollow==true then
-                pendingCamera={owner=state,id=id,x=x,y=y,zoom=zoom,tracking=tracking}
+        -- OpenMap's controller view deliberately leaves Blizzard's map
+        -- alone. Its public API does not expose a controller-view pan.
+        if kind=="pad" then return end
+        local api=_G.OpenMapAPI
+        if kind=="stitched" and api.WorldFromMap and api.ShowWorld then
+            local u,v=api.WorldFromMap(id,(x or 50)/100,(y or 50)/100)
+            local l,t=api.WorldFromMap(id,0,0)
+            local r,b=api.WorldFromMap(id,1,1)
+            u,v,l,t,r,b=C.number(u),C.number(v),C.number(l),C.number(t),C.number(r),C.number(b)
+            if u and v and l and t and r and b then
+                local extent=math.max(math.abs(r-l),math.abs(b-t))
+                if extent>0 and api.ShowWorld(u,v,math.max(1,(zoom or 1)/extent)) then return end
             end
-            return -- never mutate hidden Blizzard map
-        end
-        if kind=="stitched" then
-            local worked,result=pcall(focusOpenMap,kind,id,x,y,zoom,tracking)
-            if worked and result then return end
         end
         if f:GetMapID()~=id then f:SetMapID(id) end
         if f:GetMapID()~=id then error("map ID rejected") end
@@ -471,7 +351,7 @@ local function focus(id,x,y,zoom,key,tracking)
     restore()
     return false
 end
-function C.syncWorldMap(id,x,y,zoom,key,surface,tracking)
+function C.syncWorldMap(id,x,y,zoom,key,surface)
     local slot=slots[surface or "guide"]
     if not slot then return false end
     if slot~=activeSlot then
@@ -517,8 +397,8 @@ function C.syncWorldMap(id,x,y,zoom,key,surface,tracking)
     end
     if not state then return false end
     state.w,state.h=box:GetWidth(),box:GetHeight()
-    local active=focus(id,x,y,zoom,key,tracking) and C.nativeWorldMapActive()
-    if active then pcall(guideChrome) end
+    local active=focus(id,x,y,zoom,key) and C.nativeWorldMapActive()
+    if active then guideChrome() end
     C.worldMapDebug()
     return active
 end
@@ -542,3 +422,4 @@ function C.zoomNativeWorldMap(delta)
     if fn then pcall(fn,f) end
     return true
 end
+

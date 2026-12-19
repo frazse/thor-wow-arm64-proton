@@ -228,6 +228,9 @@ GetTime=function() return 1 end
 local casting=false
 UnitCastingInfo=function() if casting then return "Test cast",nil,nil,0,2000 end end
 local nativeParent=new()
+GamepadMainActionBarFrame=CreateFrame("Frame","GamepadMainActionBarFrame",nativeParent)
+local cfRedraws,cfSetNows,cfBarShows=0,0,0
+local cfPaused=false
 local cfPicture=CreateFrame("Frame","ControllerForeverPadDisplay",nativeParent)
 cfPicture:SetPoint("TOPLEFT",nativeParent,"TOPLEFT",5,-5)
 local compact,cfLayout=false,"cross"
@@ -248,8 +251,11 @@ ControllerForever={PadDisplay={layout=function() return cfLayout end,setLayout=f
         clusterFrame=function(set) if set=="top" then return cluster end end,
         -- Deliberately bogus stale row geometry, which must not be used.
         rowRect={-9999,9999,-1,1},
-        redrawSoon=function() ControllerForever.PadDisplay.placed="ready"; ControllerForever.PadDisplay.spotStamp="ready" end},
-    RuleBar={symbolSetting=function() return symbolSetting end,setPadStyle=function(v) symbolSetting=v end},
+        redrawSoon=function() cfRedraws=cfRedraws+1; ControllerForever.PadDisplay.placed="ready"; ControllerForever.PadDisplay.spotStamp="ready" end,
+        setNow=function() cfSetNows=cfSetNows+1; if GamepadMainActionBarFrame:IsVisible() then cfPicture:Show(); cluster:Show() end end,
+        showBarNow=function() assert(not inCombat); cfBarShows=cfBarShows+1; GamepadMainActionBarFrame:Show() end,
+        isEnabled=function() return true end},
+    RuleBar={isPaused=function() return cfPaused end,isGamepadOn=function() return true end,symbolSetting=function() return symbolSetting end,setPadStyle=function(v) symbolSetting=v end},
     RowBar={compact=function() return compact end,setCompact=function(v) compact=v end,
         compactSymbolsOn=function() return symbols end,setCompactSymbols=function(v) symbols=v end,
         compactEmptyOn=function() return empty end,setCompactEmpty=function(v) empty=v end,
@@ -657,6 +663,34 @@ homeTap("Dock CF")
 tick()
 assert(not compact and cfLayout=="compact" and arrangement=="standard" and symbolSetting=="auto")
 assert(cfPicture:GetParent()~=nativeParent and cfPicture:IsVisible())
+local beforeRedraw=cfRedraws
+cfPicture:SetAlpha(0)
+assert(cfPicture:GetAlpha()==1,"docked picture must not inherit native zero alpha")
+inCombat=true
+events.scripts.OnEvent(events,"PLAYER_REGEN_DISABLED")
+tick()
+inCombat=false
+GamepadMainActionBarFrame:Hide(); cfPicture:Hide(); cluster:Hide()
+events.scripts.OnEvent(events,"PLAYER_REGEN_ENABLED")
+tick()
+assert(GamepadMainActionBarFrame:IsShown() and cfBarShows>0 and cfPicture:IsVisible() and cluster:IsShown() and cfRedraws>beforeRedraw)
+-- A deliberately paused CF stays invisible rather than showing stale visuals.
+cfPaused=true
+cfPicture:SetAlpha(0); cfPicture:Hide()
+tick(); assert(cfPicture:GetAlpha()==0 and not cfPicture:IsShown())
+cfPaused=false
+cmd("guide")
+assert(not cfPicture:IsVisible())
+inCombat=true
+events.scripts.OnEvent(events,"PLAYER_REGEN_DISABLED")
+tick()
+assert(cfPicture:IsVisible() and cfPicture:GetAlpha()==1)
+inCombat=false
+events.scripts.OnEvent(events,"PLAYER_REGEN_ENABLED")
+tick()
+assert(not cfPicture:IsVisible())
+cmd("home")
+tick(); assert(cfPicture:IsVisible())
 -- Mimic CF place(): synchronous correction, without any update tick.
 local dockParent,dockScale=cfPicture:GetParent(),cfPicture:GetScale()
 local _,_,_,dockX,dockY=cfPicture:GetPoint()
@@ -859,8 +893,6 @@ local worldParent=new()
 WorldMapFrame=CreateFrame("Frame","WorldMapFrame",worldParent)
 WorldMapFrame:SetSize(900,600); WorldMapFrame:SetScale(.9)
 WorldMapFrame:SetPoint("TOPLEFT",worldParent,"TOPLEFT",12,-8)
-WorldMapFrame:EnableMouse(true)
-WorldMapFrame:SetHitRectInsets(1,2,3,4)
 WorldMapFrame:Hide()
 local heldWindow,holdCalls=false,0
 OpenMapAPI={HoldWindow=function(owner,on)
@@ -905,12 +937,6 @@ WorldMapFrame.ZoomIn=function() zoomCalls=zoomCalls+1 end
 cmd("worldmap native")
 tap("Objective")
 assert(ns.nativeWorldMapActive() and mapId==1 and WorldMapFrame:GetParent()~=worldParent)
-assert(WorldMapFrame:IsMouseEnabled()==false and WorldMapFrame.insets[3]==35)
-for _,f in ipairs(frames) do
-    if f.text=="Map" and f.parent.scripts.OnClick then
-        assert(f.parent:GetFrameStrata()=="TOOLTIP" and f.parent:IsMouseEnabled())
-    end
-end
 assert(visibleText("Native • Objective") and not blackout:IsShown())
 assert(WorldMapFrame.focus[1]>.5 and WorldMapFrame.focus[2]>.4)
 local function assertMapFit()
@@ -960,7 +986,6 @@ assert(WorldMapFrame.point[1]=="TOPLEFT" and blackout:IsShown() and mapId==2)
 assert(sc:GetWidth()==600 and sc:GetHeight()==400 and sc.point[2]==WorldMapFrame)
 assert(not heldWindow and holdCalls>=2 and WorldMapFrame:IsClampedToScreen() and WorldMapFrame:IsFrameBuffer())
 assert(WorldMapFrame:GetWidth()==900 and WorldMapFrame:GetHeight()==600)
-assert(WorldMapFrame:IsMouseEnabled() and WorldMapFrame.insets[1]==1 and WorldMapFrame.insets[4]==4)
 local stitchedCalls=0
 OpenMapAPI.Showing=function() return "stitched" end
 OpenMapAPI.WorldFromMap=function(id,x,y) return .2+.1*x,.3+.2*y end
@@ -983,69 +1008,16 @@ OpenMapMenu=CreateFrame("Frame","OpenMapMenu",WorldMapFrame)
 local rail=CreateFrame("Frame",nil,WorldMapFrame)
 rail.main,rail.arrow,rail.favs={}, {}, {}
 local pin=CreateFrame("Frame",nil,sc)
-local cameraCalls=0
-local camera={}
-local mod={padRoots={toggle,tray,fav,OpenMapMenu,rail},
-    FitZoom=function(id) return id==1 and 10 or 12 end,
-    ViewHalfExtents=function(z) return .6/z,.5/z end,
-    ShowNow=function(u,v,z) camera={u,v,z}; cameraCalls=cameraCalls+1 end}
-OpenMap={GetModule=function(_,name) assert(name=="worldmap"); return mod end}
-local pointer=CreateFrame("Frame",nil,WorldMapFrame)
-pointer.diamond=pointer:CreateTexture()
-pointer.lines={pointer:CreateTexture(),pointer:CreateTexture(),pointer:CreateTexture(),pointer:CreateTexture()}
-local legend=CreateFrame("Frame",nil,WorldMapFrame)
-local legendTitle=legend:CreateFontString(); legendTitle:SetText("Quest spawns")
-legend.GetRegions=function() return legendTitle end
-local toolbar=CreateFrame("Button",nil,WorldMapFrame)
-toolbar.IsObjectType=function(_,kind) return kind=="Button" end
-toolbar:SetPoint("TOPLEFT",sc,"TOPLEFT",0,0)
-WorldMapFrame.GetChildren=function() return sc,blackout,pointer,legend,toolbar end
+OpenMap={GetModule=function(_,name) assert(name=="worldmap"); return {padRoots={toggle,tray,fav,OpenMapMenu,rail}} end}
 local past=focusCalls
-tick(); ns.worldMapCameraTick()
-assert(cameraCalls==0 and visibleText("OpenMap • Touch to pan"))
-cmd("worldmap follow on")
-assert(log[#log]:find("OpenMap automatic camera: on",1,true))
-log[#log]=nil
-tick(); ns.worldMapCameraTick()
-assert(visibleText("OpenMap • Following player") and not visibleText("Objective") and focusCalls==past)
-assert(cameraCalls>0 and math.abs(camera[1]-(.2+.1*playerX))<.00001)
-local cameraBefore=cameraCalls
-tick(); assert(cameraCalls==cameraBefore)
-playerX=.45; tick(); ns.worldMapCameraTick()
-assert(cameraCalls>cameraBefore and math.abs(camera[1]-.245)<.00001)
-assert(not legend:IsShown() and not pointer.lines[1]:IsShown() and pointer.diamond:IsShown() and not toolbar:IsShown())
+tick()
+assert(visibleText("OpenMap • Touch to pan") and not visibleText("Objective") and focusCalls==past)
 assert(not nav:IsShown() and not toggle:IsShown() and not tray:IsShown() and not fav:IsShown() and not OpenMapMenu:IsShown() and not rail:IsShown())
 assert(pin:IsShown())
-local oldCameraCalls=cameraCalls
-tap("Map") -- physical tab handler must not open / mutate the map during a tap
-assert(cameraCalls==oldCameraCalls and not ns.nativeWorldMapActive())
-tick()
-assert(cameraCalls==oldCameraCalls and ns.nativeWorldMapActive())
-ns.worldMapCameraTick()
+cmd("map")
 assert(nav:IsShown() and toggle:IsShown() and tray:IsShown() and fav:IsShown() and OpenMapMenu:IsShown() and rail:IsShown())
-assert(legend:IsShown() and pointer.lines[1]:IsShown() and toolbar:IsShown())
-assert(math.abs(camera[1]-.25)<.00001 and math.abs(camera[2]-.4)<.00001 and camera[3]==10)
-local cameraBefore=cameraCalls
-playerX=.4; tick(); assert(cameraCalls==cameraBefore)
-local oldBest=C_Map.GetBestMapForUnit
-C_Map.GetBestMapForUnit=function() return 2 end
-tick(); ns.worldMapCameraTick(); assert(camera[3]==12 and cameraCalls>cameraBefore)
-C_Map.GetBestMapForUnit=oldBest
 cmd("guide")
 assert(not nav:IsShown() and not toggle:IsShown() and pin:IsShown())
-OpenMapAPI.Showing=function() return "stitched" end
-tick(); tap("Objective")
-OpenMapAPI.Showing=function() return "pad" end
-tick()
-ns.worldMapCameraTick()
-assert(visibleText("OpenMap • Following objective"))
-assert(math.abs(camera[1]-.25)<.00001 and math.abs(camera[2]-.4)<.00001)
-local callsBeforeExit=cameraCalls
-playerX=.46; tick() -- queues camera update
-tap("Home")
-ns.worldMapCameraTick()
-assert(cameraCalls==callsBeforeExit and not ns.nativeWorldMapActive())
-cmd("guide")
 OpenMapAPI.Showing=nil
 tick()
 assert(visibleText("Objective"))

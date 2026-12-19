@@ -82,7 +82,7 @@ local function refresh()
     counter:SetText(total>1 and ((panel.index or 1).." / "..total) or "")
 end
 C.refresh=refresh
-local function selectPage(id,automatic,deferMap)
+local function selectPage(id,automatic)
     if not modules[id] then return false end
     if not automatic then combatReturn=nil end
     if id~=page and C.releaseWorldMap then C.releaseWorldMap() end
@@ -97,12 +97,11 @@ local function selectPage(id,automatic,deferMap)
         p.frame:SetShown(name==page)
         buttons[name][3]:SetTextColor(name==page and .49 or .89,name==page and .84 or .93,.96)
     end
-    if deferMap then
-        dirty=true
-    else
-        if id=="home" and C.syncMinimapDock then C.syncMinimapDock(true) end
-        refresh()
+    if id=="home" then
+        if C.syncMinimapDock then C.syncMinimapDock(true) end
+        if C.requestControllerRefresh then C.requestControllerRefresh() end
     end
+    refresh()
     return true
 end
 C.selectPage=selectPage
@@ -190,12 +189,7 @@ local function build()
         p:build(p.frame)
         p.frame:Hide()
         local w=(W-24-(#order-1)*6)/#order
-        local b,bg,l=button(root,p.tabTitle,w,48,function() selectPage(id,false,id=="map" or id=="guide") end)
-        -- A docked world map can contain independent high-strata controls.
-        -- Reserve our own tab hit targets above them, never raise the entire dashboard.
-        b:SetFrameStrata("TOOLTIP")
-        b:SetFrameLevel(100)
-        b:EnableMouse(true)
+        local b,bg,l=button(root,p.tabTitle,w,48,function() selectPage(id) end)
         b:SetPoint("BOTTOMLEFT",12+(i-1)*(w+6),10)
         buttons[id]={b,bg,l}
     end
@@ -269,7 +263,10 @@ events:SetScript("OnEvent",function(_,event,name)
         C.db=db
     end
     if event=="ADDON_LOADED" or event=="PLAYER_ENTERING_WORLD" then subscribePolestar() end
-    if event=="PLAYER_REGEN_DISABLED" or event=="PLAYER_REGEN_ENABLED" then syncCombat() end
+    if event=="PLAYER_REGEN_DISABLED" or event=="PLAYER_REGEN_ENABLED" then
+        syncCombat()
+        if C.requestControllerRefresh then C.requestControllerRefresh() end
+    end
     if event=="MAP_EXPLORATION_UPDATED" then
         C.explorationRevision=C.explorationRevision+1
     end
@@ -278,7 +275,6 @@ end)
 -- Keep expensive guide/route reads at 2 Hz; player position and facing
 -- alone run up to 30 Hz on the visible map. No extra work on other tabs.
 events:SetScript("OnUpdate",function(_,dt)
-    if C.worldMapCameraTick then C.worldMapCameraTick() end
     elapsed=elapsed+dt
     liveElapsed=liveElapsed+dt
     if elapsed<.5 then
@@ -316,16 +312,6 @@ SlashCmdList.THORCOMPANION=function(arg)
     elseif cmd=="worldmap" and C.setWorldMapMode then
         local mode=(arg or ""):lower():match("^%s*%S+%s+(%S+)")
         if not mode or mode=="status" then say(C.worldMapDockStatus() or "Custom map active."); return end
-        if mode=="follow" then
-            local value=(arg or ""):lower():match("^%s*%S+%s+%S+%s+(%S+)")
-            if value=="on" or value=="off" then
-                db.worldMapFollow=value=="on"
-                if C.invalidateWorldMapCamera then C.invalidateWorldMapCamera() end
-                dirty=true
-            end
-            say("OpenMap automatic camera: "..(db.worldMapFollow==true and "on" or "off"))
-            return
-        end
         if mode=="debug" then
             db.worldMapDebug=not db.worldMapDebug
             if C.worldMapDebug then C.worldMapDebug() end
@@ -347,5 +333,6 @@ SlashCmdList.THORCOMPANION=function(arg)
         db.enabled=true; dirty=true; sync()
         db.page=cmd
         if root then selectPage(cmd) end
-    else say("on | off | home | map | guide | quests | bags | character | cfreset compact/cross | minimap native/plain/fit/openmap/custom/status | worldmap native/custom/status/debug/follow on/off | combat on/off/status") end
+    else say("on | off | home | map | guide | quests | bags | character | cfreset compact/cross | minimap native/plain/fit/openmap/custom/status | worldmap native/custom/status/debug | combat on/off/status") end
 end
+

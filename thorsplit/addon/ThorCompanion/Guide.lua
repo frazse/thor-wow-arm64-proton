@@ -535,11 +535,12 @@ function guide:refresh()
     local id=self.follow and playerMap or (target and C.number(target.map)) or playerMap
     local info=id and C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(id)
     self.zone:SetText(info and C.text(info.name,"Map") or C.text(GetZoneText and GetZoneText(),"Map"))
-    -- Keep the player and current objective in view while moving. Quantize
-    -- motion so stationary touch panning is not reset each refresh.
+    -- Native canvas receives the same objective/player target. Only refocus
+    -- when the step, target, zone or explicit selection changes so touch
+    -- panning and native zoom aren't overwritten by periodic refreshes.
     local px,py=C.playerPosition(id)
     local x,y,z
-    if self.follow or not target then x,y,z=px,py,2.5
+    if self.follow then x,y,z=px,py,1
     elseif target then
         x,y=pinPosition(id,target)
         if inside(x,y) then
@@ -553,25 +554,18 @@ function guide:refresh()
     end
     local tx,ty
     if target then tx,ty=pinPosition(id,target) end
-    local playerX,playerY=C.playerPosition(playerMap)
-    local tracking={playerMap=playerMap,px=playerX,py=playerY}
-    if not self.follow and inside(tx,ty) then
-        tracking.targetMap,tracking.tx,tracking.ty=id,tx,ty
-    end
-    local function bucket(pos) return pos and math.floor(pos*2+.5) or "" end
     local key=table.concat({tostring(id),tostring(idx),self.follow and "player" or "objective",
-        tostring(playerMap),bucket(playerX),bucket(playerY),
         tostring(self.lastGuide),tostring(self.focusRevision or 0),self.follow and "" or tostring(tx),
         self.follow and "" or tostring(ty)},":")
-    if C.syncWorldMap(id,x,y,z,key,"guide",tracking) then
-        local provider,kind,canFollow=C.worldMapProvider()
+    if C.syncWorldMap(id,x,y,z,key) then
+        local provider,kind=C.worldMapProvider()
         local mode=self.follow and "Player" or "Objective"
-        if kind=="pad" then mode=canFollow and (self.follow and "Following player" or "Following objective") or "Touch to pan" end
+        if kind=="pad" then mode="Touch to pan" end
         local compact=kind=="pad"
         if self.compactMap~=compact then
             self.compactMap=compact
             self:layout()
-            C.syncWorldMap(id,x,y,z,key,"guide",tracking)
+            C.syncWorldMap(id,x,y,z,key)
         end
         for _,button in ipairs(self.mapControls) do button:SetShown(kind~="pad") end
         self.legend:SetText(provider.." • "..mode)
@@ -582,7 +576,7 @@ function guide:refresh()
     self.map:prepare(id)
     if not self.map.manual then
         local px,py=C.playerPosition(id)
-        if (self.follow or not target) and px then
+        if self.follow and px then
             self.map:focus(px,py,self.map.zoom,false)
         elseif not self.follow and target then
             local x,y=pinPosition(id,target)
@@ -604,3 +598,4 @@ function guide:refresh()
 end
 function guide:live(dt) if not C.nativeWorldMapActive() then self.map:live(dt,self.follow) end end
 C.register("guide","Guide",guide)
+

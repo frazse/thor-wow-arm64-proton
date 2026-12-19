@@ -256,9 +256,11 @@ local function restore()
         for _,p in ipairs(state.points) do f:SetPoint(unpack(p)) end
         if state.strata then f:SetFrameStrata(state.strata) end
         if state.level then f:SetFrameLevel(state.level) end
+        if state.visualAlpha~=nil then f:SetAlpha(state.visualAlpha) end
     end)
     if ok then
         home.attached=nil
+        home.wasCFVisible=false
         local pd=cf()
         if pd then pd.placed=nil; call(pd.redrawSoon) end
     else state.restoring=false end
@@ -357,6 +359,63 @@ end
 -- running. A synchronous post-hook keeps it docked before the next render.
 -- No secure buttons, attributes, or CF layout functions are replaced.
 local watchedHolders=setmetatable({},{__mode="k"})
+local function visualWanted(pd,rule)
+    if not home.dock or not home.dock:IsVisible() then return false end
+    if call(pd.isEnabled)==false or (rule and call(rule.isPaused)==true)
+        or (rule and call(rule.isGamepadOn)==false) then return false end
+    return true
+end
+-- CF copies the original gamepad actionbar's alpha into its ordinary
+-- picture holder on each redraw. Keep our detached visual visible on Home,
+-- but never change the underlying native secure bar's alpha or bindings.
+local function keepPictureVisible(state,pd,rule)
+    if not state or state.restoring or state.visualApplying or not safe(state.f)
+        or not visualWanted(pd,rule) then return end
+    local f=state.f
+    state.visualApplying=true
+    local a=C.number(call(f.GetAlpha,f))
+    if a and a<.05 then pcall(f.SetAlpha,f,1) end
+    -- Do not show cached buttons if CF intentionally paused. On the active
+    -- dashboard, an ordinary hidden picture can be recovered independently.
+    local native=_G.GamepadMainActionBarFrame
+    if (not native or call(native.IsVisible,native)==true) and not f:IsShown() then pcall(f.Show,f) end
+    state.visualApplying=false
+end
+function C.requestControllerRefresh()
+    home.refreshCF=true
+end
+local function recoverPicture(state,pd,rule)
+    if not visualWanted(pd,rule) then
+        home.wasCFVisible=false
+        return
+    end
+    local transition=home.refreshCF or not home.wasCFVisible
+    home.wasCFVisible=true
+    local native=_G.GamepadMainActionBarFrame
+    local cluster=call(pd.clusterFrame,"top")
+    local missing=not state.f:IsShown() or (cluster and not cluster:IsShown())
+        or (C.number(call(state.f.GetAlpha,state.f)) or 1)<.05
+    if transition or (missing and not home.cfWasMissing) then
+        home.recoveryBudget=3; home.recoveryWait=0
+    end
+    home.cfWasMissing=missing
+    home.refreshCF=false
+    -- CF's own safe helper restores the native bar only when gamepad is
+    -- enabled, not paused, not editing, and outside combat.
+    local attempt=transition or (missing and (home.recoveryBudget or 0)>0 and (home.recoveryWait or 0)<=0)
+    if attempt and not combat() and native and not native:IsShown()
+        and (not rule or call(rule.isGameWindowOpen)~=true) then call(pd.showBarNow) end
+    if attempt then
+        home.recoveryBudget=math.max(0,(home.recoveryBudget or 0)-1)
+        home.recoveryWait=15 -- 30 Hz dock loop: at most twice a second
+        pd.spotStamp=nil
+        call(pd.redrawSoon)
+        -- Redraw just the currently selected visual set now; CF owns all
+        -- secure actions and its normal deferred full redraw.
+        call(pd.setNow)
+    else home.recoveryWait=math.max(0,(home.recoveryWait or 0)-1) end
+    keepPictureVisible(state,pd,rule)
+end
 local function anchorDock(state)
     if state.restoring or state.applying or not state.target or not safe(state.f) or not safe(home.dock) then return true end
     local f,t=state.f,state.target
@@ -381,7 +440,18 @@ local function watchHolder(f)
         local state=home.attached
         if state and state.f==f and C.db and C.db.dockCF then anchorDock(state) end
     end)
-    if ok then watchedHolders[f]=true end
+    if ok then
+        watchedHolders[f]=true
+        pcall(hooksecurefunc,f,"SetAlpha",function(_,alpha)
+            local state=home.attached
+            if state and state.f==f and C.db and C.db.dockCF and not state.restoring and not state.visualApplying then
+                local a=C.number(alpha)
+                if a then state.visualAlpha=a end
+                local pd,_,rule=cf()
+                if pd then keepPictureVisible(state,pd,rule) end
+            end
+        end)
+    end
 end
 function C.syncControllerDock(enabled)
     if not home.dock then return end
@@ -394,6 +464,7 @@ function C.syncControllerDock(enabled)
         if C.db and not C.db.dockCF then restoreSettings() end
         return
     end
+    if home.attached then recoverPicture(home.attached,pd,rule) end
     if combat() then
         if home.attached then syncExtras(true) end
         return
@@ -411,7 +482,7 @@ function C.syncControllerDock(enabled)
         local points={}
         for i=1,f:GetNumPoints() do points[i]={f:GetPoint(i)} end
         home.attached={f=f,parent=f:GetParent(),points=points,scale=f:GetScale(),
-            strata=f.GetFrameStrata and f:GetFrameStrata(),level=f.GetFrameLevel and f:GetFrameLevel()}
+            strata=f.GetFrameStrata and f:GetFrameStrata(),level=f.GetFrameLevel and f:GetFrameLevel(),visualAlpha=C.number(call(f.GetAlpha,f))}
     end
     local state=home.attached
     if state.f~=f then return end
@@ -422,7 +493,7 @@ function C.syncControllerDock(enabled)
         if f.GetFrameStrata and f:GetFrameStrata()~="HIGH" then f:SetFrameStrata("HIGH") end
         if f.GetFrameLevel and f:GetFrameLevel()<home.dock:GetFrameLevel()+2 then f:SetFrameLevel(home.dock:GetFrameLevel()+2) end
     end)
-    if ok then home.dockText:Hide(); syncExtras(true) end
+    if ok then home.dockText:Hide(); syncExtras(true); keepPictureVisible(state,pd,rule) end
     if not ok then
         C.db.dockCF=false
         restore()

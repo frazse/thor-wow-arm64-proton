@@ -657,3 +657,21 @@ textures, base artwork is retained. Mouseover-only overlays are omitted.
   worldmap follow off. The map and its original touch navigation remain
   available in both modes. /thorcompanion home is an independent way to
   leave the map; /thorcompanion worldmap custom switches to the fallback.
+
+### 0.5 alpha.21 — restore working map path and recover the compact actionbar
+
+- Restore the Map/Guide docking, controls and navigation from alpha.18
+  (the last hardware-confirmed working map). The alpha.19 internal
+  auto-follow camera, expanded chrome suppression and alpha.20 hit-layer
+  changes are temporarily removed rather than stacking speculative fixes
+  onto a touch-input regression. Home's minimap lifecycle fixes remain.
+- Ask ControllerForever to redraw its own compact presentation when
+  Home opens, on combat transitions, and for bounded retries when its
+  picture is invisible. Its existing showBarNow safety helper may recover
+  a hidden original actionbar out of combat when no game window is open.
+- While Home is visible, prevent its detached ordinary picture holder
+  from inheriting zero opacity from Blizzard's original gamepad actionbar.
+  Respect gamepad-off/pause state; restore the requested alpha on undock.
+  Do not alter action bindings or secure buttons.
+- If touch still fails, /thorcompanion worldmap custom and /thorcompanion
+  home distinguish the live world map from the native bottom input path.
