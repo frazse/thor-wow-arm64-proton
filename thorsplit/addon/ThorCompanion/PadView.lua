@@ -122,7 +122,10 @@ local function heldLayer(applied)
         lt=lt or (applied.lt and pad.buttons[applied.lt]) or false
         rt=rt or (applied.rt and pad.buttons[applied.rt]) or false
     end
-    return lt and rt and "ltrt" or lt and "lt" or rt and "rt" or "bare"
+    local lb=pad and pad.buttons and applied.lb and pad.buttons[applied.lb] or false
+    local rb=pad and pad.buttons and applied.rb and pad.buttons[applied.rb] or false
+    local hold=(lb and rb) and "lbrb|" or lb and "lb|" or rb and "rb|" or ""
+    return lt and rt and "ltrt" or lt and "lt" or rt and "rt" or "bare",hold
 end
 local function partyUnit(a)
     if not a or a.t~="macro" then return end
@@ -284,9 +287,7 @@ function view:update(force)
     local P=C.pad
     if not (P and P.applied) then return end
     local p=P.profile()
-    local layer=heldLayer(P.applied)
-    local h=P.header()
-    local hold=h and h:GetAttribute("hold") or ""
+    local layer,hold=heldLayer(P.applied)
     local cond=P.condition(p)
     local form=P.currentForm()
     local sig=layer..hold..cond..form
@@ -294,7 +295,7 @@ function view:update(force)
     self.sig=sig
     for key,s in pairs(self.slots) do
         -- shoulders show their own bare action while a hold set is up
-        local l=(hold~="" and P.KEYS[key] and (key=="LB" or key=="RB")) and "bare" or (hold~="" and "bare" or layer)
+        local l=layer
         local a=P.resolve(p,key,l,cond,form,hold~="" and hold or nil)
         local slot=not a and form~="none" and P.bleed and P.bleed[form] and P.bleed[form][key] and P.bleed[form][key][l]
         if slot and GetActionTexture and GetActionTexture(slot) then

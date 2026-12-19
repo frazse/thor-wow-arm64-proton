@@ -19,10 +19,11 @@
 -- Secure side: one SecureActionButton per key and layer, bound by a secure
 -- header. A state driver gives the header the current condition and form;
 -- the header's own code picks the first set with an action for each button
--- and sets or clears its override binding, in combat too. Holding LB / RB
--- (our own buttons when a hold set has actions) switches to the hold sets
--- the same way; LB / RB's own action runs on release if nothing else was
--- pressed while held.
+-- and binds only the keys (plain, or with LT's emulated modifier) that have
+-- something to do then, in combat too; the rest stay the game's. LB / RB
+-- are never ours (the game's right-stick targeting): holding them is read
+-- at the other buttons' press for the hold sets. A layer with nothing of
+-- ours uses what the game's own bar button there holds now.
 local _, C = ...
 local P={}
 C.pad=P
@@ -90,6 +91,16 @@ local function formKey(name)
     name=tostring(name or ""):lower():gsub("^dire ",""):gsub(" form$",""):gsub(" stance$",""):gsub(" presence$","")
     return name~="" and name or nil
 end
+-- A rogue's Stealth is a form here even where the game lists no form for
+-- it ([stealth] then, after the real forms).
+local extraForms={}
+local function stealthExtra(out)
+    local _,class=UnitClass("player")
+    if class~="ROGUE" then return end
+    for _,f in ipairs(out) do if f=="stealth" then return end end
+    out[#out+1]="stealth"
+    extraForms[#out]="stealth"
+end
 function P.forms()
     local out={}
     local n=GetNumShapeshiftForms and GetNumShapeshiftForms() or 0
@@ -98,11 +109,33 @@ function P.forms()
         local name=spell and (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(spell) or (GetSpellInfo and GetSpellInfo(spell)))
         out[i]=formKey(name) or ("form"..i)
     end
+    for k in pairs(extraForms) do extraForms[k]=nil end
+    stealthExtra(out)
     return out
+end
+function P.formCond(i)
+    return extraForms[i] or ("form:"..i)
 end
 function P.currentForm()
     local i=GetShapeshiftForm and GetShapeshiftForm() or 0
-    return i>0 and P.forms()[i] or "none"
+    local forms=P.forms()
+    if i>0 and forms[i] then return forms[i] end
+    for n,cond in pairs(extraForms) do
+        if cond=="stealth" and IsStealthed and IsStealthed() then return forms[n] end
+    end
+    return "none"
+end
+-- spell -> the /cast macro for each form's own spell (in that form it
+-- shifts back out).
+function P.formSpells()
+    local out={}
+    local n=GetNumShapeshiftForms and GetNumShapeshiftForms() or 0
+    for i=1,n do
+        local _,_,_,spell=GetShapeshiftFormInfo(i)
+        local name=spell and ((C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(spell)) or (GetSpellInfo and GetSpellInfo(spell)))
+        if name then out[spell]="/cancelform [form:"..i.."]\n/cast [noform:"..i.."] "..name end
+    end
+    return out
 end
 
 ---------------------------------------------------------------------------
@@ -155,10 +188,10 @@ function P.triggerMods()
     end
     return m
 end
-function P.combo(key,layer,mods)
+function P.combo(key,layer,mods,share)
     local list={}
-    if layer=="lt" or layer=="ltrt" then if not mods.lt then return end; list[#list+1]=mods.lt end
-    if layer=="rt" or layer=="ltrt" then if not mods.rt then return end; list[#list+1]=mods.rt end
+    if layer=="lt" or layer=="ltrt" then if mods.lt then list[#list+1]=mods.lt elseif not share then return end end
+    if layer=="rt" or layer=="ltrt" then if mods.rt then list[#list+1]=mods.rt elseif not share then return end end
     table.sort(list,function(a,b) return MODRANK[a]<MODRANK[b] end)
     return (#list>0 and table.concat(list,"-").."-" or "")..P.KEYS[key]
 end
@@ -174,122 +207,107 @@ end
 -- command bound straight.
 local RESOLVE=[[
 local st=self:GetAttribute("pad-state") or "N:none"
-local list="order:"..(self:GetAttribute("hold") or "")..st
+local form=self:GetAttribute("pad-form") or "none"
+local list="order:"..st
 local n=self:GetAttribute(list.."#") or 0
 for i=1,(self:GetAttribute("count") or 0) do
     local b=self:GetFrameRef("b"..i)
-    local any,cmd=false,nil
+    local need={}
+    local cmd={}
     for li=1,4 do
         local layer=li==1 and "bare" or li==2 and "lt" or li==3 and "rt" or "ltrt"
         local kind,val
         for j=1,n do
             local set=self:GetAttribute(list..":"..j)
             kind=b:GetAttribute("k:"..set..":"..layer)
-            if kind then val=b:GetAttribute("v:"..set..":"..layer) break end
+            if kind then
+                val=b:GetAttribute("v:"..set..":"..layer)
+                break
+            end
         end
         if kind=="clear" then kind,val=nil,nil end
         b:SetAttribute("r:"..layer..":k",kind)
         b:SetAttribute("r:"..layer..":v",val)
-        local m
-        if kind then
-            for j=1,n do
-                local set=self:GetAttribute(list..":"..j)
-                if b:GetAttribute("k:"..set..":"..layer) then m=b:GetAttribute("m:"..set..":"..layer) break end
+        local c=b:GetAttribute("L:"..layer)
+        if c then
+            if kind=="bind" then
+                if not cmd[c] then cmd[c]=val end
+            elseif kind or b:GetAttribute("hold:"..layer)
+                or (form~="none" and b:GetAttribute("bleed:"..form..":"..layer)) then
+                need[c]=true
             end
         end
-        b:SetAttribute("r:"..layer..":m",m)
-        -- a game binding command can't be clicked: on the plain layer it is
-        -- bound straight (the trigger layers then press the same command)
-        if kind=="bind" then if layer=="bare" then cmd=val end
-        elseif kind then any=true end
     end
-    if b:GetAttribute("hasbleed") then any=true end
-    local combos=b:GetAttribute("combos") or 0
-    for c=1,combos do
+    -- A binding key of ours only while it has something to do in the
+    -- current state; otherwise the game's own binding is left alone.
+    for c=1,(b:GetAttribute("combos") or 0) do
         local combo=b:GetAttribute("combo"..c)
-        if cmd and not any and not b:GetAttribute("always") then
-            self:SetBinding(true,combo,cmd)
-        elseif b:GetAttribute("always") or b:GetAttribute("r:bare:k") or (any and b:GetAttribute("native")) then
+        if need[c] then
             self:SetBindingClick(true,combo,b:GetAttribute("bname"),"LeftButton")
+        elseif cmd[c] then
+            self:SetBinding(true,combo,cmd[c])
         else
             self:ClearBinding(combo)
         end
     end
 end
 ]]
-local SETHOLD=[[
-local lb,rb=self:GetAttribute("lbheld"),self:GetAttribute("rbheld")
-self:SetAttribute("hold",(lb and rb) and "lbrb|" or lb and "lb|" or rb and "rb|" or "")
-self:RunAttribute("resolve")
-]]
--- Every press of one of our buttons: which layer is held (the game's own
--- trigger state, or emulated Shift / Ctrl / Alt), then that layer's action,
--- else the game's own button for this key. Hold shoulders (LB / RB with a
--- hold set) switch sets while held on their plain layer, and run their own
--- action on release when nothing else was pressed.
+-- Every press of one of our buttons: the layer held (the game's trigger
+-- state, or emulated Shift / Ctrl / Alt) and whether LB / RB is held (the
+-- hold sets: LB / RB themselves stay the game's, so its right-stick
+-- targeting keeps working), then that layer's action, else what the
+-- game's own bar has on this key and layer.
 local PRESS=[[
-local lt,rt
+if not down then return false end
+local lt,rt,lb,rb
 local pad=GetGamePadState and GetGamePadState()
-local li,ri=owner:GetAttribute("ltidx"),owner:GetAttribute("rtidx")
-if pad and pad.buttons then
-    lt=li and pad.buttons[li] or false
-    rt=ri and pad.buttons[ri] or false
+local held=pad and pad.buttons
+if held then
+    local li,ri=owner:GetAttribute("ltidx"),owner:GetAttribute("rtidx")
+    local bi,ci=owner:GetAttribute("lbidx"),owner:GetAttribute("rbidx")
+    lt=li and held[li] or false
+    rt=ri and held[ri] or false
+    lb=bi and held[bi] or false
+    rb=ci and held[ci] or false
 end
 local lm,rm=owner:GetAttribute("ltmod"),owner:GetAttribute("rtmod")
 if (lm=="SHIFT" and IsShiftKeyDown()) or (lm=="CTRL" and IsControlKeyDown()) or (lm=="ALT" and IsAltKeyDown()) then lt=true end
 if (rm=="SHIFT" and IsShiftKeyDown()) or (rm=="CTRL" and IsControlKeyDown()) or (rm=="ALT" and IsAltKeyDown()) then rt=true end
 local layer=(lt and rt) and "ltrt" or lt and "lt" or rt and "rt" or "bare"
-owner:SetAttribute("lastpress",(self:GetAttribute("bname") or "?").." "..layer.." pad="..(pad and "yes" or "no").." lt="..tostring(lt).." rt="..tostring(rt).." kind="..tostring(self:GetAttribute("r:"..layer..":k")))
-local which=self:GetAttribute("holdkey")
-if which and layer=="bare" then
-    -- The game's own LB / RB gets the press and the release (its right
-    -- stick targeting while held); a tap also runs our action. The secure
-    -- button acts on whichever phase useOnKeyDown names, so it is set for
-    -- this phase.
-    local nd,nu=self:GetAttribute("nativedown"),self:GetAttribute("nativeup")
-    if down then
-        owner:SetAttribute(which.."held",1)
-        owner:SetAttribute(which.."used",nil)
-        owner:RunAttribute("sethold")
-        if not nd then return false end
-        self:SetAttribute("useOnKeyDown",true)
-        self:SetAttribute("type","macro")
-        self:SetAttribute("macrotext",nd)
-        return
-    end
-    owner:SetAttribute(which.."held",nil)
-    owner:RunAttribute("sethold")
-    local text=nu
-    if not owner:GetAttribute(which.."used") then
-        local m=self:GetAttribute("r:bare:m")
-        if m then text=text and (text.."\n"..m) or m end
-    end
-    if not text then return false end
-    self:SetAttribute("useOnKeyDown",false)
-    self:SetAttribute("type","macro")
-    self:SetAttribute("macrotext",text)
-    return
-elseif which then
-    self:SetAttribute("useOnKeyDown",true)
-    if not down then return false end
-elseif not which and down then
-    if owner:GetAttribute("lbheld") then owner:SetAttribute("lbused",1) end
-    if owner:GetAttribute("rbheld") then owner:SetAttribute("rbused",1) end
+local kind,val
+local hold=(lb and rb) and "lbrb" or lb and "holdlb" or rb and "holdrb" or nil
+if hold then
+    kind=self:GetAttribute("k:"..hold..":"..layer)
+    val=self:GetAttribute("v:"..hold..":"..layer)
+    if kind=="clear" then kind,val=nil,nil end
 end
-local kind=self:GetAttribute("r:"..layer..":k")
+if not kind then
+    kind=self:GetAttribute("r:"..layer..":k")
+    val=self:GetAttribute("r:"..layer..":v")
+end
+owner:SetAttribute("lastpress",(self:GetAttribute("bname") or "?").." "..layer.." hold="..tostring(hold).." pad="..(pad and "yes" or "no").." kind="..tostring(kind))
 if kind=="spell" or kind=="item" or kind=="macro" then
     self:SetAttribute("type",kind)
-    self:SetAttribute(kind=="macro" and "macrotext" or kind,self:GetAttribute("r:"..layer..":v"))
+    self:SetAttribute(kind=="macro" and "macrotext" or kind,val)
     return
 end
 local form=owner:GetAttribute("pad-form") or "none"
 local slot=form~="none" and self:GetAttribute("bleed:"..form..":"..layer)
+-- the game's own button for this key and layer: the action it holds now
+-- (paged by the game for forms and stealth), or a press of the button
+-- itself where it holds none (Jump, Interact...). Plain A / B / X / Y are
+-- always pressed as the game's button.
+local nb=self:GetFrameRef("nb:"..layer)
+if not slot and nb and not (layer=="bare" and self:GetAttribute("face")) then
+    local a=tonumber(nb:GetAttribute("action"))
+    if a and a>0 then slot=a end
+end
 if slot then
     self:SetAttribute("type","action")
     self:SetAttribute("action",slot)
     return
 end
-local nat=self:GetAttribute("native")
+local nat=self:GetAttribute("native:"..layer) or self:GetAttribute("native")
 if nat then
     self:SetAttribute("type","macro")
     self:SetAttribute("macrotext",nat)
@@ -315,9 +333,8 @@ local function ensureHeader()
     if header then return header end
     header=CreateFrame("Frame","ThorPadHeader",UIParent,"SecureHandlerStateTemplate")
     header:SetAttribute("resolve",RESOLVE)
-    header:SetAttribute("sethold",SETHOLD)
     header:SetAttribute("_onstate-pad",[[self:SetAttribute("pad-state",newstate) self:RunAttribute("resolve")]])
-    header:SetAttribute("_onstate-padform",[[self:SetAttribute("pad-form",newstate)]])
+    header:SetAttribute("_onstate-padform",[[self:SetAttribute("pad-form",newstate) self:RunAttribute("resolve")]])
     return header
 end
 P.header=function() return header end
@@ -329,9 +346,10 @@ function P.driver(p)
     local friendly=p.sets.friendly~=nil
     local hostile=p.hostileMode=="target" and "harm,nodead" or p.hostileMode=="combat" and "combat" or nil
     for i,key in ipairs(forms) do
-        if friendly then parts[#parts+1]="[form:"..i..",help]F:"..key end
-        if hostile then parts[#parts+1]="[form:"..i..","..hostile.."]H:"..key end
-        parts[#parts+1]="[form:"..i.."]N:"..key
+        local fc=P.formCond(i)
+        if friendly then parts[#parts+1]="["..fc..",help]F:"..key end
+        if hostile then parts[#parts+1]="["..fc..","..hostile.."]H:"..key end
+        parts[#parts+1]="["..fc.."]N:"..key
     end
     if friendly then parts[#parts+1]="[help]F:none" end
     if hostile then parts[#parts+1]="["..hostile.."]H:none" end
@@ -349,7 +367,7 @@ function P.triggerIndex()
             if ok and type(i)=="number" then return i+1 end
         end
     end
-    return at("PADLTRIGGER"),at("PADRTRIGGER")
+    return at("PADLTRIGGER"),at("PADRTRIGGER"),at("PADLSHOULDER"),at("PADRSHOULDER")
 end
 -- The game's own action on a key, as a /click that presses it (down).
 -- P.natives[key]: the game's own button there, for the Home display.
@@ -500,65 +518,81 @@ function P.apply()
     local li,ri=P.triggerIndex()
     h:SetAttribute("ltidx",li); h:SetAttribute("rtidx",ri)
     h:SetAttribute("ltmod",mods.lt); h:SetAttribute("rtmod",mods.rt)
-    local hasHold={LB=false,RB=false}
-    for _,set in ipairs({"holdlb","lbrb"}) do if p.sets[set] and next(p.sets[set]) then hasHold.LB=true end end
-    for _,set in ipairs({"holdrb","lbrb"}) do if p.sets[set] and next(p.sets[set]) then hasHold.RB=true end end
+    local _,_,lbi,rbi=P.triggerIndex()
+    h:SetAttribute("lbidx",lbi); h:SetAttribute("rbidx",rbi)
     local driver,forms=P.driver(p)
     local bleed=P.bleedSlots(forms)
+    local formSpell=P.formSpells()
+    local bars=P.gameButtons()
+    local idx=P.keyIndex()
     local count=0
     for _,key in ipairs(P.ORDER) do
+        -- LB / RB stay the game's (its right-stick targeting): their hold
+        -- sets are read at the other buttons' press.
         local used=false
-        for _,keys in pairs(bleed) do if keys[key] then used=true end end
-        for name in pairs(p.sets) do
-            for _,layer in ipairs(P.LAYERS) do if P.get(p,name,key,layer) then used=true end end
+        if key~="LB" and key~="RB" then
+            for _,keys in pairs(bleed) do if keys[key] then used=true end end
+            for name in pairs(p.sets) do
+                for _,layer in ipairs(P.LAYERS) do if P.get(p,name,key,layer) then used=true end end
+            end
         end
-        local always=hasHold[key]
-        if used or always then
+        if used then
             local b=button(key)
             count=count+1
             h:SetFrameRef("b"..count,b)
-            -- the plain key, and the trigger layers' keys where LT / RT are
-            -- emulated modifiers
-            local combos={}
+            -- binding keys: the plain key, and a modifier key for the trigger
+            -- layers where LT / RT are emulated modifiers; each layer is on one
+            local combos,of={},{}
             for _,layer in ipairs(P.LAYERS) do
-                local c=P.combo(key,layer,mods)
-                if c then local dup=false for _,x in ipairs(combos) do if x==c then dup=true end end if not dup then combos[#combos+1]=c end end
+                local c=P.combo(key,layer,{lt=mods.lt,rt=mods.rt},true)
+                local at
+                for n,x in ipairs(combos) do if x==c then at=n end end
+                if not at then combos[#combos+1]=c; at=#combos end
+                b:SetAttribute("L:"..layer,at)
             end
-            for i,c in ipairs(combos) do b:SetAttribute("combo"..i,c) end
+            for n,c in ipairs(combos) do b:SetAttribute("combo"..n,c) end
             b:SetAttribute("combos",#combos)
-            local nat,frame=nativeClick(P.KEYS[key],key)
+            b:SetAttribute("face",(key=="A" or key=="B" or key=="X" or key=="Y") or nil)
+            -- the game's own button per layer, and a press of it
+            local gi=idx[key]
+            local nat=nativeClick(P.KEYS[key],key)
             b:SetAttribute("native",nat)
-            b:SetAttribute("nativedown",always and frame and ("/click "..frame.." LeftButton 1") or nil)
-            b:SetAttribute("nativeup",always and frame and ("/click "..frame.." LeftButton 0") or nil)
-            b:SetAttribute("always",always or nil)
-            b:SetAttribute("holdkey",always and key:lower() or nil)
+            for _,layer in ipairs(P.LAYERS) do
+                local gb=gi and bars[layer] and bars[layer][gi]
+                if gb then
+                    SecureHandlerSetFrameRef(b,"nb:"..layer,gb)
+                    local name=gb:GetName()
+                    b:SetAttribute("native:"..layer,name and ("/click "..name.." LeftButton 1\n/click "..name.." LeftButton 0") or nil)
+                else
+                    b:SetAttribute("native:"..layer,nil)
+                end
+                local holdAny=false
+                for _,set in ipairs({"holdlb","holdrb","lbrb"}) do
+                    local a=P.get(p,set,key,layer)
+                    if a and a.t~="clear" then holdAny=true end
+                end
+                b:SetAttribute("hold:"..layer,holdAny or nil)
+            end
             for name in pairs(p.sets) do
                 for _,layer in ipairs(P.LAYERS) do
                     local a=P.get(p,name,key,layer)
-                    b:SetAttribute("k:"..name..":"..layer,a and a.t or nil)
-                    b:SetAttribute("v:"..name..":"..layer,a and a.t~="clear" and (a.t=="item" and ("item:"..a.v) or a.v) or nil)
-                    local m
-                    if a and a.t=="spell" then
-                        local sn=(C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(a.v)) or (GetSpellInfo and GetSpellInfo(a.v))
-                        m=sn and ("/cast "..sn) or nil
-                    elseif a and a.t=="item" then m="/use item:"..a.v
-                    elseif a and a.t=="macro" then m=a.v end
-                    b:SetAttribute("m:"..name..":"..layer,m)
+                    local t,v=a and a.t,a and a.t~="clear" and (a.t=="item" and ("item:"..a.v) or a.v) or nil
+                    -- a form's own spell is cast as /cast (and /cancelform
+                    -- in that form), so it shifts in and out like the bar
+                    if t=="spell" and formSpell[tonumber(v) or v] then
+                        t,v="macro",formSpell[tonumber(v) or v]
+                    end
+                    b:SetAttribute("k:"..name..":"..layer,t)
+                    b:SetAttribute("v:"..name..":"..layer,v)
                 end
             end
-            local hasbleed=false
             for _,form in ipairs(forms) do
                 for _,layer in ipairs(P.LAYERS) do
                     local slot=bleed[form] and bleed[form][key] and bleed[form][key][layer] or nil
                     b:SetAttribute("bleed:"..form..":"..layer,slot)
-                    if slot then hasbleed=true end
                 end
             end
-            b:SetAttribute("hasbleed",hasbleed or nil)
-            -- Press and release both reach the button: the game's secure
-            -- button acts on one of them for a key press (useOnKeyDown, or
-            -- its ActionButtonUseKeyDown setting). Ours act on the press;
-            -- hold shoulders on the release.
+            -- acts on the press (the release is let through and ignored)
             b:RegisterForClicks("AnyDown","AnyUp")
             b:SetAttribute("useOnKeyDown",true)
             if not wrapped[b] then
@@ -570,26 +604,22 @@ function P.apply()
     h:SetAttribute("count",count)
     local formList={"none"}
     for _,f in ipairs(forms) do formList[#formList+1]=f end
-    for _,hold in ipairs({"","lb|","rb|","lbrb|"}) do
-        for _,cond in ipairs({"F","H","N"}) do
-            for _,f in ipairs(formList) do
-                local base="order:"..hold..cond..":"..f
-                local list=P.order(cond,f,hold~="" and hold or nil)
-                h:SetAttribute(base.."#",#list)
-                for j,set in ipairs(list) do h:SetAttribute(base..":"..j,set) end
-            end
+    for _,cond in ipairs({"F","H","N"}) do
+        for _,f in ipairs(formList) do
+            local base="order:"..cond..":"..f
+            local list=P.order(cond,f)
+            h:SetAttribute(base.."#",#list)
+            for j,set in ipairs(list) do h:SetAttribute(base..":"..j,set) end
         end
     end
-    h:SetAttribute("hold","")
-    h:SetAttribute("lbheld",nil); h:SetAttribute("rbheld",nil)
     RegisterStateDriver(h,"pad",driver)
     -- the form alone, for bleed-through at the press
     local fparts={}
-    for i,f in ipairs(forms) do fparts[#fparts+1]="[form:"..i.."]"..f end
+    for i,f in ipairs(forms) do fparts[#fparts+1]="["..P.formCond(i).."]"..f end
     fparts[#fparts+1]="none"
     RegisterStateDriver(h,"padform",table.concat(fparts,";"))
     h:Execute([[self:RunAttribute("resolve")]])
-    P.applied={count=count,mods=mods,forms=forms,lt=li,rt=ri}
+    P.applied={count=count,mods=mods,forms=forms,lt=li,rt=ri,lb=lbi,rb=rbi}
     if C.refresh then C.refresh() end
     return true
 end
