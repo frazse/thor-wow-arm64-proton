@@ -471,31 +471,5 @@ list("quests","Quests",function()
     return items,#items.." quests • read-only"
 end)
 
-list("character","Character",function()
-    local items={}
-    local name=UnitName and UnitName("player")
-    local race=UnitRace and UnitRace("player")
-    local class=UnitClass and UnitClass("player")
-    local level=UnitLevel and UnitLevel("player")
-    items[#items+1]={C.text(name,"Character"),"Level "..C.text(level,"?").." "..C.text(race).." "..C.text(class)}
-    if GetAverageItemLevel then
-        local overall,equipped=GetAverageItemLevel()
-        local ilvl=C.number(equipped) or C.number(overall)
-        if ilvl then items[#items+1]={"Item level",string.format("%.1f",ilvl)} end
-    end
-    if GetMoney then
-        local copper=C.number(GetMoney())
-        if copper then items[#items+1]={"Money",string.format("%dg %ds %dc",math.floor(copper/10000),math.floor(copper/100)%100,copper%100)} end
-    end
-    for slot=1,19 do
-        if slot~=4 and slot~=19 and GetInventoryItemLink then
-            local link=C.text(GetInventoryItemLink("player",slot))
-            if link~="" then
-                items[#items+1]={link:match("|h%[(.-)%]|h") or link,"Equipment slot "..slot}
-            end
-        end
-    end
-    local cf=C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("ControllerForever")
-    return items,cf and "ControllerForever loaded • controller UI untouched" or "ControllerForever not detected"
-end)
+-- (The Character tab is Character.lua.)
 
