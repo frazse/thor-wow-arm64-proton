@@ -200,7 +200,7 @@ for i=1,(self:GetAttribute("count") or 0) do
         local combo=b:GetAttribute("combo"..c)
         if cmd and not any and not b:GetAttribute("always") then
             self:SetBinding(true,combo,cmd)
-        elseif any or b:GetAttribute("always") or cmd then
+        elseif b:GetAttribute("always") or b:GetAttribute("r:bare:k") or (any and b:GetAttribute("native")) then
             self:SetBindingClick(true,combo,b:GetAttribute("bname"),"LeftButton")
         else
             self:ClearBinding(combo)
@@ -230,6 +230,7 @@ local lm,rm=owner:GetAttribute("ltmod"),owner:GetAttribute("rtmod")
 if (lm=="SHIFT" and IsShiftKeyDown()) or (lm=="CTRL" and IsControlKeyDown()) or (lm=="ALT" and IsAltKeyDown()) then lt=true end
 if (rm=="SHIFT" and IsShiftKeyDown()) or (rm=="CTRL" and IsControlKeyDown()) or (rm=="ALT" and IsAltKeyDown()) then rt=true end
 local layer=(lt and rt) and "ltrt" or lt and "lt" or rt and "rt" or "bare"
+owner:SetAttribute("lastpress",(self:GetAttribute("bname") or "?").." "..layer.." pad="..(pad and "yes" or "no").." lt="..tostring(lt).." rt="..tostring(rt).." kind="..tostring(self:GetAttribute("r:"..layer..":k")))
 local which=self:GetAttribute("holdkey")
 if which and layer=="bare" then
     if down then
@@ -317,11 +318,20 @@ end
 -- The game's own action on a key, as a /click that presses it (down).
 -- P.natives[key]: the game's own button there, for the Home display.
 P.natives={}
+-- The game's controller bar buttons behind A / B / X / Y (its bindings
+-- there are commands, not clicks).
+local FACEBUTTON={A=8,B=7,X=5,Y=6}
 local function nativeClick(key,name)
     local action=GetBindingAction and GetBindingAction(key,true)
     local frame,btn=tostring(action or ""):match("^CLICK ([^:]+):?(.*)$")
+    if not (frame and _G[frame]) and FACEBUTTON[name] then
+        frame,btn="GamepadMainActionBarFramePageUnitTopCenteredAnchorTopBarActionButton"..FACEBUTTON[name],"LeftButton"
+    end
     P.natives[name]=frame and _G[frame] and frame or nil
-    if frame and _G[frame] then return "/click "..frame.." "..(btn~="" and btn or "LeftButton").." 1" end
+    if frame and _G[frame] then
+        btn=btn~="" and btn or "LeftButton"
+        return "/click "..frame.." "..btn.." 1\n/click "..frame.." "..btn.." 0"
+    end
 end
 
 local wrapped={}
@@ -583,6 +593,42 @@ ev:SetScript("OnEvent",function(_,event,arg)
     elseif event=="CVAR_UPDATE" and type(arg)=="string" and arg:match("^GamePadEmulate") then P.apply() end
 end)
 
+-- /thorcompanion pad debug: what this client binds and reports, then 20 s
+-- of controller presses (which button, what the pad state shows, what our
+-- secure press code read).
+local watch
+function P.debug()
+    local cvar=C_CVar and C_CVar.GetCVar or GetCVar
+    say("Emulate Shift="..tostring(cvar("GamePadEmulateShift")).." Ctrl="..tostring(cvar("GamePadEmulateCtrl")).." Alt="..tostring(cvar("GamePadEmulateAlt")))
+    local li,ri=P.triggerIndex()
+    say("Trigger index LT="..tostring(li).." RT="..tostring(ri).."  GetGamePadState="..tostring(GetGamePadState~=nil))
+    for _,k in ipairs({"PAD1","PAD2","PAD3","PAD4","PADDUP","PADDDOWN","PADDLEFT","PADDRIGHT","PADLTRIGGER","PADRTRIGGER","PADLSHOULDER","PADRSHOULDER","PADRSTICK"}) do
+        local own=GetBindingAction(k,true)
+        local game=GetBindingAction(k)
+        say(k..": "..tostring(game)..(own~=game and ("  (now: "..tostring(own)..")") or ""))
+    end
+    for k,f in pairs(P.natives) do say("fallback "..k.." -> "..tostring(f)) end
+    if header then
+        header:Execute([[self:SetAttribute("dbg-secure",GetGamePadState and "yes" or "no")]])
+        say("GetGamePadState in secure code: "..tostring(header:GetAttribute("dbg-secure")))
+    end
+    say("Press buttons for 20 s (try RT + A, LT + A, plain A)...")
+    watch=watch or CreateFrame("Frame")
+    local last
+    watch:RegisterEvent("GAME_PAD_BUTTON_DOWN")
+    watch:SetScript("OnEvent",function(_,_,btn)
+        local pad=GetGamePadState and GetGamePadState()
+        local on={}
+        if pad and pad.buttons then for i,v in ipairs(pad.buttons) do if v then on[#on+1]=i end end end
+        say("down "..tostring(btn).." held index: "..table.concat(on,","))
+    end)
+    watch:SetScript("OnUpdate",function()
+        local lp=header and header:GetAttribute("lastpress")
+        if lp and lp~=last then last=lp; say("our press: "..lp) end
+    end)
+    C_Timer.After(20,function() watch:UnregisterAllEvents(); watch:SetScript("OnUpdate",nil); say("Debug done.") end)
+end
+
 -- /thorcompanion pad ...
 function P.command(rest)
     local cmd,arg=(rest or ""):lower():match("^%s*(%S*)%s*(.-)%s*$")
@@ -604,6 +650,7 @@ function P.command(rest)
             say(d and ("Default profile from "..tostring(d.from)..(d.time and (", "..d.time) or "")) or "No default profile.")
             say("default make | default load | default fill")
         end
+    elseif cmd=="debug" then P.debug()
     elseif cmd=="mode" and (arg=="target" or arg=="combat" or arg=="off") then
         P.profile().hostileMode=arg; P.apply(); say("Hostile set: "..arg)
     else
