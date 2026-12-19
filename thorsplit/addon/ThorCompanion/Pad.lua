@@ -251,6 +251,14 @@ for i=1,(self:GetAttribute("count") or 0) do
             end
         end
     end
+    -- Start / Select: once any layer has something, every one of their
+    -- keys is ours (the game opens its Start menu for the key otherwise,
+    -- whatever the modifier); a layer with nothing presses the game's.
+    if b:GetAttribute("menukey") then
+        local any=false
+        for c=1,(b:GetAttribute("combos") or 0) do if need[c] then any=true end end
+        if any then for c=1,(b:GetAttribute("combos") or 0) do need[c]=true end end
+    end
     -- A binding key of ours only while it has something to do in the
     -- current state; otherwise the game's own binding is left alone.
     for c=1,(b:GetAttribute("combos") or 0) do
@@ -570,6 +578,7 @@ function P.apply()
             for n,c in ipairs(combos) do b:SetAttribute("combo"..n,c) end
             b:SetAttribute("combos",#combos)
             b:SetAttribute("face",(key=="A" or key=="B" or key=="X" or key=="Y") or nil)
+            b:SetAttribute("menukey",(key=="ST" or key=="SE") or nil)
             -- the game's own button per layer, and a press of it
             local gi=idx[key]
             local nat=nativeClick(P.KEYS[key],key)
@@ -730,7 +739,7 @@ function P.importCF()
     -- While playing, ControllerForever points its saved table at this
     -- character's own set (all characters' sets are only there at login
     -- and logout): then this character is the one imported.
-    local chars=S.__chars
+    local chars=S.__chars or (P.cfChars and next(P.cfChars) and P.cfChars)
     if type(chars)~="table" then
         if not (S.slots or S.shoulders or S.formBinds or S.formShoulders or S.holdLb) then
             return false,"ControllerForever's binds for this character were not found."
@@ -813,12 +822,20 @@ function P.defaultInfo() return account().default end
 ---------------------------------------------------------------------------
 local ev=CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_LOGIN")
+ev:RegisterEvent("ADDON_LOADED")
 ev:RegisterEvent("PLAYER_REGEN_ENABLED")
 ev:RegisterEvent("UPDATE_SHAPESHIFT_FORMS")
 ev:RegisterEvent("UPDATE_SHAPESHIFT_FORM")
 ev:RegisterEvent("ACTIONBAR_SLOT_CHANGED")
 ev:RegisterEvent("CVAR_UPDATE")
 ev:SetScript("OnEvent",function(_,event,arg)
+    if event=="ADDON_LOADED" then
+        -- ControllerForever's saved binds right after they load: all
+        -- characters are still there (it narrows them to this one later)
+        local S=_G.ControllerForeverSlotsDB
+        if type(S)=="table" and type(S.__chars)=="table" then P.cfChars=S.__chars end
+        return
+    end
     if event=="UPDATE_SHAPESHIFT_FORM" then
         -- a form's page seen for the first time: its bleed-through changes
         if C_Timer then C_Timer.After(.3,function() if P.noteSlots() and P.applied then P.apply() end end) end
