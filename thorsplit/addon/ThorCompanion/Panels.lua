@@ -327,16 +327,20 @@ function mapPage:build(frame)
 end
 -- OpenMap controller view has its own footer and zoom. Use the spare
 -- paging row here too, leaving eight units clear of the dashboard tabs.
+-- A docked map ("docked") shows the zone and position itself: drop the
+-- tab's own two lines and give the map their room, keeping the buttons.
 function mapPage:fullMap(full)
     if self.full==full then return end
     self.full=full
-    self.zone:SetShown(not full)
-    self.coords:SetShown(not full)
-    self.zoomText:SetShown(not full)
+    local docked=full=="docked"
+    full=full==true
+    self.zone:SetShown(not full and not docked)
+    self.coords:SetShown(not full and not docked)
+    self.zoomText:SetShown(not full and not docked)
     for _,button in ipairs(self.mapControls) do button:SetShown(not full) end
     self.holder:ClearAllPoints()
-    self.holder:SetPoint("TOPLEFT",full and 0 or 6,full and 0 or -64)
-    self.holder:SetSize(full and 576 or 564,full and 396 or 290)
+    self.holder:SetPoint("TOPLEFT",full and 0 or 6,full and 0 or docked and -46 or -64)
+    self.holder:SetSize(full and 576 or 564,full and 396 or docked and 308 or 290)
 end
 function mapPage:refresh()
     self.zone:SetText(C.text(GetZoneText and GetZoneText(),"Unknown zone"))
@@ -346,7 +350,7 @@ function mapPage:refresh()
     if C.syncWorldMap(id,x,y,1,key,"map") then
         self.coords:SetText(x and string.format("Player position: %.1f, %.1f",x,y) or "Player position unavailable")
         local provider,kind=C.worldMapProvider()
-        local full=kind=="pad"
+        local full=kind=="pad" or "docked"
         local changed=self.full~=full
         self:fullMap(full)
         self.zoomText:SetText(full and "" or provider.." world map")
