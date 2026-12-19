@@ -217,7 +217,7 @@ local function skillLine(i)
     local r={try(get,i)}
     if type(r[1])=="table" then
         local t=r[1]
-        return t.skillName or t.name,t.isHeader,nil,t.skillRank or t.rank or t.currentRank,nil,nil,t.skillMaxRank or t.maxRank or t.max
+        return t.skillName or t.name,t.isHeader,t.isExpanded,t.skillRank or t.rank or t.currentRank,nil,nil,t.skillMaxRank or t.maxRank or t.max
     end
     return unpack(r,1,7)
 end
@@ -225,13 +225,32 @@ local function skills()
     local rows={}
     local S=C_SkillInfo
     local expand=(S and S.ExpandSkillHeader) or ExpandSkillHeader
-    if expand and not combat() then try(expand,0) end
-    local n=try((S and S.GetNumSkillLines) or GetNumSkillLines) or 0
+    local count=(S and S.GetNumSkillLines) or GetNumSkillLines
+    -- every collapsed group opened, one at a time (indexes move as they open)
+    if expand and not combat() then
+        try(expand,0)
+        for pass=1,20 do
+            local opened=false
+            for i=1,(try(count) or 0) do
+                local name,isHeader,isExpanded=skillLine(i)
+                if name and isHeader and not isExpanded then try(expand,i); opened=true; break end
+            end
+            if not opened then break end
+        end
+    end
+    local n=try(count) or 0
+    local seen,skipping={},false
     for i=1,n do
         local name,isHeader,_,rank,_,_,max=skillLine(i)
+        name=name and txt(name)
         if name then
-            if isHeader then rows[#rows+1]={name=txt(name),head=true}
+            -- (the class's talent trees are listed as skills: left out)
+            if isHeader then skipping=name:lower():find("class",1,true)~=nil end
+            if skipping then
+            elseif isHeader then rows[#rows+1]={name=name,head=true}
+            elseif seen[name] then
             else
+                seen[name]=true
                 local r,m=num(rank) or 0,num(max) or 0
                 rows[#rows+1]={name=txt(name),value=m>0 and string.format("%d / %d",r,m) or tostring(r),bar=m>0 and r/m or nil,color={.27,.53,.8}}
             end
@@ -372,6 +391,17 @@ function char:refresh()
     if not gear or self.pick then
         self.offset=math.max(0,math.min(self.offset,math.max(0,#items-per)))
     else self.offset=0 end
+    if not gear then
+        local laid={}
+        for _,it in ipairs(items) do
+            -- (a column is ten rows: a heading on its last row moves down)
+            local at=#laid%18
+            if it.head and (at==9 or at==17) then laid[#laid+1]={name=""} end
+            laid[#laid+1]=it
+        end
+        items=laid
+        self.offset=math.max(0,math.min(self.offset,math.max(0,#items-per)))
+    end
     self.items={}
     for i,r in ipairs(self.rows) do
         local it=(not gear or self.pick) and (i<=per and items[self.offset+i]) or (gear and items[i])

@@ -278,10 +278,15 @@ for i=1,(self:GetAttribute("count") or 0) do
         local plain=b:GetAttribute("L:bare")
         local any=false
         for c=1,(b:GetAttribute("combos") or 0) do if need[c] then any=true end end
-        if plain and self:GetAttribute("pad-mod")=="1" then
-            if any then need[plain]=true end
-        elseif plain and b:GetAttribute("shoulder") then
-            need[plain]=nil; cmd[plain]=nil
+        if plain then
+            -- (RT isn't a modifier: its layer shares the plain key, so it only
+            -- counts while a trigger is held)
+            if self:GetAttribute("pad-mod")=="1" then
+                if any then need[plain]=true end
+            else
+                local bk=b:GetAttribute("r:bare:k")
+                need[plain]=(bk and bk~="bind") and true or nil
+            end
         end
         for c=1,(b:GetAttribute("combos") or 0) do
             if not need[c] and not cmd[c] then cmd[c]=nb end
@@ -946,6 +951,28 @@ function P.watchTriggers()
     end
     return all
 end
+-- The game puts its own bindings back on some keys now and then (LB / RB
+-- went back to its InputFunctionBindingButton): whenever bindings change,
+-- and twice a second, ours are put back where they've been taken.
+local function reclaim()
+    if not P.applied or combat() then return end
+    local h=P.header()
+    if not h then return end
+    for _,key in ipairs({"LB","RB"}) do
+        local b=_G["ThorPad_"..key]
+        if b and b:GetAttribute("own") then
+            local want="CLICK ThorPad_"..key..":LeftButton"
+            local now=GetBindingAction and GetBindingAction(P.KEYS[key],true)
+            if now~=want then h:Execute([[self:RunAttribute("resolve")]]); return end
+        end
+    end
+end
+P.reclaim=reclaim
+local rec=CreateFrame("Frame")
+rec:RegisterEvent("UPDATE_BINDINGS")
+local recWait=0
+rec:SetScript("OnEvent",function() if C_Timer then C_Timer.After(.05,reclaim) end end)
+rec:SetScript("OnUpdate",function(_,dt) recWait=recWait-dt; if recWait<=0 then recWait=.5; reclaim() end end)
 -- LB / RB held (no trigger) and the right stick pushed: the game's own
 -- target picking, begun here (LB friendly, RB hostile) since LB / RB are
 -- our buttons; ended when the button comes up, marked as used so the
