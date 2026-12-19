@@ -298,7 +298,9 @@ local slot=form~="none" and self:GetAttribute("bleed:"..form..":"..layer)
 -- itself where it holds none (Jump, Interact...). Plain A / B / X / Y are
 -- always pressed as the game's button.
 local nb=self:GetFrameRef("nb:"..layer)
-if not slot and nb and not (layer=="bare" and self:GetAttribute("face")) then
+local plainFace=layer=="bare" and self:GetAttribute("face")
+if not slot and not plainFace then slot=self:GetAttribute("gs:"..form..":"..layer) end
+if not slot and nb and not plainFace then
     local a=tonumber(nb:GetAttribute("action"))
     if a and a>0 then slot=a end
 end
@@ -523,6 +525,8 @@ function P.apply()
     local driver,forms=P.driver(p)
     local bleed=P.bleedSlots(forms)
     local formSpell=P.formSpells()
+    local formList={"none"}
+    for _,f in ipairs(forms) do formList[#formList+1]=f end
     local bars=P.gameButtons()
     local idx=P.keyIndex()
     local count=0
@@ -586,10 +590,15 @@ function P.apply()
                     b:SetAttribute("v:"..name..":"..layer,v)
                 end
             end
-            for _,form in ipairs(forms) do
+            local _,class=UnitClass("player")
+            local learned=account().slots and account().slots[class] or {}
+            for _,form in ipairs(formList) do
                 for _,layer in ipairs(P.LAYERS) do
                     local slot=bleed[form] and bleed[form][key] and bleed[form][key][layer] or nil
                     b:SetAttribute("bleed:"..form..":"..layer,slot)
+                    -- the slot the game's bar has on this key, layer and form
+                    local own=gi and learned[form] and learned[form][layer] and learned[form][layer][gi]
+                    b:SetAttribute("gs:"..form..":"..layer,own and HasAction(own) and own or nil)
                 end
             end
             -- acts on the press (the release is let through and ignored)
@@ -602,8 +611,6 @@ function P.apply()
         end
     end
     h:SetAttribute("count",count)
-    local formList={"none"}
-    for _,f in ipairs(forms) do formList[#formList+1]=f end
     for _,cond in ipairs({"F","H","N"}) do
         for _,f in ipairs(formList) do
             local base="order:"..cond..":"..f
@@ -852,6 +859,12 @@ function P.debug()
         parts[#parts+1]=k.."="..tostring(i)..":"..tostring(i and P.slotOf(bars.bare[i]))..(i and bars.rt[i] and ("/rt "..tostring(P.slotOf(bars.rt[i]))) or "")
     end
     say("keys -> button:slot now ("..P.currentForm().."): "..table.concat(parts," "))
+    local fl={}
+    for i,f in ipairs(P.forms()) do fl[#fl+1]=i.."="..f.."["..P.formCond(i).."]" end
+    say("forms: "..(#fl>0 and table.concat(fl,", ") or "none").."  shapeshift="..tostring(GetShapeshiftForm and GetShapeshiftForm()).." stealthed="..tostring(IsStealthed and IsStealthed())
+        .."  state="..tostring(P.header() and P.header():GetAttribute("pad-state")).." form="..tostring(P.header() and P.header():GetAttribute("pad-form")))
+    local rb=bars.rt and bars.rt[P.keyIndex().A]
+    if rb then say("RT+A game button: field="..tostring(rb.action).." attr="..tostring(rb.GetAttribute and rb:GetAttribute("action"))) end
     local _,class=UnitClass("player")
     local learned={}
     for f in pairs(account().slots and account().slots[class] or {}) do learned[#learned+1]=f end

@@ -212,6 +212,29 @@ local function native(combo,key)
 end
 -- The game's own action on a key and layer: what its controller bar
 -- button there holds now (the game pages it for the form and layer).
+-- What a game button shows itself (its icon), for actions that aren't a
+-- slot (Jump, Interact...).
+local function shownIcon(btn)
+    if not btn then return end
+    local name=btn.GetName and btn:GetName()
+    for _,t in ipairs({btn.icon,btn.Icon,name and _G[name.."Icon"]}) do
+        if type(t)=="table" and t.GetTexture then
+            local ok,tex=pcall(t.GetTexture,t)
+            local shown=not t.IsShown or t:IsShown()
+            if ok and tex and shown then return tex end
+        end
+    end
+end
+-- the game's own keys that aren't on its bar
+local GAMEKEY={
+    ST={"Start menu","Interface/Icons/INV_Misc_Gear_01"},
+    SE={"Select","Interface/Icons/INV_Misc_GroupNeedMore"},
+    L3={"L3","Interface/Icons/Ability_Rogue_Sprint"},
+    R3={"R3","Interface/Icons/Ability_Hunter_SniperShot"},
+    LB={"Target friend","Interface/Icons/Spell_Holy_PrayerOfHealing"},
+    RB={"Target enemy","Interface/Icons/Ability_Hunter_MarkedForDeath"},
+}
+local FACENAME={A="Jump",B="Back",X="Interact",Y="Inspect"}
 local function gameAction(key,layer)
     local P=C.pad
     local i=P and P.keyIndex and P.keyIndex()[key]
@@ -219,7 +242,13 @@ local function gameAction(key,layer)
     local btn=bars and bars[layer] and bars[layer][i]
     local slot=btn and P.slotOf(btn)
     local tex=slot and GetActionTexture and GetActionTexture(slot)
-    if not tex then return end
+    if not tex then
+        local icon=shownIcon(btn)
+        if icon then return {native=true,icon=icon,name=layer=="bare" and FACENAME[key] or ""} end
+        local g=GAMEKEY[key]
+        if g and layer=="bare" and not btn then return {native=true,icon=g[2],name=g[1]} end
+        return
+    end
     local kind,id=GetActionInfo(slot)
     local title=kind=="spell" and ((C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)) or (GetSpellInfo and GetSpellInfo(id)))
         or kind=="item" and (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id))
