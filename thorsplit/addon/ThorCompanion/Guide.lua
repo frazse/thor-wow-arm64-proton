@@ -374,27 +374,48 @@ local function twoLines(fs)
 end
 local guide={index=1,pages=1,follow=false,splitIndex=2,headingSize=20}
 local splits={204,244,286}
+-- Page height: down to eight units above the tabs. The goal list gets the
+-- extra height over the old 360-unit page.
+local PAGE_H=C.PAGE_H or 396
+local LIST_H=190+(PAGE_H-360)
 function guide:layout()
     local lw=splits[self.splitIndex]
     local rw=self.expanded and 576 or 570-lw
     self.left:SetShown(not self.expanded)
-    self.left:SetSize(lw,360)
+    self.left:SetSize(lw,PAGE_H)
     self.stepTitle:SetWidth(lw-16)
     self.step:SetWidth(lw-16)
     self.here:SetWidth(lw-16)
-    self.scroll:SetSize(lw-12,190)
-    self.content:SetSize(lw-12,190)
+    self.here:ClearAllPoints()
+    self.here:SetPoint("TOPLEFT",8,-(68+LIST_H+6))
+    self.scroll:SetSize(lw-12,LIST_H)
+    self.content:SetSize(lw-12,LIST_H)
     for _,q in ipairs(self.rows) do q[2]:SetWidth(lw-24) end
     for _,b in ipairs(self.stepButtons) do b:SetSize((lw-18)/2,34) end
     self.right:ClearAllPoints()
     self.right:SetPoint("TOPLEFT",self.frame,"TOPLEFT",self.expanded and 0 or lw+6,0)
-    self.right:SetSize(rw,360)
+    self.right:SetSize(rw,PAGE_H)
     self.zone:SetWidth(rw-12)
-    local height=self.compactMap and 286 or 244
+    -- A docked map shows the zone itself, so the zone line goes and the
+    -- map buttons move up; OpenMap's controller view has no buttons here.
+    local top=4
+    self.zone:SetShown(not self.dockedMap)
+    if not self.dockedMap then top=38 end
+    if not self.compactMap then
+        local player,target,plus,minus=unpack(self.mapControls)
+        player:ClearAllPoints(); player:SetPoint("TOPLEFT",5,-top)
+        target:ClearAllPoints(); target:SetPoint("TOPLEFT",81,-top)
+        plus:ClearAllPoints(); plus:SetPoint("TOPRIGHT",-5,-top)
+        minus:ClearAllPoints(); minus:SetPoint("TOPRIGHT",-45,-top)
+        top=top+38
+    end
+    local height=PAGE_H-top-42
     self.holder:ClearAllPoints()
-    self.holder:SetPoint("TOPLEFT",4,self.compactMap and -34 or -76)
+    self.holder:SetPoint("TOPLEFT",4,-top)
     self.holder:SetSize(rw-8,height)
     self.map:setSize(rw-8,height)
+    self.legend:ClearAllPoints()
+    self.legend:SetPoint("TOPLEFT",6,-(PAGE_H-29))
     self.legend:SetWidth(rw-146)
     self.expandLabel:SetText(self.expanded and "Back" or "Expand")
     self.splitButton:SetShown(not self.expanded)
@@ -532,11 +553,11 @@ function guide:refresh()
         r[3]:SetColorTexture(current and .15 or .095,current and .22 or .105,current and .26 or .12,1)
     end
     for i=#goals+1,#self.rows do self.rows[i][1]:Hide(); self.rows[i][1].goal=nil end
-    local total=math.max(190,height)
+    local total=math.max(LIST_H,height)
     self.content:SetSize(lw-12,total)
-    self.pages=self.expanded and 1 or math.max(1,math.ceil(total/190))
+    self.pages=self.expanded and 1 or math.max(1,math.ceil(total/LIST_H))
     self.index=math.min(self.index,self.pages)
-    self.scroll:SetVerticalScroll(math.min((self.index-1)*190,total-190))
+    self.scroll:SetVerticalScroll(math.min((self.index-1)*LIST_H,total-LIST_H))
     local here=view and e.GetWhileHereList and e.GetWhileHereList()
     local first=here and here[1]
     self.here:SetText(first and ("While here: "..limit(first.text or first.title)..(#here>1 and (" (+"..(#here-1)..")") or "")) or "")
@@ -580,8 +601,9 @@ function guide:refresh()
         local mode=self.follow and "Player" or "Objective"
         if kind=="pad" then mode=C.worldMapCameraMode() or "Touch to pan" end
         local compact=kind=="pad"
-        if self.compactMap~=compact then
+        if self.compactMap~=compact or not self.dockedMap then
             self.compactMap=compact
+            self.dockedMap=true
             self:layout()
             C.syncWorldMap(id,x,y,z,key,"guide",tracking)
         end
@@ -589,7 +611,7 @@ function guide:refresh()
         self.legend:SetText(provider.." • "..mode)
         return
     end
-    if self.compactMap then self.compactMap=false; self:layout() end
+    if self.compactMap or self.dockedMap then self.compactMap=false; self.dockedMap=false; self:layout() end
     for _,button in ipairs(self.mapControls) do button:Show() end
     self.map:prepare(id)
     if not self.map.manual then

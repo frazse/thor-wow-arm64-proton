@@ -150,6 +150,14 @@ local function updateNative()
     if nativeFrame==f and canChange(f) and not nativeWanted and f:IsShown() then f:Hide() end
     nativeLabel:SetText(nativeWanted and "Hide PS" or "Show PS")
 end
+-- Map pages put their buttons in the title row: left of "Show PS" when
+-- it shows, else left of "Hide". Pages may also use the space down to
+-- C.PAGE_H (eight units above the tabs), past the body's own 360.
+C.PAGE_H=396
+function C.headerAnchor()
+    if nativeButton and nativeButton:IsShown() then return nativeButton end
+    return close
+end
 local function build()
     root=CreateFrame("Frame","ThorCompanionDashboard",host)
     root:SetSize(W,H)

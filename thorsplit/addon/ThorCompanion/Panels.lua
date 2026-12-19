@@ -323,7 +323,22 @@ function mapPage:build(frame)
     control("+",40,6,function() if not C.zoomNativeWorldMap(1) then self.map:changeZoom(1.4) end end)
     control("-",40,50,function() if not C.zoomNativeWorldMap(-1) then self.map:changeZoom(1/1.4) end end)
     control("Center",84,94,function() self.map:reset(); self.focusRevision=(self.focusRevision or 0)+1 end)
-    self.zoomText=textAt(frame,14,350,-46,220,{.68,.76,.80})
+    self.zoomText=textAt(frame,14,300,-30,270,{.68,.76,.80})
+    self:fullMap(false)
+end
+-- The +, - and Center buttons sit in the dashboard's title row, so the
+-- map can start at the top of the page. Done again only when the button
+-- they line up with changes (Show PS comes and goes).
+function mapPage:placeControls()
+    local anchor=C.headerAnchor and C.headerAnchor()
+    if not anchor or self.controlAnchor==anchor then return end
+    self.controlAnchor=anchor
+    local prev=anchor
+    for _,b in ipairs(self.mapControls) do
+        b:ClearAllPoints()
+        b:SetPoint("TOPRIGHT",prev,"TOPLEFT",-6,0)
+        prev=b
+    end
 end
 -- OpenMap controller view has its own footer and zoom. Use the spare
 -- paging row here too, leaving eight units clear of the dashboard tabs.
@@ -334,15 +349,21 @@ function mapPage:fullMap(full)
     self.full=full
     local docked=full=="docked"
     full=full==true
+    local H=C.PAGE_H or 396
     self.zone:SetShown(not full and not docked)
     self.coords:SetShown(not full and not docked)
     self.zoomText:SetShown(not full and not docked)
     for _,button in ipairs(self.mapControls) do button:SetShown(not full) end
+    -- docked: the map's own window shows zone and position; custom map:
+    -- the tab's two lines stay above it.
+    local top=(full or docked) and 0 or 58
     self.holder:ClearAllPoints()
-    self.holder:SetPoint("TOPLEFT",full and 0 or 6,full and 0 or docked and -46 or -64)
-    self.holder:SetSize(full and 576 or 564,full and 396 or docked and 308 or 290)
+    self.holder:SetPoint("TOPLEFT",full and 0 or 6,-top)
+    self.holder:SetSize(full and 576 or 564,H-top)
+    self.map:setSize(full and 576 or 564,H-top)
 end
 function mapPage:refresh()
+    self:placeControls()
     self.zone:SetText(C.text(GetZoneText and GetZoneText(),"Unknown zone"))
     local id=C.playerMap()
     local x,y=C.playerPosition(id)
