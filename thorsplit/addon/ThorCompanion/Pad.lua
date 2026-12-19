@@ -337,27 +337,12 @@ if not kind then
 end
 owner:SetAttribute("lastpress",(self:GetAttribute("bname") or "?").." "..layer.." hold="..tostring(hold).." pad="..(pad and "yes" or "no").." kind="..tostring(kind).." down="..tostring(down))
 if not own then
-    -- another key while LB / RB is held: that hold isn't a tap
-    if lb then owner:SetAttribute("used-LB",1) end
-    if rb then owner:SetAttribute("used-RB",1) end
+    -- (pressed while LB / RB is held: nothing extra to note)
 else
-    local tk=self:GetAttribute("tapkey")
+    -- (no clock in secure code, so LB / RB alone run their bind on the
+    -- press: the stick picking or a party target after it simply replaces
+    -- that target)
     local acts=kind=="spell" or kind=="item" or kind=="macro"
-    if tk and layer=="bare" then
-        -- LB / RB alone: the plain bind runs on the release of a tap (a
-        -- hold - long, or used with another key - does nothing)
-        if down then
-            owner:SetAttribute("down-"..tk,GetTime())
-            owner:SetAttribute("used-"..tk,nil)
-            return false
-        end
-        local t=owner:GetAttribute("down-"..tk)
-        if owner:GetAttribute("used-"..tk) or not t or GetTime()-t>0.35 or not acts then return false end
-        self:SetAttribute("useOnKeyDown",false)
-        self:SetAttribute("type",kind)
-        self:SetAttribute(kind=="macro" and "macrotext" or kind,val)
-        return
-    end
     if acts then
         if not down then return false end
         self:SetAttribute("useOnKeyDown",true)
