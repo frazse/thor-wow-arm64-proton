@@ -284,8 +284,57 @@ function C.syncGameCastbar()
         end
     end
 end
+-- Tooltips stay on the main screen: the game keeps them on the window,
+-- which spans both screens, so one near the edge could land on the second
+-- screen. Their clamp area is grown by the second screen's size on that
+-- side, which pushes them back up (or left).
+local function keepOnMain(tt)
+    if not (tt and tt.SetClampRectInsets) then return end
+    local b=_G.ThorSplitBottom
+    if not (b and b:IsShown() and UIParent) then tt:SetClampRectInsets(0,0,0,0) return end
+    local bs,us,ts=b:GetEffectiveScale(),UIParent:GetEffectiveScale(),tt:GetEffectiveScale()
+    local bl,bb,bw,bh=b:GetRect()
+    local ul,ub=UIParent:GetRect()
+    if not (bl and ul and bw and bh) then return end
+    if bb*bs<ub*us-1 then
+        tt:SetClampRectInsets(0,0,0,-bh*bs/ts)     -- second screen below
+    else
+        tt:SetClampRectInsets(0,bw*bs/ts,0,0)      -- second screen to the right
+    end
+end
+C.keepOnMain=keepOnMain
+local tipsHooked={}
+local function hookTooltips()
+    for _,name in ipairs({"GameTooltip","ItemRefTooltip","ShoppingTooltip1","ShoppingTooltip2","EmbeddedItemTooltip","NamePlateTooltip"}) do
+        local tt=_G[name]
+        if tt and not tipsHooked[name] and tt.HookScript then
+            tipsHooked[name]=true
+            tt:HookScript("OnShow",keepOnMain)
+        end
+    end
+end
+-- Pings aimed at the centre of the 3D view: the game's ping frame covers
+-- the whole window (both screens); it is put over the main screen's view.
+local function fitPing()
+    for _,name in ipairs({"PingListenerFrame","PingFrame"}) do
+        local f=_G[name]
+        if f and f.ClearAllPoints and not (f.IsProtected and f:IsProtected() and InCombatLockdown()) then
+            local ok=pcall(function()
+                if f:GetNumPoints()==1 or f:GetNumPoints()==2 then
+                    local _,rel=f:GetPoint(1)
+                    if rel==WorldFrame then return end
+                end
+                f:ClearAllPoints(); f:SetAllPoints(WorldFrame)
+            end)
+            C.pingFit=C.pingFit or {}
+            C.pingFit[name]=ok
+        end
+    end
+end
+C.fitPing=fitPing
 events:SetScript("OnEvent",function(_,event,name)
-    if event=="PLAYER_ENTERING_WORLD" then C.syncGameCastbar() end
+    if event=="PLAYER_ENTERING_WORLD" then C.syncGameCastbar(); hookTooltips(); fitPing() end
+    if event=="ADDON_LOADED" then hookTooltips(); fitPing() end
     if event=="ADDON_LOADED" and name==addon then
         ThorCompanionDB=ThorCompanionDB or {enabled=false}
         db=ThorCompanionDB
@@ -373,6 +422,15 @@ SlashCmdList.THORCOMPANION=function(arg)
         if mode=="world" then db.homeMap="world" elseif mode=="native" then db.homeMap=nil end
         if mode then dirty=true; sync() end
         say("Home minimap: "..(db.homeMap=="world" and "world (ThorCompanion's continent map)" or "native (the game's minimap)"))
+    elseif cmd=="ping" then
+        fitPing()
+        local parts={}
+        for _,name in ipairs({"PingListenerFrame","PingFrame"}) do
+            local f=_G[name]
+            local rel=f and f.GetPoint and select(2,f:GetPoint(1))
+            parts[#parts+1]=name..": "..(f and ("found, on "..tostring(rel and rel.GetName and rel:GetName() or rel or "the window")) or "not found")
+        end
+        say("Ping: "..table.concat(parts,"; "))
     elseif cmd=="castbar" then
         local mode=(arg or ""):lower():match("^%s*%S+%s+(%S+)")
         if mode=="game" or mode=="show" then db.gameCastbar="show" elseif mode=="ours" or mode=="hide" then db.gameCastbar=nil end
