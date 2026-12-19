@@ -16,6 +16,22 @@ local function pos(v)
     if v.GetXY then return coords(read(v.GetXY,v)) end
     return coords(v.x,v.y)
 end
+-- Move a 0..1 position on one zone map onto another zone map of the same
+-- continent with the client's own C_Map conversion (no addon library).
+-- Returns 0..100 coordinates, or nothing if the point is off that map.
+local function vec(x,y)
+    if CreateVector2D then return CreateVector2D(x,y) end
+    return {x=x,y=y,GetXY=function(v) return v.x,v.y end}
+end
+local function remap(from,x,y,to)
+    local M=C_Map
+    from,to,x,y=C.number(from),C.number(to),C.number(x),C.number(y)
+    if not (M and M.GetWorldPosFromMapPos and M.GetMapPosFromWorldPos and from and to and x and y) then return end
+    local continent,world=read(M.GetWorldPosFromMapPos,from,vec(x,y))
+    if not C.number(continent) or not world then return end
+    local _,point=read(M.GetMapPosFromWorldPos,continent,world,to)
+    return pos(point)
+end
 -- Read active tracking spells, never enable tracking on the player's behalf.
 -- Both modern structured and older tuple APIs are supported.
 local function tracking()
@@ -138,12 +154,7 @@ local function openMapPins(id,out)
         local zone=C.number(pin.map)
         local x,y=coords(pin.x,pin.y)
         if zone and x and y then
-            if zone~=id then
-                local api=_G.OpenMapAPI
-                local u,v=read(api and api.WorldFromMap,zone,pin.x,pin.y)
-                x,y=nil,nil
-                if C.number(u) and C.number(v) then x,y=coords(read(api.MapFromWorld,id,u,v)) end
-            end
+            if zone~=id then x,y=remap(zone,pin.x,pin.y,id) end
             if x and y then
                 out[#out+1]={map=id,x=x,y=y,atlas="Waypoint-MapPin-Untracked",
                     texture="Interface/Minimap/Ping/ping5",color=colors[C.number(pin.color)] or colors[1],size=18}
@@ -200,11 +211,8 @@ local function addonPins(id,out,compact)
         local x,y=C.number(f.x),C.number(f.y)
         if zone and zone==C.number(f.UiMapID) and x and y then
             if zone==id then return coords(x/100,y/100) end
-            local api=_G.OpenMapAPI
-            if api and api.MapFromWorld and api.WorldFromMap then
-                local u,v=read(api.WorldFromMap,zone,x/100,y/100)
-                if C.number(u) and C.number(v) then return coords(read(api.MapFromWorld,id,u,v)) end
-            end
+            local rx,ry=remap(zone,x/100,y/100,id)
+            if rx then return rx,ry end
         end
         local dx,dy,instance=C.number(d.x),C.number(d.y),C.number(d.instanceID)
         if h and dx and dy and instance then

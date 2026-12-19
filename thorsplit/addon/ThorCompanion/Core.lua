@@ -283,7 +283,6 @@ events:SetScript("OnUpdate",function(_,dt)
             local interval=liveElapsed
             liveElapsed=liveElapsed%(1/30)
             if C.syncControllerDock and root and root:IsVisible() then C.syncControllerDock(true) end
-            if C.checkMinimapAnchor and root and root:IsVisible() then C.checkMinimapAnchor() end
             local p=modules[page]
             if root and root:IsVisible() and p and p.live and p.frame:IsVisible() then
                 local ok=pcall(p.live,p,interval)
@@ -345,6 +344,6 @@ SlashCmdList.THORCOMPANION=function(arg)
         db.enabled=true; dirty=true; sync()
         db.page=cmd
         if root then selectPage(cmd) end
-    else say("on | off | home | map | guide | quests | bags | character | cfreset compact/cross | minimap native/plain/fit/openmap/custom/status | worldmap native/custom/status/debug | combat on/off/status") end
+    else say("on | off | home | map | guide | quests | bags | character | cfreset compact/cross | minimap native/plain/fit/custom/status | worldmap native/custom/status/debug | combat on/off/status") end
 end
 
