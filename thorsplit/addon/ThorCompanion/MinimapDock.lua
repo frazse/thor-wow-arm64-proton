@@ -330,11 +330,8 @@ local function fitRectangle()
     if not safe(m) or not childOf(m,state.f) then return end
     local ms,hs=C.number(m:GetEffectiveScale()),C.number(holder:GetEffectiveScale())
     if not ms or not hs or ms<=0 or hs<=0 then return end
-    -- The renderer draws terrain inside a circle that fits its own frame.
-    -- A square as wide as the box's diagonal puts that circle round the
-    -- whole box; the holder clips what lies outside the box.
-    local side=math.sqrt(holder:GetWidth()^2+holder:GetHeight()^2)*hs/ms
-    local w,h=side,side
+    -- The renderer is not clipped by its parent: it must stay box-sized.
+    local w,h=holder:GetWidth()*hs/ms,holder:GetHeight()*hs/ms
     local mw,mh=C.number(m:GetWidth()),C.number(m:GetHeight())
     if not mw or not mh or mw<=0 or mh<=0 then return end
     local point,relative,rp,x,y=m:GetPoint()
