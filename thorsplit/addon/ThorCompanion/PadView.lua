@@ -103,11 +103,18 @@ function view:SetShown(on)
     self.sig=nil
 end
 
--- The layer held now (LT / RT as the game's modifiers).
-local function heldLayer(mods)
+-- The layer held now: the game's own trigger state (as the bar's secure
+-- press code reads it), or LT / RT as emulated modifiers.
+local function heldLayer(applied)
     local function down(m) return m=="SHIFT" and IsShiftKeyDown() or m=="CTRL" and IsControlKeyDown() or m=="ALT" and IsAltKeyDown() end
-    local lt=mods.lt and down(mods.lt)
-    local rt=mods.rt and down(mods.rt)
+    local mods=applied.mods or {}
+    local lt=mods.lt and down(mods.lt) or false
+    local rt=mods.rt and down(mods.rt) or false
+    local pad=GetGamePadState and GetGamePadState()
+    if pad and pad.buttons then
+        lt=lt or (applied.lt and pad.buttons[applied.lt]) or false
+        rt=rt or (applied.rt and pad.buttons[applied.rt]) or false
+    end
     return lt and rt and "ltrt" or lt and "lt" or rt and "rt" or "bare"
 end
 local function partyUnit(a)
@@ -160,12 +167,14 @@ local function cooldown(s,a)
     if start and dur and dur>1.5 then pcall(s.cd.SetCooldown,s.cd,start,dur) else s.cd:Clear() end
 end
 -- What the game's own binding on a key does (for keys we leave alone).
-local function native(combo)
+local function native(combo,key)
     if not (combo and GetBindingAction) then return end
     local action=GetBindingAction(combo,true)
     if not action or action=="" then return end
     local slot=tonumber(action:match("^ACTIONBUTTON(%d+)$"))
     local name=action:match("^CLICK ([^:]+)")
+    -- our own button on the key: the game's button it falls back to
+    if name and name:match("^ThorPad_") then name=C.pad and C.pad.natives[key] end
     local f=name and _G[name]
     if f then slot=tonumber(f.action or (f.GetAttribute and f:GetAttribute("action"))) end
     if slot and GetActionTexture then
@@ -181,10 +190,10 @@ local function native(combo)
     local text=GetBindingText and GetBindingText(action,"BINDING_NAME_") or action
     return {native=true,icon=BINDICON[action] or "Interface/Icons/INV_Misc_Gear_01",name=text}
 end
-local function fill(s,a,combo)
+local function fill(s,a,combo,key)
     s.hp:Hide()
     s.f:SetAlpha(1)
-    if not a then a=native(combo) end
+    if not a then a=native(combo,key) end
     if a and a.native then
         s.icon:SetDesaturated(false)
         s.icon:SetTexture(a.icon)
@@ -245,7 +254,7 @@ function view:update(force)
     local P=C.pad
     if not (P and P.applied) then return end
     local p=P.profile()
-    local layer=heldLayer(P.applied.mods)
+    local layer=heldLayer(P.applied)
     local h=P.header()
     local hold=h and h:GetAttribute("hold") or ""
     local cond=P.condition(p)
@@ -257,7 +266,7 @@ function view:update(force)
         -- shoulders show their own bare action while a hold set is up
         local l=(hold~="" and P.KEYS[key] and (key=="LB" or key=="RB")) and "bare" or (hold~="" and "bare" or layer)
         local a=P.resolve(p,key,l,cond,form,hold~="" and hold or nil)
-        fill(s,a,P.combo(key,l,P.applied.mods))
+        fill(s,a,P.combo(key,l,P.applied.mods) or P.KEYS[key],key)
     end
     local parts={}
     if form~="none" then parts[#parts+1]=form:sub(1,1):upper()..form:sub(2) end
