@@ -92,6 +92,22 @@ local function bagCandidates()
     return out
 end
 
+-- Bag items that are upgrades ("bag:slot" keys), for the Bags tab.
+local upCache,upTime
+function C.gearUpgrades()
+    local now=GetTime()
+    if upCache and now-(upTime or 0)<2 then return upCache end
+    local out={}
+    for slot,list in pairs(bagCandidates()) do
+        local cur=equipped(slot)
+        for _,o in ipairs(list) do
+            if o.usable and (not cur or o.ilvl>cur.ilvl) then out[o.bag..":"..o.slot]=true end
+        end
+    end
+    upCache,upTime=out,now
+    return out
+end
+
 ---------------------------------------------------------------------------
 -- Stats, reputation, skills
 ---------------------------------------------------------------------------

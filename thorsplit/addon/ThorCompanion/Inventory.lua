@@ -312,6 +312,8 @@ function inv:slot(i)
     questMark:SetTexture("Interface/GossipFrame/ActiveQuestIcon"); questMark:Hide()
     local selected=b:CreateTexture(nil,"OVERLAY")
     selected:SetColorTexture(.3,.85,1,.28); selected:SetAllPoints(b); selected:Hide()
+    -- better than what you wear (Character tab)
+    local up=C.label(b,17,{.2,1,.3}); up:SetPoint("TOPLEFT",3,-1); up:SetText("▲"); up:Hide()
     self:bindDrag(b)
     b:SetScript("OnClick",function()
         if self.drag then self:endDrag() end
@@ -319,7 +321,7 @@ function inv:slot(i)
         if not b.suppressTap and (not b.downSlot or b.downSlot==key) then self:tap(b.slotData) end
         b.downSlot=nil
     end)
-    r={button=b,bg=bg,icon=icon,count=count,selected=selected,questMark=questMark}
+    r={button=b,bg=bg,icon=icon,count=count,selected=selected,questMark=questMark,up=up}
     self.slots[i]=r
     return r
 end
@@ -404,13 +406,20 @@ function inv:build(frame)
         self.carrying=not not cursorItem()
         notice(self,self.carrying and "Finish the cursor action in the game." or "Move cancelled.")
     end)
-    self.native=control(detail,"Game / CF bags",197,36,8,-306,function()
-        if combat() or cursorBusy() then return notice(self,"Finish combat / cursor action first.") end
-        if OpenAllBags then
-            local ok=pcall(OpenAllBags)
-            if not ok then notice(self,"Use your normal bag binding.") end
-        else notice(self,"Use your normal bag binding.") end
-    end)
+    -- The selected item's action, by what's open: sell at a vendor, put in
+    -- the bank, attach to mail, add to a trade or auction, else equip or
+    -- use it. A secure button (the game's own item action on that bag
+    -- slot), aimed out of combat.
+    local act=CreateFrame("Button","ThorCompanionBagAction",detail,"SecureActionButtonTemplate")
+    act:SetSize(197,36); act:SetPoint("TOPLEFT",8,-306)
+    act:RegisterForClicks("AnyUp")
+    local abg=C.fill(act,.12,.27,.2)
+    local alab=C.label(act,16); alab:SetPoint("CENTER"); alab:SetJustifyH("CENTER")
+    act:SetScript("OnEnter",function() abg:SetColorTexture(.17,.38,.28,1) end)
+    act:SetScript("OnLeave",function() abg:SetColorTexture(.12,.27,.2,1) end)
+    act:HookScript("OnClick",function() C.refresh() end)
+    self.act,self.actLabel=act,alab
+    self.junk,self.junkLabel=control(detail,"Sell junk",197,36,8,-306,function() self:sellJunk() end)
 end
 local function getTooltip(o)
     if not (o and o.occupied) then return "" end
@@ -473,6 +482,7 @@ function inv:refresh()
     if self.selected then
         if same(self.selected,byKey[self.selected.key]) then self.selected=byKey[self.selected.key] else self.selected=nil end
     end
+    local upgrades=C.gearUpgrades and C.gearUpgrades() or {}
     local y,col,header,lastGroup=0,0,0,nil
     local counts={}
     for _,o in ipairs(items) do local k=group(o); counts[k]=(counts[k] or 0)+1 end
@@ -506,6 +516,7 @@ function inv:refresh()
             painted=pcall(paint,r.button,o.bag,o.slot,o.link~="" and o.link or nil)
         end
         r.questMark:SetShown(not painted and o.needed==true)
+        r.up:SetShown(upgrades[o.key]==true)
         r.count:SetText(o.occupied and o.count>1 and tostring(o.count) or "")
         r.selected:SetShown(self.selected~=nil and self.selected.key==o.key)
         col=col+1
@@ -534,5 +545,63 @@ function inv:refresh()
     self.minus:SetShown(not not canSplit); self.plus:SetShown(not not canSplit); self.split:SetShown(not not canSplit)
     self.splitLabel:SetText("Split "..self.amount)
     self.cancel:SetShown(not not self.carrying)
+    self:updateAction(o)
+end
+local function shown(name) local f=_G[name]; return f and f.IsShown and f:IsShown() end
+function inv:context()
+    if shown("MerchantFrame") then return "merchant","Sell" end
+    if shown("BankFrame") then return "bank","Put in bank" end
+    if shown("SendMailFrame") then return "mail","Attach to mail" end
+    if shown("TradeFrame") then return "trade","Add to trade" end
+    if shown("AuctionFrame") or shown("AuctionHouseFrame") then return "auction","Put up for auction" end
+end
+function inv:updateAction(o)
+    local ctx,verb=self:context()
+    local item=o and o.occupied and not self.carrying and not o.locked
+    if not verb and item then
+        if o.equip~="" and o.equip and o.equip:match("^INVTYPE") and o.equip~="INVTYPE_NON_EQUIP_IGNORE" and o.equip~="INVTYPE_NON_EQUIP" then verb="Equip"
+        else verb="Use" end
+    end
+    -- Sell junk instead, at a vendor with nothing picked
+    local junk=ctx=="merchant" and not item
+    self.junk:SetShown(junk)
+    if junk then
+        local n=0
+        for _,s in pairs(self.lastJunk or {}) do n=n+1 end
+        self.junkLabel:SetText("Sell junk")
+    end
+    if combat() then
+        -- can't re-aim in a fight: shows what it's aimed at
+        self.actLabel:SetText(self.actKey and ((self.actVerb or "Use").." (aimed before combat)") or "Leave combat")
+        return
+    end
+    local key=item and (o.bag.." "..o.slot) or nil
+    if key~=self.actKey or verb~=self.actVerb then
+        self.act:SetAttribute("type",key and "item" or nil)
+        self.act:SetAttribute("item",key)
+        self.actKey,self.actVerb=key,verb
+    end
+    self.act:SetShown(key~=nil)
+    self.actLabel:SetText(verb or "")
+end
+-- Every grey item with a sell price, one at a time.
+function inv:sellJunk()
+    if combat() then return notice(self,"Leave combat first.") end
+    local api=C_Container
+    local list={}
+    for bag=0,(NUM_BAG_SLOTS or 4) do
+        for slot=1,(C.number(api.GetContainerNumSlots(bag)) or 0) do
+            local info=api.GetContainerItemInfo(bag,slot)
+            if info and info.quality==0 and not info.hasNoValue and not info.isLocked then list[#list+1]={bag,slot} end
+        end
+    end
+    if #list==0 then return notice(self,"No junk to sell.") end
+    local use=api.UseContainerItem or UseContainerItem
+    for i,s in ipairs(list) do
+        C_Timer.After((i-1)*.2,function()
+            if self:context()=="merchant" and not combat() then pcall(use,s[1],s[2]) end
+        end)
+    end
+    notice(self,"Selling "..#list.." junk item"..(#list==1 and "" or "s").."...")
 end
 C.register("bags","Bags",inv)
