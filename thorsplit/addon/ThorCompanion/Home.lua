@@ -568,14 +568,32 @@ function home:build(frame)
     self.map.maxZoom=24
     -- Separate button covers the map: a tap opens the full view; no duplicate
     -- live Minimap frame or mouse/secure manipulation.
+    -- The continent map as the minimap (default; mapsource native: the
+    -- game's own minimap, docked).
+    if C.newWorldCanvas then
+        self.world=C.newWorldCanvas(mapBox,258,145)
+        self.world.compact=true
+        self.world.noName=true
+        self.world.art:Hide()
+    end
     local mapTap=CreateFrame("Button",nil,mapBox); mapTap:SetAllPoints(mapBox)
-    if mapTap.SetFrameLevel and self.map.art.GetFrameLevel then mapTap:SetFrameLevel(self.map.art:GetFrameLevel()+1) end
+    if mapTap.SetFrameLevel and self.map.art.GetFrameLevel then
+        local top=self.map.art:GetFrameLevel()
+        if self.world then top=math.max(top,self.world.art:GetFrameLevel()) end
+        mapTap:SetFrameLevel(top+1)
+    end
     mapTap:SetScript("OnClick",function() C.selectPage("map") end)
     C.createMinimapDock(mapBox,self.map.art,mapTap)
     local level=mapTap:GetFrameLevel()+2
     self.auras=C.newHomeAuras(mapBox,level)
     local function zoomButton(text,y,factor)
         local b,bg,l=C.button(mapBox,text,28,28,function()
+            if self.worldOn then
+                local w=self.world
+                C.db.homeWorldZoom=math.max(1,math.min(40,(C.number(C.db.homeWorldZoom) or w.z)*factor))
+                w.target={x=w.cx,y=w.cy,z=C.db.homeWorldZoom}
+                return
+            end
             if C.zoomNativeMinimap(factor>1 and 1 or -1) then return end
             local z=C.number(C.db.homeZoom) or 4
             C.db.homeZoom=math.max(1,math.min(self.map.maxZoom,z*factor))
@@ -625,7 +643,27 @@ function home:live(dt)
         self.cast.f:SetStatusBarColor(.75,.53,.2,1)
         self.cast.text:SetText(C.text(cast).."  "..string.format("%.1fs",math.max(0,finish-now*1000)/1000))
     else self.cast.f:SetMinMaxValues(0,1); self.cast.f:SetValue(0); self.cast.text:SetText("No cast") end
-    if not C.nativeMinimapActive() then self.map:live(dt,true) end
+    if self.worldOn then self:followWorld(dt)
+    elseif not C.nativeMinimapActive() then self.map:live(dt,true) end
+end
+-- Minimap on the continent map: centred on the player at the Home zoom
+-- (+/-; first time: twice the zone's own zoom). The view eases along
+-- with the player; redrawn at most 15 times a second.
+function home:followWorld(dt)
+    local w=self.world
+    local x,y=C.playerPosition(w.cid)
+    if x then
+        local z=C.number(C.db.homeWorldZoom)
+        if not z then
+            z=w.playerZone and w:zoneZoom(w.playerZone)*2 or 8
+            C.db.homeWorldZoom=z
+        end
+        w.target={x=x,y=y,z=z}
+    end
+    self.worldElapsed=(self.worldElapsed or 0)+(dt or 0)
+    if dt and dt>0 and self.worldElapsed<1/15 then return end
+    w:live(self.worldElapsed)
+    self.worldElapsed=0
 end
 function home:refresh()
     local pd,row=cf()
@@ -653,14 +691,41 @@ function home:refresh()
     self.objective:SetText(t)
     local id=C.playerMap()
     local x,y=C.playerPosition(id)
-    if not C.nativeMinimapActive() then
+    local cid=self.world and C.db.guideMap~="native" and C.continentOf(id)
+    if cid then
+        local w=self.world
+        if not self.worldOn then
+            self.worldOn=true
+            self.map.art:Hide()
+            w.art:Show()
+            w.snap=true
+        end
+        w:setMap(cid)
+        w.playerZone=w:zoneFor(id)
+        w.extraZones=w.playerZone and {w.playerZone} or {}
+        if w.snap then
+            w.snap=nil
+            local px,py=C.playerPosition(cid)
+            local z=C.number(C.db.homeWorldZoom) or (w.playerZone and w:zoneZoom(w.playerZone)*2) or 8
+            if px then w:setView(px,py,z) end
+        end
+        w:update()
+        if C.renderMapOverlays then C.renderMapOverlays(w,cid) end
+        w.markerState=nil
+        w:player()
+    elseif self.worldOn then
+        self.worldOn=false
+        self.world.art:Hide()
+        self.map.art:Show()
+    end
+    if not cid and not C.nativeMinimapActive() then
         self.map:prepare(id)
         if x then self.map:focus(x,y,C.number(C.db.homeZoom) or 4,false) end
         self.map:update(id)
         if C.renderMapOverlays then C.renderMapOverlays(self.map,id) end
     end
     self.zone:SetText(C.text(call(GetZoneText),"Nearby map")..(x and string.format("  %.1f, %.1f",x,y) or ""))
-    self.mapStatus:SetText(C.minimapDockSummary and C.minimapDockSummary() or "")
+    self.mapStatus:SetText(cid and "" or (C.minimapDockSummary and C.minimapDockSummary() or ""))
     updateXP(self.xp)
     self.auras:refresh()
     self:live(0)

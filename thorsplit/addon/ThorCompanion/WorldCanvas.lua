@@ -20,7 +20,6 @@ local CONTINENT=Enum and Enum.UIMapType and Enum.UIMapType.Continent or 2
 local ZONE=Enum and Enum.UIMapType and Enum.UIMapType.Zone or 3
 local DETAIL_FROM,DETAIL_FULL=140,260 -- zone width on screen where its art fades in
 local CITY_AREA=30   -- zones smaller than this (percent^2 of continent) draw above others
-local FRAME_CROP=.07 -- base art drawn without area data (cities): edge cut off each side
 local MARGIN=48      -- screen units kept clear around player and goal
 local SPEED=3        -- higher: the view catches up faster
 local ZOOM_MAX=40    -- 1 = whole continent width in the box
@@ -488,17 +487,10 @@ function canvas:draw()
             local zb=not (zone.areas and fogColor()) and zone.base
             if zb then
                 local baseSub=city and 0 or zone==named and -7 or -8
-                -- Without area data (cities) the base art is all there is:
-                -- cut its parchment frame off.
-                local frame=layer
-                if not zone.areas then
-                    frame={ox=layer.ox,oy=layer.oy,sx=layer.sx,sy=layer.sy,w=layer.w,h=layer.h,
-                        cx0=layer.w*FRAME_CROP,cx1=layer.w*(1-FRAME_CROP),cy0=layer.h*FRAME_CROP,cy1=layer.h*(1-FRAME_CROP)}
-                end
                 for j=0,zb.rows-1 do
                     for i=0,zb.cols-1 do
                         m=m+1
-                        place(self,texture(self,zone.basePool,m),zb.files[m],frame,i*zb.tw,j*zb.th,zb.tw,zb.th,zb.tw,zb.th,alpha,"ARTWORK",baseSub)
+                        place(self,texture(self,zone.basePool,m),zb.files[m],layer,i*zb.tw,j*zb.th,zb.tw,zb.th,zb.tw,zb.th,alpha,"ARTWORK",baseSub)
                     end
                 end
             end
@@ -517,7 +509,7 @@ function canvas:draw()
         for i=m+1,#zone.basePool do zone.basePool[i]:Hide() end
     end
     local info=not named and C_Map.GetMapInfo and C_Map.GetMapInfo(self.cid)
-    local text=named and named.name or (info and C.text(info.name)) or ""
+    local text=not self.noName and (named and named.name or (info and C.text(info.name))) or ""
     self.name:SetText(text)
     self.nameBg:SetShown(text~="")
     self.drawn=true

@@ -455,7 +455,8 @@ function C.syncMinimapDock(enabled)
     if not holder then return end
     -- The OpenMap MiniMap mode is gone; a saved choice becomes native.
     if C.db and C.db.minimapMode=="openmap" then C.db.minimapMode="native" end
-    local on=enabled and C.db and nativeMode(C.db.minimapMode)
+    -- With the continent map (mapsource world) Home uses that instead.
+    local on=enabled and C.db and nativeMode(C.db.minimapMode) and C.db.guideMap=="native"
     if not on then restore(); return end
     if state and state.fade then maintainDockVisibility() end
     if combat() then return end
