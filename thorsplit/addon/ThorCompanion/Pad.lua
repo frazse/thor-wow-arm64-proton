@@ -110,7 +110,7 @@ local extraForms={}
 local function stealthExtra(out)
     local _,class=UnitClass("player")
     if class~="ROGUE" then return end
-    for _,f in ipairs(out) do if f=="stealth" then return end end
+    for i,f in ipairs(out) do if f=="stealth" then extraForms[i]="stealth" return end end
     out[#out+1]="stealth"
     extraForms[#out]="stealth"
 end
@@ -132,7 +132,10 @@ end
 function P.currentForm()
     local i=GetShapeshiftForm and GetShapeshiftForm() or 0
     local forms=P.forms()
-    if i>0 and forms[i] then return forms[i] end
+    for n,cond in pairs(extraForms) do
+        if cond=="stealth" and IsStealthed and IsStealthed() then return forms[n] end
+    end
+    if i>0 and forms[i] and not extraForms[i] then return forms[i] end
     for n,cond in pairs(extraForms) do
         if cond=="stealth" and IsStealthed and IsStealthed() then return forms[n] end
     end
@@ -257,6 +260,10 @@ for i=1,(self:GetAttribute("count") or 0) do
     -- nothing).
     if b:GetAttribute("menukey") then
         local nb=b:GetAttribute("nativebind")
+        local plain=b:GetAttribute("L:bare")
+        local any=false
+        for c=1,(b:GetAttribute("combos") or 0) do if need[c] then any=true end end
+        if any and plain and self:GetAttribute("pad-mod")=="1" then need[plain]=true end
         for c=1,(b:GetAttribute("combos") or 0) do
             if not need[c] and not cmd[c] then cmd[c]=nb end
         end
@@ -360,6 +367,7 @@ local function ensureHeader()
     header:SetAttribute("resolve",RESOLVE)
     header:SetAttribute("_onstate-pad",[[self:SetAttribute("pad-state",newstate) self:RunAttribute("resolve")]])
     header:SetAttribute("_onstate-padform",[[self:SetAttribute("pad-form",newstate) self:RunAttribute("resolve")]])
+    header:SetAttribute("_onstate-padmod",[[self:SetAttribute("pad-mod",newstate) self:RunAttribute("resolve")]])
     return header
 end
 P.header=function() return header end
@@ -651,6 +659,9 @@ function P.apply()
     for i,f in ipairs(forms) do fparts[#fparts+1]="["..P.formCond(i).."]"..f end
     fparts[#fparts+1]="none"
     RegisterStateDriver(h,"padform",table.concat(fparts,";"))
+    -- LT's emulated modifier held (Start is then ours, see RESOLVE)
+    local lm=mods.lt and mods.lt:lower()
+    RegisterStateDriver(h,"padmod",lm and ("[mod:"..lm.."]1;0") or "0")
     h:Execute([[self:RunAttribute("resolve")]])
     P.applied={count=count,mods=mods,forms=forms,lt=li,rt=ri,lb=lbi,rb=rbi}
     if C.refresh then C.refresh() end
@@ -931,9 +942,10 @@ end
 
 -- /thorcompanion pad ...
 -- What the game's own face buttons draw (to check the Home mirror).
-function P.dumpIcons()
+function P.dumpIcons(only)
     local bars=P.gameButtons()
     for _,k in ipairs({"A","B","X","Y"}) do
+      if not only or only==k then
         local b=bars.bare and bars.bare[P.keyIndex()[k]]
         say(k..": "..tostring(b and b:GetName()))
         local function look(f,ind,depth)
@@ -948,6 +960,7 @@ function P.dumpIcons()
         if b then pcall(look,b,"  ",0) end
         local m=C.padMirror and C.padMirror(b)
         say("  -> shown on Home: "..tostring(m and (m.atlas or m.file)))
+      end
     end
 end
 function P.command(rest)
@@ -970,7 +983,7 @@ function P.command(rest)
             say(d and ("Default profile from "..tostring(d.from)..(d.time and (", "..d.time) or "")) or "No default profile.")
             say("default make | default load | default fill")
         end
-    elseif cmd=="icons" then startLog("icons"); P.dumpIcons(); say("Saved to the log: /reload, then send WTF/Account/<account>/SavedVariables/ThorCompanion.lua")
+    elseif cmd=="icons" then startLog("icons"); P.dumpIcons(arg~="" and arg:upper() or nil); say("Saved to the log: /reload, then send WTF/Account/<account>/SavedVariables/ThorCompanion.lua")
     elseif cmd=="debug" then P.debug()
     elseif cmd=="mode" and (arg=="target" or arg=="combat" or arg=="off") then
         P.profile().hostileMode=arg; P.apply(); say("Hostile set: "..arg)

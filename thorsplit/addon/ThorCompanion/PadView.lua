@@ -59,7 +59,17 @@ local function slot(parent,size,label)
     hp:SetStatusBarTexture("Interface/Buttons/WHITE8X8")
     hp:SetPoint("BOTTOMLEFT",f,"BOTTOMLEFT",4,1); hp:SetPoint("BOTTOMRIGHT",f,"BOTTOMRIGHT",-4,1)
     hp:SetHeight(4); hp:SetMinMaxValues(0,1); hp:Hide()
-    return {f=f,icon=icon,cd=cd,name=name,hp=hp}
+    -- red pulse while the game's own button flashes (auto attack, wand)
+    local flash=f:CreateTexture(nil,"OVERLAY")
+    flash:SetAllPoints(icon)
+    flash:SetColorTexture(1,.1,.1,.4)
+    if f.CreateMaskTexture and flash.AddMaskTexture then
+        local m=f:CreateMaskTexture()
+        m:SetTexture("Interface/CharacterFrame/TempPortraitAlphaMask","CLAMPTOBLACKADDITIVE","CLAMPTOBLACKADDITIVE")
+        m:SetAllPoints(icon); flash:AddMaskTexture(m)
+    end
+    flash:Hide()
+    return {f=f,icon=icon,cd=cd,name=name,hp=hp,flash=flash}
 end
 
 function C.newPadView(dock,row)
@@ -337,6 +347,14 @@ function view:update(force)
         local i=P.keyIndex()[k]
         local art=bars and bars[layer] and i and mirror(bars[layer][i])
         sig=sig..(art and tostring(art.atlas or art.file) or "-")
+    end
+    -- the game's own button flashing: copied every tick
+    for key,sl in pairs(self.slots) do
+        local i=P.keyIndex()[key]
+        local gb=bars and bars[layer] and i and bars[layer][i]
+        local fl=gb and gb.GetName and _G[(gb:GetName() or "").."Flash"]
+        local on=hold=="" and fl and fl.IsShown and fl:IsShown() and not P.resolve(P.profile(),key,layer,P.condition(P.profile()),P.currentForm())
+        if sl.flash then sl.flash:SetShown(on and true or false) end
     end
     if not force and sig==self.sig then return end
     self.sig=sig
