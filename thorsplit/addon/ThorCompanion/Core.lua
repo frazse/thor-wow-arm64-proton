@@ -343,6 +343,8 @@ SlashCmdList.THORCOMPANION=function(arg)
         local mode=(arg or ""):lower():match("^%s*%S+%s+(%S+)")
         if mode=="world" or mode=="native" then db.guideMap=mode; dirty=true; sync() end
         say("Map source: "..(db.guideMap=="native" and "native (the game's world map)" or "world (ThorCompanion's continent map)"))
+    elseif cmd=="guidedump" and C.dumpGuideStep then
+        C.dumpGuideStep()
     elseif cmd=="homemap" then
         local mode=(arg or ""):lower():match("^%s*%S+%s+(%S+)")
         if mode=="world" then db.homeMap="world" elseif mode=="native" then db.homeMap=nil end

@@ -428,6 +428,34 @@ end
 
 
 C.renderMapOverlays=renderOverlays
+-- /thorcompanion guidedump: what Polestar's step view holds for the
+-- current step (field names, short values), to see where text lives.
+function C.dumpGuideStep()
+    local say=function(t) DEFAULT_CHAT_FRAME:AddMessage("|cff7fd4f5ThorCompanion|r "..t) end
+    local e=engine()
+    local ok,idx=pcall(function() return e and e.GetStepIndex() end)
+    local okv,view=pcall(function() return idx and e.GetStepView(idx,true) end)
+    if not (okv and type(view)=="table") then say("No step view."); return end
+    local function show(prefix,t,depth)
+        local keys={}
+        for k in pairs(t) do keys[#keys+1]=tostring(k) end
+        table.sort(keys)
+        for _,k in ipairs(keys) do
+            local v=t[k] if v==nil then v=t[tonumber(k)] end
+            local kind=type(v)
+            if kind=="table" and depth<2 and k~="goals" then show(prefix..k..".",v,depth+1)
+            elseif kind~="function" and kind~="table" then
+                local text=tostring(v):gsub("|","||")
+                say(prefix..k.." = "..text:sub(1,90))
+            elseif kind=="table" then say(prefix..k.." = table") end
+        end
+    end
+    show("",view,0)
+    for i,goal in ipairs(view.goals or {}) do
+        if i>6 then say("... "..#view.goals.." goals"); break end
+        if type(goal)=="table" then show("goal"..i..".",goal,1) end
+    end
+end
 local function label(parent,x,y,w,font,color)
     local l=C.label(parent,font,color)
     l:SetPoint("TOPLEFT",x,y)
@@ -612,6 +640,10 @@ function guide:refresh()
     self.step:SetText(idx and ("Step "..C.text(step,"?").." / "..C.text(count,"?")) or "Open Polestar to select a guide")
     for _,b in ipairs(self.stepButtons) do b:SetShown(view~=nil) end
     local goals={}
+    -- The step's instructions (Polestar's step note, its "author's tip")
+    -- come first, as an instruction row.
+    local note=view and C.text(view.note)
+    if note and note~="" then goals[1]={status="note",text=note} end
     for _,goal in ipairs(view and view.goals or {}) do
         if not goal.folded and goal.status~="na" then goals[#goals+1]=goal end
         if #goals>=96 then break end
@@ -625,8 +657,12 @@ function guide:refresh()
         r[2]:SetWidth(lw-24)
         local current=goal.index==view.current
         -- ASCII prefixes also work with the client's limited game font.
-        local prefix=goal.status=="done" and "[Done] " or current and "> " or "- "
+        local info=goal.status=="note"
+        local prefix=info and "" or goal.status=="done" and "[Done] " or current and "> " or "- "
         local message=prefix..limit(goal.text or goal.t)..(goal.countText and ("  "..C.text(goal.countText)) or "")
+        -- A goal's own note (Polestar's goal.note), on the next line.
+        local extra=not info and C.text(goal.note) or ""
+        if extra~="" then message=message.."\n|cff9fc7e6"..limit(extra).."|r" end
         r[2]:SetText(message)
         local measured=r[2].GetStringHeight and r[2]:GetStringHeight()
         local rh=math.max(36,(measured and measured>0 and measured or 18)+12)
@@ -634,7 +670,8 @@ function guide:refresh()
         r[1]:SetPoint("TOPLEFT",self.content,"TOPLEFT",0,-height)
         r[1]:SetSize(lw-12,rh)
         height=height+rh+4
-        r[2]:SetTextColor(goal.status=="done" and .55 or .92,goal.status=="done" and .8 or .94,.82)
+        if info then r[2]:SetTextColor(.62,.78,.9)
+        else r[2]:SetTextColor(goal.status=="done" and .55 or .92,goal.status=="done" and .8 or .94,.82) end
         r[3]:SetColorTexture(current and .15 or .095,current and .22 or .105,current and .26 or .12,1)
     end
     for i=#goals+1,#self.rows do self.rows[i][1]:Hide(); self.rows[i][1].goal=nil end

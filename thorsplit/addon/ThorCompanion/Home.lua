@@ -705,9 +705,11 @@ function home:goalList(view)
         if goal then
             local current=goal.index==view.current
             -- ASCII prefixes also work with the client's limited game font.
-            local prefix=goal.status=="done" and "[Done] " or current and "> " or "- "
+            local info=false
+            local prefix=info and "" or goal.status=="done" and "[Done] " or current and "> " or "- "
             r[2]:SetText(prefix..plain(goal.text or goal.t)..(goal.countText and ("  "..C.text(goal.countText)) or ""))
-            r[2]:SetTextColor(goal.status=="done" and .55 or .92,goal.status=="done" and .8 or .94,.82)
+            if info then r[2]:SetTextColor(.62,.78,.9)
+            else r[2]:SetTextColor(goal.status=="done" and .55 or .92,goal.status=="done" and .8 or .94,.82) end
             r[3]:SetColorTexture(current and .15 or .095,current and .22 or .105,current and .26 or .12,1)
             local measured=r[2].GetStringHeight and r[2]:GetStringHeight()
             local rh=(measured and measured>0 and measured or 16)+8
