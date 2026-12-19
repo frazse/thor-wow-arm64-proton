@@ -8,6 +8,8 @@ local function new(parent)
     local f={parent=parent,scripts={},shown=true,scale=1,w=0,h=0}
     function f:SetSize(w,h) self.w,self.h=w,h end
     function f:SetClipsChildren(v) self.clips=v end
+    function f:SetHitRectInsets(...) self.insets={...} end
+    function f:GetHitRectInsets() return unpack(self.insets or {0,0,0,0}) end
     function f:GetWidth() return self.w end
     function f:GetHeight() return self.h end
     function f:SetWidth(w) self.w=w end
@@ -53,7 +55,7 @@ local function new(parent)
             "SetText expects text or a number, got "..type(s))
         self.text=s
     end
-    for _,k in ipairs({"SetFrameStrata","EnableMouse","EnableMouseWheel","SetColorTexture","SetTextColor","SetJustifyH","SetJustifyV","SetTexture","RegisterEvent"}) do f[k]=function() end end
+    for _,k in ipairs({"EnableMouse","EnableMouseWheel","SetColorTexture","SetTextColor","SetJustifyH","SetJustifyV","SetTexture","RegisterEvent"}) do f[k]=function() end end
     function f:SetTexture(file) self.file=file; self.atlas=nil end
     function f:GetTexture() return self.file end
     function f:SetAlpha(a) self.alpha=a end
@@ -857,6 +859,8 @@ local worldParent=new()
 WorldMapFrame=CreateFrame("Frame","WorldMapFrame",worldParent)
 WorldMapFrame:SetSize(900,600); WorldMapFrame:SetScale(.9)
 WorldMapFrame:SetPoint("TOPLEFT",worldParent,"TOPLEFT",12,-8)
+WorldMapFrame:EnableMouse(true)
+WorldMapFrame:SetHitRectInsets(1,2,3,4)
 WorldMapFrame:Hide()
 local heldWindow,holdCalls=false,0
 OpenMapAPI={HoldWindow=function(owner,on)
@@ -901,6 +905,12 @@ WorldMapFrame.ZoomIn=function() zoomCalls=zoomCalls+1 end
 cmd("worldmap native")
 tap("Objective")
 assert(ns.nativeWorldMapActive() and mapId==1 and WorldMapFrame:GetParent()~=worldParent)
+assert(WorldMapFrame:IsMouseEnabled()==false and WorldMapFrame.insets[3]==35)
+for _,f in ipairs(frames) do
+    if f.text=="Map" and f.parent.scripts.OnClick then
+        assert(f.parent:GetFrameStrata()=="TOOLTIP" and f.parent:IsMouseEnabled())
+    end
+end
 assert(visibleText("Native • Objective") and not blackout:IsShown())
 assert(WorldMapFrame.focus[1]>.5 and WorldMapFrame.focus[2]>.4)
 local function assertMapFit()
@@ -950,6 +960,7 @@ assert(WorldMapFrame.point[1]=="TOPLEFT" and blackout:IsShown() and mapId==2)
 assert(sc:GetWidth()==600 and sc:GetHeight()==400 and sc.point[2]==WorldMapFrame)
 assert(not heldWindow and holdCalls>=2 and WorldMapFrame:IsClampedToScreen() and WorldMapFrame:IsFrameBuffer())
 assert(WorldMapFrame:GetWidth()==900 and WorldMapFrame:GetHeight()==600)
+assert(WorldMapFrame:IsMouseEnabled() and WorldMapFrame.insets[1]==1 and WorldMapFrame.insets[4]==4)
 local stitchedCalls=0
 OpenMapAPI.Showing=function() return "stitched" end
 OpenMapAPI.WorldFromMap=function(id,x,y) return .2+.1*x,.3+.2*y end
@@ -990,17 +1001,27 @@ toolbar.IsObjectType=function(_,kind) return kind=="Button" end
 toolbar:SetPoint("TOPLEFT",sc,"TOPLEFT",0,0)
 WorldMapFrame.GetChildren=function() return sc,blackout,pointer,legend,toolbar end
 local past=focusCalls
-tick()
+tick(); ns.worldMapCameraTick()
+assert(cameraCalls==0 and visibleText("OpenMap • Touch to pan"))
+cmd("worldmap follow on")
+assert(log[#log]:find("OpenMap automatic camera: on",1,true))
+log[#log]=nil
+tick(); ns.worldMapCameraTick()
 assert(visibleText("OpenMap • Following player") and not visibleText("Objective") and focusCalls==past)
 assert(cameraCalls>0 and math.abs(camera[1]-(.2+.1*playerX))<.00001)
 local cameraBefore=cameraCalls
 tick(); assert(cameraCalls==cameraBefore)
-playerX=.45; tick()
+playerX=.45; tick(); ns.worldMapCameraTick()
 assert(cameraCalls>cameraBefore and math.abs(camera[1]-.245)<.00001)
 assert(not legend:IsShown() and not pointer.lines[1]:IsShown() and pointer.diamond:IsShown() and not toolbar:IsShown())
 assert(not nav:IsShown() and not toggle:IsShown() and not tray:IsShown() and not fav:IsShown() and not OpenMapMenu:IsShown() and not rail:IsShown())
 assert(pin:IsShown())
-cmd("map")
+local oldCameraCalls=cameraCalls
+tap("Map") -- physical tab handler must not open / mutate the map during a tap
+assert(cameraCalls==oldCameraCalls and not ns.nativeWorldMapActive())
+tick()
+assert(cameraCalls==oldCameraCalls and ns.nativeWorldMapActive())
+ns.worldMapCameraTick()
 assert(nav:IsShown() and toggle:IsShown() and tray:IsShown() and fav:IsShown() and OpenMapMenu:IsShown() and rail:IsShown())
 assert(legend:IsShown() and pointer.lines[1]:IsShown() and toolbar:IsShown())
 assert(math.abs(camera[1]-.25)<.00001 and math.abs(camera[2]-.4)<.00001 and camera[3]==10)
@@ -1008,7 +1029,7 @@ local cameraBefore=cameraCalls
 playerX=.4; tick(); assert(cameraCalls==cameraBefore)
 local oldBest=C_Map.GetBestMapForUnit
 C_Map.GetBestMapForUnit=function() return 2 end
-tick(); assert(camera[3]==12 and cameraCalls>cameraBefore)
+tick(); ns.worldMapCameraTick(); assert(camera[3]==12 and cameraCalls>cameraBefore)
 C_Map.GetBestMapForUnit=oldBest
 cmd("guide")
 assert(not nav:IsShown() and not toggle:IsShown() and pin:IsShown())
@@ -1016,8 +1037,15 @@ OpenMapAPI.Showing=function() return "stitched" end
 tick(); tap("Objective")
 OpenMapAPI.Showing=function() return "pad" end
 tick()
+ns.worldMapCameraTick()
 assert(visibleText("OpenMap • Following objective"))
 assert(math.abs(camera[1]-.25)<.00001 and math.abs(camera[2]-.4)<.00001)
+local callsBeforeExit=cameraCalls
+playerX=.46; tick() -- queues camera update
+tap("Home")
+ns.worldMapCameraTick()
+assert(cameraCalls==callsBeforeExit and not ns.nativeWorldMapActive())
+cmd("guide")
 OpenMapAPI.Showing=nil
 tick()
 assert(visibleText("Objective"))

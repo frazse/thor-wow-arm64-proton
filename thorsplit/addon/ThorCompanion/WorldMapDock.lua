@@ -1,7 +1,7 @@
 -- Optional native world map for Guide and Map. Reuse the live singleton and its
 -- registered providers; never copy pins, providers, or secure controls.
 local _, C = ...
-local box,preview,clip,state,failure,activeSlot
+local box,preview,clip,state,failure,activeSlot,pendingCamera
 local slots={}
 local OWNER="ThorCompanion"
 local MAX_REPAIRS=4
@@ -136,6 +136,7 @@ local function guideChrome()
     scan(f.ScrollContainer,0)
 end
 local function restore()
+    pendingCamera=nil
     if not state then return true end
     if combat() or not safe(state.f) then return false end
     local old=state
@@ -158,6 +159,8 @@ local function restore()
         f:SetFrameStrata(old.strata)
         f:SetFrameLevel(old.level)
         f:SetAlpha(old.alpha)
+        if old.hitInsets and f.SetHitRectInsets then pcall(f.SetHitRectInsets,f,unpack(old.hitInsets)) end
+        if old.mouse~=nil and f.EnableMouse then pcall(f.EnableMouse,f,old.mouse) end
         if old.canvas and safe(old.canvas) then
             local s=old.canvas
             s:ClearAllPoints()
@@ -258,6 +261,12 @@ local function placeWindow()
     if math.abs(f:GetWidth()-w)>.5 or math.abs(f:GetHeight()-h)>.5 then
         f:SetSize(w,h); changed=true
     end
+    -- Clip the outer shell's hit rectangle to the real canvas, rather than
+    -- giving decorative title/resize chrome a hit surface beyond the dock.
+    if state.hitInsets and f.SetHitRectInsets then pcall(f.SetHitRectInsets,f,3,3,35,35) end
+    -- The native canvas and OpenMap's own view still accept input themselves.
+    -- The outer window is just a docked shell, not a draggable mouse target.
+    if state.mouse~=nil and f.IsMouseEnabled and f:IsMouseEnabled() then pcall(f.EnableMouse,f,false) end
     if f:GetFrameStrata()~="MEDIUM" then f:SetFrameStrata("MEDIUM") end
     if f:GetFrameLevel()~=clip:GetFrameLevel()+1 then f:SetFrameLevel(clip:GetFrameLevel()+1) end
     return true,changed
@@ -315,6 +324,14 @@ local function attempt()
         width=f:GetWidth(),height=f:GetHeight(),clamped=f.IsClampedToScreen and f:IsClampedToScreen(),repairs=0,
         blackout=f.BlackoutFrame,blackoutShown=f.BlackoutFrame and f.BlackoutFrame:IsShown(),
         canvasPoints=points(f.ScrollContainer),canvasW=f.ScrollContainer:GetWidth(),canvasH=f.ScrollContainer:GetHeight()}
+    if f.GetHitRectInsets and f.SetHitRectInsets then
+        local ok,l,r,t,b=pcall(f.GetHitRectInsets,f)
+        if ok and C.number(l) and C.number(r) and C.number(t) and C.number(b) then old.hitInsets={l,r,t,b} end
+    end
+    if f.IsMouseEnabled and f.EnableMouse then
+        local ok,v=pcall(f.IsMouseEnabled,f)
+        if ok and type(v)=="boolean" then old.mouse=v end
+    end
     state=old
     local moved,err=pcall(function()
         clip:SetSize(box:GetWidth(),box:GetHeight())
@@ -355,7 +372,7 @@ end
 function C.worldMapProvider()
     local kind=openMapKind()
     local mod=kind=="pad" and openMapModule()
-    return kind and "OpenMap" or "Native",kind,mod and type(mod.ShowNow)=="function"
+    return kind and "OpenMap" or "Native",kind,mod and type(mod.ShowNow)=="function" and C.db.worldMapFollow==true
 end
 -- OpenMap 0.8.19.1 exposes the controller view's own ShowNow, FitZoom
 -- and ViewHalfExtents on its worldmap module. These never write Blizzard's
@@ -408,16 +425,34 @@ local function focusOpenMap(kind,id,x,y,zoom,tracking)
     if api.ShowWorld then return api.ShowWorld(u,v,z) end
     return false
 end
+-- Programmatic pad-camera changes are deferred to an ordinary OnUpdate.
+-- Never run unfamiliar third-party view mutations inside a hardware tap.
+function C.invalidateWorldMapCamera()
+    pendingCamera=nil
+    if state then state.key=nil end
+end
+function C.worldMapCameraTick()
+    local request=pendingCamera
+    pendingCamera=nil
+    if not request or state~=request.owner or combat() or not C.nativeWorldMapActive()
+        or C.db.worldMapFollow~=true or openMapKind()~="pad" then return end
+    pcall(focusOpenMap,"pad",request.id,request.x,request.y,request.zoom,request.tracking)
+end
 local function focus(id,x,y,zoom,key,tracking)
     local f=state.f
     local kind=openMapKind()
     key=key..":"..tostring(kind)
     if state.key==key then return true end
     local ok,err=pcall(function()
-        if kind=="pad" or kind=="stitched" then
+        if kind=="pad" then
+            if C.db.worldMapFollow==true then
+                pendingCamera={owner=state,id=id,x=x,y=y,zoom=zoom,tracking=tracking}
+            end
+            return -- never mutate hidden Blizzard map
+        end
+        if kind=="stitched" then
             local worked,result=pcall(focusOpenMap,kind,id,x,y,zoom,tracking)
             if worked and result then return end
-            if kind=="pad" then return end -- never mutate hidden Blizzard map
         end
         if f:GetMapID()~=id then f:SetMapID(id) end
         if f:GetMapID()~=id then error("map ID rejected") end

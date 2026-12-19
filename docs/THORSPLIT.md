@@ -639,3 +639,21 @@ textures, base artwork is retained. Mouseover-only overlays are omitted.
 - Hide the controller crosshair's lines, map toolbar controls and a
   detected Quest spawns legend on Guide only; restore them on release.
   No settings or pin providers in third-party addons are modified.
+
+### 0.5 alpha.20 — touch input regression isolation
+
+- Give the dashboard tab buttons independent high-strata mouse targets,
+  keeping the map's own interactive canvas beneath them. Disable only
+  the docked world map's outer draggable shell's mouse capture and narrow
+  its hit rectangle to the viewport; restore the original settings on
+  undock.
+- Defer actual map opening on a tab tap to the regular update, and queue
+  OpenMap controller camera changes for a subsequent update rather than
+  calling its view code in the click handler. Discard pending camera
+  moves on tab exit.
+- The experimental OpenMap controller automatic camera is off by default
+  in this build while isolating a touch-input regression. Enable it with
+  /thorcompanion worldmap follow on; turn it off with /thorcompanion
+  worldmap follow off. The map and its original touch navigation remain
+  available in both modes. /thorcompanion home is an independent way to
+  leave the map; /thorcompanion worldmap custom switches to the fallback.
