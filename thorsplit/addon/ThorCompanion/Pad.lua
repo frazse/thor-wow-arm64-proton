@@ -613,20 +613,24 @@ function P.debug()
         say("GetGamePadState in secure code: "..tostring(header:GetAttribute("dbg-secure")))
     end
     say("Press buttons for 20 s (try RT + A, LT + A, plain A)...")
+    -- Every frame: which controller buttons are held (as GetGamePadState
+    -- lists them), printed when that changes, and our secure press code's
+    -- last reading.
     watch=watch or CreateFrame("Frame")
-    local last
-    watch:RegisterEvent("GAME_PAD_BUTTON_DOWN")
-    watch:SetScript("OnEvent",function(_,_,btn)
+    local last,held
+    watch:SetScript("OnUpdate",function()
         local pad=GetGamePadState and GetGamePadState()
         local on={}
-        if pad and pad.buttons then for i,v in ipairs(pad.buttons) do if v then on[#on+1]=i end end end
-        say("down "..tostring(btn).." held index: "..table.concat(on,","))
-    end)
-    watch:SetScript("OnUpdate",function()
+        if pad and pad.buttons then
+            for i,v in pairs(pad.buttons) do if v then on[#on+1]=tostring(i) end end
+            table.sort(on)
+        end
+        local now=table.concat(on,",")
+        if now~=held then held=now; say("held index: "..(now~="" and now or "none")) end
         local lp=header and header:GetAttribute("lastpress")
         if lp and lp~=last then last=lp; say("our press: "..lp) end
     end)
-    C_Timer.After(20,function() watch:UnregisterAllEvents(); watch:SetScript("OnUpdate",nil); say("Debug done.") end)
+    C_Timer.After(20,function() watch:SetScript("OnUpdate",nil); say("Debug done.") end)
 end
 
 -- /thorcompanion pad ...
