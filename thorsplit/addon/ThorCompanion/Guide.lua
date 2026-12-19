@@ -653,7 +653,7 @@ function guide:refresh()
     local id=self.follow and playerMap or (target and C.number(target.map)) or playerMap
     local info=id and C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(id)
     self.zone:SetText(info and C.text(info.name,"Map") or C.text(GetZoneText and GetZoneText(),"Map"))
-    -- The continent map (default; /thorcompanion guidemap native for the
+    -- The continent map (default; /thorcompanion mapsource native for the
     -- game's own map).
     if self.world and C.db and C.db.guideMap~="native" then
         self:worldMap(playerMap,target)

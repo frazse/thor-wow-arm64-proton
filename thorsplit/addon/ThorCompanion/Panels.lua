@@ -316,15 +316,28 @@ function mapPage:build(frame)
     self.map=C.newMap(holder,564,290)
     self.map.maxZoom=24
     C.createWorldMapDock(holder,self.map.art,"map")
+    if C.newWorldCanvas then
+        self.world=C.newWorldCanvas(holder,564,290)
+        self.world.art:Hide()
+    end
     self.mapControls={}
     local function control(text,w,offset,fn)
         local b=C.button(frame,text,w,36,function() fn(); C.refresh() end)
         b:SetPoint("TOPRIGHT",-offset,-7)
         self.mapControls[#self.mapControls+1]=b
     end
-    control("+",40,6,function() if not C.zoomNativeWorldMap(1) then self.map:changeZoom(1.4) end end)
-    control("-",40,50,function() if not C.zoomNativeWorldMap(-1) then self.map:changeZoom(1/1.4) end end)
-    control("Center",84,94,function() self.map:reset(); self.focusRevision=(self.focusRevision or 0)+1 end)
+    control("+",40,6,function()
+        if self.worldOn then self.world:zoomBy(1.4)
+        elseif not C.zoomNativeWorldMap(1) then self.map:changeZoom(1.4) end
+    end)
+    control("-",40,50,function()
+        if self.worldOn then self.world:zoomBy(1/1.4)
+        elseif not C.zoomNativeWorldMap(-1) then self.map:changeZoom(1/1.4) end
+    end)
+    control("Center",84,94,function()
+        self.map:reset(); self.focusRevision=(self.focusRevision or 0)+1
+        if self.worldOn then self.world:frameZone(self.world:zoneFor(C.playerMap()),true); self.world:paint() end
+    end)
     self.zoomText=textAt(frame,14,300,-30,270,{.68,.76,.80})
     self:fullMap(false)
 end
@@ -363,11 +376,54 @@ function mapPage:fullMap(full)
     self.holder:SetPoint("TOPLEFT",full and 0 or 6,-top)
     self.holder:SetSize(full and 576 or 564,H-top)
     self.map:setSize(full and 576 or 564,H-top)
+    if self.world then self.world:setSize(full and 576 or 564,H-top) end
+end
+-- The continent map (default; /thorcompanion mapsource native for the
+-- game's own map). It shows the whole zone you are in, eases to the next
+-- zone when you cross into it, and Center frames your zone again.
+function mapPage:worldMap(id)
+    local w=self.world
+    if not self.worldOn then
+        self.worldOn=true
+        if C.releaseWorldMap then C.releaseWorldMap() end
+        self.map.art:Hide()
+        w.art:Show()
+        self.shownZone=nil
+    end
+    self:fullMap("docked")
+    for _,button in ipairs(self.mapControls) do button:Show() end
+    local cid=C.continentOf(id)
+    w:setMap(cid)
+    local zone=cid and w:zoneFor(id)
+    w.playerZone=zone
+    w.extraZones=zone and {zone} or {}
+    if zone and zone~=self.shownZone then
+        -- first show (or another continent): jump; walking into a zone: ease
+        w:frameZone(zone,self.shownZone==nil or w.snap)
+        self.shownZone=zone
+    elseif not zone and cid and w.snap then
+        w.snap=nil; w:setView(50,50,1)
+    end
+    w:update()
+    C.renderMapOverlays(w,cid)
+    w.markerState=nil
+    w:player()
+    local x,y=C.playerPosition(id)
+    w:setInfo(x and string.format("%.1f, %.1f",x,y) or "")
 end
 function mapPage:refresh()
     self:placeControls()
     self.zone:SetText(C.text(GetZoneText and GetZoneText(),"Unknown zone"))
     local id=C.playerMap()
+    if self.world and C.db and C.db.guideMap~="native" and C.continentOf(id) then
+        self:worldMap(id)
+        return
+    end
+    if self.worldOn then
+        self.worldOn=false
+        self.world.art:Hide()
+        self.map.art:Show()
+    end
     local x,y=C.playerPosition(id)
     local key="map:"..tostring(id)..":"..tostring(self.focusRevision or 0)
     if C.syncWorldMap(id,x,y,1,key,"map") then
@@ -387,7 +443,10 @@ function mapPage:refresh()
     self.coords:SetText(x and string.format("Player position: %.1f, %.1f",x,y) or "Player position unavailable")
     self.zoomText:SetText(C.worldMapDockStatus() or string.format("%.1fx  •  Drag to pan",self.map.zoom))
 end
-function mapPage:live(dt) if not C.nativeWorldMapActive() then self.map:live(dt,true) end end
+function mapPage:live(dt)
+    if self.worldOn then self.world:live(dt)
+    elseif not C.nativeWorldMapActive() then self.map:live(dt,true) end
+end
 C.register("map","Map",mapPage)
 
 list("quests","Quests",function()

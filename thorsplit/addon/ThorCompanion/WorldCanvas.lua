@@ -2,10 +2,11 @@
 -- continent drawn in one picture, so the view can zoom smoothly from a few
 -- yards to the whole continent with no map switches.
 --
--- Picture: the continent's own art underneath, and on top of it each zone's
--- explored-area art placed at the zone's rectangle on the continent
--- (C_Map.GetMapRectOnMap). Zone art fades in as a zone grows on screen.
--- Unexplored ground shows the continent art. Positions are continent map
+-- Picture: the continent's own art underneath; on top of it each zone's
+-- own map art (its base art, which shows unexplored ground fogged, as the
+-- game's map does) and its explored-area art, placed at the zone's
+-- rectangle on the continent (C_Map.GetMapRectOnMap). Zone art fades in
+-- as a zone grows on screen. Positions are continent map
 -- coordinates in percent (0..100), the same units as the Guide's overlays,
 -- so its pins, areas and route draw here unchanged.
 --
@@ -122,6 +123,15 @@ function C.newWorldCanvas(parent,w,h)
     self.name:SetDrawLayer("OVERLAY",7)
     self.nameBg:SetPoint("TOPLEFT",self.name,"TOPLEFT",-5,4)
     self.nameBg:SetPoint("BOTTOMRIGHT",self.name,"BOTTOMRIGHT",5,-4)
+    -- Optional line bottom left (the Map tab's player position).
+    self.infoBg=art:CreateTexture(nil,"OVERLAY",nil,6)
+    self.infoBg:SetColorTexture(0,0,0,.55)
+    self.info=C.label(art,14,{.80,.86,.90})
+    self.info:SetPoint("BOTTOMLEFT",art,"BOTTOMLEFT",8,6)
+    self.info:SetDrawLayer("OVERLAY",7)
+    self.infoBg:SetPoint("TOPLEFT",self.info,"TOPLEFT",-5,4)
+    self.infoBg:SetPoint("BOTTOMRIGHT",self.info,"BOTTOMRIGHT",5,-4)
+    self.infoBg:Hide()
     self.marker=art:CreateTexture(nil,"OVERLAY",nil,7)
     self.marker:SetColorTexture(.3,.88,1,1)
     self.marker:SetSize(9,9)
@@ -208,8 +218,14 @@ function canvas:zoomBy(f)
     self:paint()
 end
 
+function canvas:setInfo(text)
+    text=text or ""
+    if self.info:GetText()~=text then self.info:SetText(text) end
+    self.infoBg:SetShown(text~="")
+end
 function canvas:hideZone(zone)
     for _,t in ipairs(zone.pool) do t:Hide() end
+    for _,t in ipairs(zone.basePool) do t:Hide() end
 end
 function canvas:setMap(cid)
     if cid==self.cid and self.explorationRevision==C.explorationRevision then return end
@@ -226,7 +242,7 @@ function canvas:setMap(cid)
             local d=x0 and artLayer(id)
             if d then
                 self.zones[#self.zones+1]={id=id,name=C.text(kid.name),x0=x0,x1=x1,y0=y0,y1=y1,d=d,
-                    area=(x1-x0)*(y1-y0),pool={}}
+                    base=baseArt(id),area=(x1-x0)*(y1-y0),pool={},basePool={}}
             end
         end
         -- Big zones first; cities and other small maps above them.
@@ -256,6 +272,20 @@ function canvas:zoneZoom(zone)
     return s*lw/self.w
 end
 
+-- Map tab: frame a whole zone (snap: jump there, else ease there).
+function canvas:frameZone(zone,snap)
+    if not zone then return end
+    local x,y,z=(zone.x0+zone.x1)/2,(zone.y0+zone.y1)/2,self:zoneZoom(zone)
+    self.snap=nil
+    self.mode="Zone"
+    if snap then
+        self.target=nil
+        self.handUntil=nil
+        self:setView(x,y,z)
+    else
+        self.target={x=x,y=y,z=z,mode="Zone"}
+    end
+end
 -- Where the camera should go. Objective: player and goal just inside the
 -- box (in screen units); goal alone: its zone; Player: the player at the
 -- current zoom (its zone on the first frame). snap: jump there now.
@@ -351,25 +381,43 @@ function canvas:draw()
         end
     end
     local l,t,sx,sy=self:bounds()
+    -- The zone under the middle of the view (the smallest one there) names
+    -- the view, and its base art goes above its neighbours' where the
+    -- rectangles overlap.
     local named
+    for _,zone in ipairs(self.zones) do
+        if zone.x0<=self.cx and zone.x1>=self.cx and zone.y0<=self.cy and zone.y1>=self.cy
+            and (not named or zone.area<named.area) then named=zone end
+    end
     for _,zone in ipairs(self.zones) do
         local width=(zone.x1-zone.x0)/sx*self.w
         local alpha=clamp((width-DETAIL_FROM)/(DETAIL_FULL-DETAIL_FROM),0,1)
         local visible=zone.x1>l and zone.x0<l+sx and zone.y1>t and zone.y0<t+sy
-        local n=0
+        local n,m=0,0
         if alpha>0 and visible then
             local d=zone.d
             local layer={ox=zone.x0,oy=zone.y0,sx=(zone.x1-zone.x0)/d.w,sy=(zone.y1-zone.y0)/d.h,w=d.w,h=d.h}
-            local sub=zone.area<CITY_AREA and 2 or -4
+            local city=zone.area<CITY_AREA
+            -- Layers, low to high: zone base art (neighbours -8, the named
+            -- zone -7; cities 0), then explored art (-4/-3; cities 2/3).
+            local zb=zone.base
+            if zb then
+                local baseSub=city and 0 or zone==named and -7 or -8
+                for j=0,zb.rows-1 do
+                    for i=0,zb.cols-1 do
+                        m=m+1
+                        place(self,texture(self,zone.basePool,m),zb.files[m],layer,i*zb.tw,j*zb.th,zb.tw,zb.th,zb.tw,zb.th,alpha,"ARTWORK",baseSub)
+                    end
+                end
+            end
+            local sub=city and 2 or -4
             for _,r in ipairs(zone.explored or {}) do
                 n=n+1
                 place(self,texture(self,zone.pool,n),r.file,layer,r.x,r.y,r.w,r.h,r.fw,r.fh,alpha,"ARTWORK",sub+r.top)
             end
         end
         for i=n+1,#zone.pool do zone.pool[i]:Hide() end
-        -- smallest zone under the middle of the view names it
-        if zone.x0<=self.cx and zone.x1>=self.cx and zone.y0<=self.cy and zone.y1>=self.cy
-            and (not named or zone.area<named.area) then named=zone end
+        for i=m+1,#zone.basePool do zone.basePool[i]:Hide() end
     end
     local info=not named and C_Map.GetMapInfo and C_Map.GetMapInfo(self.cid)
     local text=named and named.name or (info and C.text(info.name)) or ""
