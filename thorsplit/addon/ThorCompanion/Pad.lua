@@ -258,16 +258,20 @@ for i=1,(self:GetAttribute("count") or 0) do
     -- whatever the modifier, so their keys with nothing of ours are bound
     -- to the game's own input button (a binding: a /click of it does
     -- nothing).
-    if b:GetAttribute("shoulder") then
-        local plain=b:GetAttribute("L:bare")
-        if plain and self:GetAttribute("pad-mod")~="1" then need[plain]=nil; cmd[plain]=nil end
-    end
+    -- Start / Select, the sticks and LB / RB: the game acts on its plain
+    -- key whatever the modifier, so while a trigger is held the plain key
+    -- is ours too when any of the key's layers is; plain LB / RB are never
+    -- ours without a trigger (the game's targeting).
     if b:GetAttribute("menukey") then
         local nb=b:GetAttribute("nativebind")
         local plain=b:GetAttribute("L:bare")
         local any=false
         for c=1,(b:GetAttribute("combos") or 0) do if need[c] then any=true end end
-        if any and plain and self:GetAttribute("pad-mod")=="1" then need[plain]=true end
+        if plain and self:GetAttribute("pad-mod")=="1" then
+            if any then need[plain]=true end
+        elseif plain and b:GetAttribute("shoulder") then
+            need[plain]=nil; cmd[plain]=nil
+        end
         for c=1,(b:GetAttribute("combos") or 0) do
             if not need[c] and not cmd[c] then cmd[c]=nb end
         end
@@ -595,10 +599,12 @@ function P.apply()
             for n,c in ipairs(combos) do b:SetAttribute("combo"..n,c) end
             b:SetAttribute("combos",#combos)
             b:SetAttribute("face",(key=="A" or key=="B" or key=="X" or key=="Y") or nil)
-            b:SetAttribute("menukey",(key=="ST" or key=="SE") or nil)
+            b:SetAttribute("menukey",(key=="ST" or key=="SE" or key=="L3" or key=="R3" or shoulder) or nil)
             b:SetAttribute("shoulder",shoulder or nil)
-            local ib=inputButton(P.KEYS[key])
-            b:SetAttribute("nativebind",ib and ("CLICK "..ib..":LeftButton") or nil)
+            -- the game's own binding for the key (none: it handles the key itself)
+            local own=GetBindingAction and GetBindingAction(P.KEYS[key],false)
+            if own and own:match("^CLICK ThorPad_") then own=nil end
+            b:SetAttribute("nativebind",(own and own~="") and own or nil)
             -- the game's own button per layer, and a press of it
             local gi=idx[key]
             local nat=nativeClick(P.KEYS[key],key)

@@ -385,7 +385,12 @@ function view:update(force)
             a=h and h.t~="clear" and h or nil
             fill(s,a or false,nil,key,l)
         elseif (key=="LB" or key=="RB") and l=="bare" then
-            a=C.padShoulderArt and C.padShoulderArt[key] or {native=true,name=key=="LB" and "Target friend" or "Target enemy"}
+            -- the game's own targeting art (its shoulder icons)
+            local unit=_G.GamepadMainActionBarFramePageUnit
+            local t=unit and unit[key=="LB" and "LeftShoulderIcon" or "RightShoulderIcon"]
+            local atlas=t and t.GetAtlas and t:GetAtlas()
+            if not atlas or atlas=="" then atlas=key=="LB" and "gamepad-targeting-friendly" or "gamepad-targeting-hostile" end
+            a={native=true,art={atlas=atlas},name=key=="LB" and "Target friend" or "Target enemy"}
         else
             a=P.resolve(p,key,l,cond,form)
         end
