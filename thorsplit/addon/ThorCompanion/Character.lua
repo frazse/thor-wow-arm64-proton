@@ -211,6 +211,7 @@ local function reputations()
 end
 local function skills()
     local rows={}
+    if ExpandSkillHeader and not combat() then try(ExpandSkillHeader,0) end
     local n=try(GetNumSkillLines) or 0
     for i=1,n do
         local name,isHeader,_,rank,_,_,max=try(GetSkillLineInfo,i)
@@ -234,6 +235,7 @@ local function skills()
         end
     end
     if #rows==0 then rows[1]={name="This client gives no skill list to addons.",value=""} end
+    if not GetNumSkillLines then rows[#rows+1]={name="(no weapon skills: GetNumSkillLines missing)",value=""} end
     return rows
 end
 
@@ -242,8 +244,13 @@ end
 ---------------------------------------------------------------------------
 local function notice(msg) char.msg=msg; char.msgUntil=GetTime()+4 end
 
+local rowCount=0
 local function rowFrame(parent,w)
-    local r=CreateFrame("Button",nil,parent)
+    rowCount=rowCount+1
+    -- secure, so a picked bag item is equipped by the game's /equipslot
+    -- (equipping from addon code is blocked)
+    local r=CreateFrame("Button","ThorCompanionCharRow"..rowCount,parent,"SecureActionButtonTemplate")
+    r:RegisterForClicks("AnyUp")
     r:SetSize(w,ROW-2)
     r.bg=C.fill(r,.08,.1,.12,1)
     r.icon=r:CreateTexture(nil,"ARTWORK"); r.icon:SetSize(24,24); r.icon:SetPoint("LEFT",3,0)
@@ -274,7 +281,7 @@ function char:build(frame)
         local r=rowFrame(frame,colW)
         r:SetPoint("TOPLEFT",col*(colW+10),-38-((i-1)%10)*ROW)
         local index=i
-        r:SetScript("OnClick",function() self:tapRow(index) end)
+        r:HookScript("OnClick",function() self:tapRow(index) end)
         self.rows[i]=r
     end
     -- list paging
@@ -296,14 +303,10 @@ function char:tapRow(i)
         if item.slot then self.pick=item.slot; self.offset=0; C.refresh() end
         return
     end
-    -- picking: equip this bag item into the slot
+    -- picking: the row's own secure /equipslot did the equipping
     if item.equipFrom then
         if combat() then return notice("Leave combat to change gear.") end
-        if CursorHasItem and CursorHasItem() then return notice("Finish the cursor action first.") end
-        local o=item.equipFrom
-        local equip=(C_Item and C_Item.EquipItemByName) or EquipItemByName
-        local ok=equip and pcall(equip,o.link,self.pick)
-        notice(ok and ("Equipped "..o.name) or "Couldn't equip that.")
+        notice("Equipping "..item.equipFrom.name)
         self.pick=nil
         C.refresh()
     end
@@ -359,6 +362,12 @@ function char:refresh()
         local it=(not gear or self.pick) and (i<=per and items[self.offset+i]) or (gear and items[i])
         if i>per then it=nil end
         self.items[i]=it
+        if not combat() then
+            local o=it and it.equipFrom
+            local id=o and o.link and o.link:match("item:(%d+)")
+            r:SetAttribute("type",(id and self.pick) and "macro" or nil)
+            r:SetAttribute("macrotext",(id and self.pick) and ("/equipslot "..self.pick.." item:"..id) or nil)
+        end
         if it then
             r:Show()
             r.icon:SetTexture(it.icon)

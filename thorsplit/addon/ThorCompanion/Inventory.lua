@@ -451,14 +451,17 @@ function inv:build(frame)
         C.refresh()
     end)
     self.act,self.actLabel=act,alab
-    self.equipBtn=control(detail,"Equip",158,30,7,-202,function()
-        local o=self.selected
-        if not (o and o.link) then return end
-        if combat() then return notice(self,"Leave combat to change gear.") end
-        local equip=(C_Item and C_Item.EquipItemByName) or EquipItemByName
-        if not (equip and pcall(equip,o.link)) then notice(self,"Couldn't equip that.") end
-        C.refresh()
-    end)
+    -- Equip: secure, the game's /equip (equipping from addon code is blocked)
+    local eb=CreateFrame("Button","ThorCompanionBagEquip",detail,"SecureActionButtonTemplate")
+    eb:SetSize(158,30); eb:SetPoint("TOPLEFT",7,-202)
+    eb:RegisterForClicks("AnyUp")
+    local ebg=C.fill(eb,.105,.13,.16)
+    local elab=C.label(eb,15); elab:SetPoint("CENTER"); elab:SetJustifyH("CENTER"); elab:SetText("Equip")
+    eb:SetScript("OnEnter",function() ebg:SetColorTexture(.19,.28,.34,1) end)
+    eb:SetScript("OnLeave",function() ebg:SetColorTexture(.105,.13,.16,1) end)
+    eb:HookScript("OnClick",function() C.refresh() end)
+    eb:SetAttribute("type","macro")
+    self.equipBtn=eb
     self.pick=control(detail,"Move",158,28,7,-236,function() useSlot(self,false) end)
     self.cancel=control(detail,"Cancel move",158,28,7,-236,function()
         if combat() then return notice(self,"Leave combat to cancel.") end
@@ -649,7 +652,11 @@ function inv:refresh()
     self.splitLabel:SetText("Split "..self.amount)
     self.cancel:SetShown(not not self.carrying)
     -- Equip as its own button when the main one sells / deposits
-    self.equipBtn:SetShown(not not (enabled and gear and ctx))
+    if not combat() then
+        local id=o and o.link and o.link:match("item:(%d+)")
+        self.equipBtn:SetAttribute("macrotext",id and ("/equip item:"..id) or nil)
+        self.equipBtn:SetShown(not not (enabled and gear and ctx))
+    end
     self:updateAction(o)
 end
 local function shown(name) local f=_G[name]; return f and f.IsShown and f:IsShown() end
@@ -685,8 +692,17 @@ function inv:updateAction(o)
     self.actCtx=ctx
     self.actSlot=item and {o.bag,o.slot} or nil
     if key~=self.actKey or verb~=self.actVerb then
-        self.act:SetAttribute("type",(key and not ctx) and "item" or nil)
-        self.act:SetAttribute("item",key)
+        -- gear with nothing open: the game's /equip; else its item use
+        local id=o and o.link and o.link:match("item:(%d+)")
+        if key and not ctx and verb=="Equip" and id then
+            self.act:SetAttribute("type","macro")
+            self.act:SetAttribute("macrotext","/equip item:"..id)
+            self.act:SetAttribute("item",nil)
+        else
+            self.act:SetAttribute("type",(key and not ctx) and "item" or nil)
+            self.act:SetAttribute("item",key)
+            self.act:SetAttribute("macrotext",nil)
+        end
         self.actKey,self.actVerb=key,verb
     end
     self.act:SetShown(key~=nil)
