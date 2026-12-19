@@ -653,6 +653,13 @@ function inv:refresh()
         end
         local il=C.itemLevel and o.link and C.itemLevel(o.link)
         if il and il>0 then parts[#parts+1]="ilvl "..il end
+        local full=(C_Item and C_Item.GetItemInfo) or GetItemInfo
+        local okL,_,_,_,_,minLevel=pcall(full,o.link~="" and o.link or o.id)
+        minLevel=okL and C.number(minLevel) or 0
+        if minLevel>1 then
+            local low=minLevel>(UnitLevel("player") or 1)
+            parts[#parts+1]=low and ("|cffff3030req "..minLevel.."|r") or ("req "..minLevel)
+        end
         if #parts>0 then tagText=table.concat(parts,"  ·  ") end
     end
     self.itemTag:SetText(tagText)

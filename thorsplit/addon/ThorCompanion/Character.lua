@@ -88,10 +88,12 @@ local function tipLines(bag,slot)
 end
 -- The proficiency each armour / weapon type needs: its spell, known or
 -- not (by class and subclass ID, so it doesn't depend on the language).
-local PROF={
+local PROF
+PROF={
     [4]={[1]=9078,[2]=9077,[3]=8737,[4]=750,[6]=9116},
     [2]={[0]=196,[1]=197,[2]=264,[3]=266,[4]=198,[5]=199,[6]=200,[7]=201,[8]=202,[10]=227,[13]=15590,[15]=1180,[16]=2567,[18]=5011,[19]=5009},
 }
+local function profIds() return PROF end
 function C.hasProficiency(classID,subclassID)
     local id=PROF[classID or -1] and PROF[classID][subclassID or -1]
     if not id then return true end
@@ -113,7 +115,9 @@ function C.bagItemUsable(bag,slot,sub)
     -- the type's proficiency and the level first (always readable)
     local okC,classID,subclassID,minLevel=pcall(itemClass,bag,slot)
     if okC and classID then
-        if not C.hasProficiency(classID,subclassID) then return false,true end
+        local knows=C.knowsItemType and C.knowsItemType(classID,subclassID,sub)
+        if knows==nil then knows=C.hasProficiency(classID,subclassID) end
+        if not knows then return false,true end
         if minLevel>(UnitLevel("player") or 1) then return false,false end
     end
     local lines=tipLines(bag,slot)
@@ -302,6 +306,91 @@ local function skillLine(i)
         return t.skillName or t.name,t.isHeader,t.isExpanded,t.skillRank or t.rank or t.currentRank,nil,nil,t.skillMaxRank or t.maxRank or t.max
     end
     return unpack(r,1,7)
+end
+-- The armour / weapon types you know, from your skill list (the same
+-- list the game's Skills window shows: Cloth, Leather, Staves, Maces...).
+local TYPESKILL={cloth=1,leather=1,mail=1,plate=1,shield=1,
+    axes=2,["two-handed axes"]=2,maces=2,["two-handed maces"]=2,swords=2,["two-handed swords"]=2,
+    daggers=2,staves=2,polearms=2,bows=2,guns=2,crossbows=2,thrown=2,wands=2,["fist weapons"]=2}
+local skillSet,skillAt
+local function knownSkillSet()
+    if skillSet and skillAt and GetTime()-skillAt<5 then return skillSet end
+    local S=C_SkillInfo
+    local expand=(S and S.ExpandSkillHeader) or ExpandSkillHeader
+    local count=(S and S.GetNumSkillLines) or GetNumSkillLines
+    if not count then return nil end
+    if expand and not combat() then
+        for pass=1,20 do
+            local opened=false
+            for i=1,(try(count) or 0) do
+                local name,isHeader,isExpanded=skillLine(i)
+                if name and isHeader and not isExpanded then try(expand,i); opened=true; break end
+            end
+            if not opened then break end
+        end
+    end
+    local set,has={},{}
+    for i=1,(try(count) or 0) do
+        local name,isHeader=skillLine(i)
+        name=name and txt(name):lower()
+        if name and not isHeader then
+            set[name]=true
+            if TYPESKILL[name] then has[TYPESKILL[name]]=true end
+        end
+    end
+    set._has=has
+    skillSet,skillAt=set,GetTime()
+    return set
+end
+local function typeSkillName(sub)
+    local t=C.text(sub):lower():gsub("^one%-handed%s+","")
+    if t=="shields" then t="shield" end
+    return t
+end
+-- true / false when the skill list says, nil when it can't tell
+function C.knowsItemType(classID,subclassID,sub)
+    if classID~=2 and classID~=4 then return true end
+    if not sub or sub=="" then return nil end
+    local name=typeSkillName(sub)
+    local group=TYPESKILL[name]
+    if not group then return true end
+    local ok,set=pcall(knownSkillSet)
+    if not ok or not set or not set._has[group] then return nil end
+    return set[name]==true
+end
+-- /thorcompanion bagcheck: every check, for each piece of gear in your bags
+function C.bagCheck()
+    ThorCompanionAccountDB=ThorCompanionAccountDB or {}
+    local log={"bagcheck "..date("%Y-%m-%d %H:%M:%S").." level "..tostring(UnitLevel("player"))}
+    ThorCompanionAccountDB.log=log
+    local ok,set=pcall(knownSkillSet)
+    local names={}
+    if ok and set then for k in pairs(set) do if k~="_has" then names[#names+1]=k end end end
+    table.sort(names)
+    log[#log+1]="skills: "..table.concat(names,", ")
+    for bag=0,4 do
+        for slot=1,(C_Container.GetContainerNumSlots(bag) or 0) do
+            local info=C_Container.GetContainerItemInfo(bag,slot)
+            if info and info.itemID then
+                local _,_,subName,equip,_,classID,subclassID=C_Item.GetItemInfoInstant(info.itemID)
+                if classID==2 or classID==4 then
+                    local P_=profIds(); local id=P_[classID] and P_[classID][subclassID]
+                    local line=("%s | %s c%s/%s | skill=%s | spell %s known=%s/%s"):format(
+                        tostring(info.hyperlink),tostring(subName),tostring(classID),tostring(subclassID),
+                        tostring(C.knowsItemType(classID,subclassID,subName)),tostring(id),
+                        tostring(id and IsPlayerSpell and IsPlayerSpell(id)),tostring(id and IsSpellKnown and IsSpellKnown(id)))
+                    local lines=tipLines(bag,slot) or {}
+                    local red={}
+                    for _,l in ipairs(lines) do
+                        if isRed(l.c) then red[#red+1]=l.text end
+                    end
+                    local u,t=C.bagItemUsable(bag,slot,subName)
+                    log[#log+1]=line.." | red: "..table.concat(red," / ").." | result usable="..tostring(u).." typeRed="..tostring(t)
+                end
+            end
+        end
+    end
+    print("|cff66ccffThorCompanion|r: bag check saved to the log: /reload, then send the file")
 end
 local function skills()
     local rows={}
