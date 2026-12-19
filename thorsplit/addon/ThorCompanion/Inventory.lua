@@ -7,7 +7,8 @@ local filters={"All","Gear","Usable","Quest","Trade","Junk","Other","Empty"}
 local sections={[2]="Equipment",[3]="Consumables",[4]="Quest items",[5]="Trade goods",[6]="Junk",[7]="Other items",[8]="Empty slots"}
 local tagColors={[2]={.52,.72,.95},[3]={.64,.86,.48},[4]={1,.78,.34},[5]={.79,.66,.92},[6]={.68,.7,.74},[7]={.71,.78,.83},[8]={.5,.55,.6}}
 local sorts={"Sections","Name","Quality","Bag"}
-local VIEW_HEIGHT=228
+local VIEW_HEIGHT=324
+local SLOT,STEP,COLS,GRID_W=44,49,6,294
 local SWIPE_GAIN=1.65
 local typeCache={}
 local function clamp(v,low,high) return math.max(low,math.min(high,v)) end
@@ -302,18 +303,21 @@ function inv:slot(i)
     local r=self.slots[i]
     if r then return r end
     local b=CreateFrame("Button",nil,self.content)
-    b:SetSize(55,54)
+    b:SetSize(SLOT,SLOT)
     local bg=C.fill(b,.18,.19,.21)
     local icon=b:CreateTexture(nil,"ARTWORK")
-    icon:SetPoint("TOPLEFT",b,"TOPLEFT",3,-3); icon:SetSize(49,48)
-    local count=C.label(b,15); count:SetPoint("BOTTOMRIGHT",-4,4)
+    icon:SetPoint("TOPLEFT",2,-2); icon:SetPoint("BOTTOMRIGHT",-2,2)
+    icon:SetTexCoord(.07,.93,.07,.93)
+    local count=C.label(b,13); count:SetPoint("BOTTOMRIGHT",-3,3)
+    count:SetFont(STANDARD_TEXT_FONT,13,"OUTLINE")
     local questMark=b:CreateTexture(nil,"OVERLAY",nil,3)
-    questMark:SetSize(17,17); questMark:SetPoint("TOPRIGHT",b,"TOPRIGHT",0,0)
+    questMark:SetSize(15,15); questMark:SetPoint("TOPRIGHT",1,1)
     questMark:SetTexture("Interface/GossipFrame/ActiveQuestIcon"); questMark:Hide()
     local selected=b:CreateTexture(nil,"OVERLAY")
-    selected:SetColorTexture(.3,.85,1,.28); selected:SetAllPoints(b); selected:Hide()
+    selected:SetColorTexture(.3,.85,1,.3); selected:SetAllPoints(b); selected:Hide()
     -- better than what you wear (Character tab)
-    local up=C.label(b,17,{.2,1,.3}); up:SetPoint("TOPLEFT",3,-1); up:SetText("▲"); up:Hide()
+    local up=C.label(b,15,{.2,1,.3}); up:SetPoint("TOPLEFT",2,0); up:SetText("▲"); up:Hide()
+    up:SetFont(STANDARD_TEXT_FONT,15,"OUTLINE")
     self:bindDrag(b)
     b:SetScript("OnClick",function()
         if self.drag then self:endDrag() end
@@ -325,29 +329,54 @@ function inv:slot(i)
     self.slots[i]=r
     return r
 end
-function inv:section(i,title,y)
+function inv:section(i,title,y,colour)
     local f=self.headers[i]
     if not f then
-        f=CreateFrame("Frame",nil,self.content); f:SetSize(350,24)
-        C.fill(f,.095,.105,.12)
-        f.label=C.label(f,15,{.78,.85,.89}); f.label:SetPoint("LEFT",6,0)
+        f=CreateFrame("Frame",nil,self.content); f:SetSize(GRID_W,20)
+        f.label=C.label(f,14,{.91,.78,.42}); f.label:SetPoint("LEFT",2,0)
         self.headers[i]=f
         self:bindDrag(f)
     end
     f:ClearAllPoints()
     f:SetPoint("TOPLEFT",self.content,"TOPLEFT",0,-y)
-    f.label:SetText(title); f:Show()
+    f.label:SetText(title)
+    f.label:SetTextColor(unpack(colour or {.91,.78,.42}))
+    f:Show()
+end
+local function money(c)
+    c=C.number(c) or 0
+    local g,sv,cp=math.floor(c/10000),math.floor(c/100)%100,c%100
+    if g>0 then return string.format("%dg %ds %dc",g,sv,cp) end
+    if sv>0 then return string.format("%ds %dc",sv,cp) end
+    return cp.."c"
+end
+inv.money=money
+local function sellPrice(o)
+    if not (o and o.id) then return 0 end
+    local full=C_Item and C_Item.GetItemInfo or GetItemInfo
+    local ok,_,_,_,_,_,_,_,_,_,_,price=pcall(full,o.id)
+    return (ok and C.number(price) or 0)*(o.count or 1)
+end
+inv.sellPrice=sellPrice
+local function pill(parent,x,w)
+    local f=CreateFrame("Frame",nil,parent)
+    f:SetPoint("TOPLEFT",x,0); f:SetSize(w,28)
+    f.bg=C.fill(f,.105,.13,.16)
+    f.text=C.label(f,14); f.text:SetPoint("LEFT",8,0); f.text:SetWidth(w-12); f.text:SetWordWrap(false)
+    return f
 end
 function inv:build(frame)
-    self.summary=text(frame,0,0,345,16)
+    -- top bar: slots, money, search, sort, what's open
+    self.slotsPill=pill(frame,0,104)
+    self.moneyPill=pill(frame,108,112)
     self.search=CreateFrame("EditBox",nil,frame,"InputBoxTemplate")
-    self.search:SetSize(249,30); self.search:SetPoint("TOPLEFT",0,-24)
+    self.search:SetSize(150,26); self.search:SetPoint("TOPLEFT",232,-1)
     self.search:SetAutoFocus(false)
-    self.search:SetFont(STANDARD_TEXT_FONT,16,"")
+    self.search:SetFont(STANDARD_TEXT_FONT,14,"")
     self.search:SetScript("OnEnterPressed",function(f) f:ClearFocus() end)
     self.search:SetScript("OnEscapePressed",function(f) f:ClearFocus() end)
-    self.searchHint=C.label(frame,15,{.5,.57,.62})
-    self.searchHint:SetPoint("TOPLEFT",8,-31)
+    self.searchHint=C.label(frame,14,{.5,.57,.62})
+    self.searchHint:SetPoint("TOPLEFT",236,-7)
     self.searchHint:SetText("Search items")
     self.search:SetScript("OnEditFocusGained",function() self.searchHint:Hide() end)
     self.search:SetScript("OnEditFocusLost",function() self.searchHint:SetShown(self.query=="") end)
@@ -356,80 +385,125 @@ function inv:build(frame)
         self.searchHint:SetShown(self.query=="" and not (f.HasFocus and f:HasFocus()))
         C.refresh()
     end)
-    local _,sort=control(frame,"Sections",102,30,255,-24,function()
+    local _,sort=control(frame,"Sections",80,28,388,0,function()
         if self.carrying then return end
         self.sort=self.sort%#sorts+1; self.offset=0; self:stopScroll(); C.refresh()
     end)
-    self.sortLabel=sort
+    self.sortLabel=sort; sort:SetFont(STANDARD_TEXT_FONT,14,"")
+    self.ctxPill=pill(frame,472,104)
+    self.ctxPill.bg:SetColorTexture(.23,.2,.12,1)
+    self.ctxPill.text:SetTextColor(.95,.85,.54)
+    -- category rail
     self.tags={}
     for i,name in ipairs(filters) do
         local id=i
-        local b,bg,l=C.button(frame,name,84,29,function()
+        local b,bg,l=C.button(frame,"",92,33,function()
             if self.carrying then return end
             self.filter=id; self.offset=0; self:stopScroll(); C.refresh()
         end)
-        b:SetPoint("TOPLEFT",(i-1)%4*89,-60-math.floor((i-1)/4)*33)
-        l:SetFont(STANDARD_TEXT_FONT,15,"")
+        b:SetPoint("TOPLEFT",0,-36-(i-1)*36.5)
+        l:ClearAllPoints(); l:SetPoint("LEFT",8,0); l:SetFont(STANDARD_TEXT_FONT,14,""); l:SetText(name)
+        local n=C.label(b,14,{.75,.8,.84}); n:SetPoint("RIGHT",-7,0); n:SetJustifyH("RIGHT")
         b:SetScript("OnLeave",function()
             local active=self.filter==id
-            bg:SetColorTexture(active and .23 or .105,active and .29 or .13,active and .33 or .16,1)
+            bg:SetColorTexture(active and .15 or .085,active and .25 or .11,active and .29 or .13,1)
         end)
-        self.tags[i]={button=b,bg=bg,label=l}
+        self.tags[i]={button=b,bg=bg,label=l,count=n}
     end
+    -- the grid
     self.scroll=CreateFrame("ScrollFrame",nil,frame)
-    self.scroll:SetPoint("TOPLEFT",0,-127); self.scroll:SetSize(350,VIEW_HEIGHT)
-    self.content=CreateFrame("Frame",nil,self.scroll); self.content:SetSize(350,VIEW_HEIGHT)
+    self.scroll:SetPoint("TOPLEFT",98,-36); self.scroll:SetSize(GRID_W,VIEW_HEIGHT)
+    self.content=CreateFrame("Frame",nil,self.scroll); self.content:SetSize(GRID_W,VIEW_HEIGHT)
     self.scroll:SetScrollChild(self.content)
     self:bindDrag(self.scroll); self:bindDrag(self.content)
     self.scroll:SetScript("OnHide",function() self:stopScroll() end)
-    self.scrollTrack=box(frame,352,-127,5,VIEW_HEIGHT)
+    self.scrollTrack=box(frame,395,-36,4,VIEW_HEIGHT)
     self.scrollThumb=self.scrollTrack:CreateTexture(nil,"OVERLAY")
     self.scrollThumb:SetColorTexture(.46,.79,.87,.85)
     self.slots,self.headers={},{}
-    local detail=box(frame,363,0,213,350)
-    self.itemName=text(detail,8,-8,197,17)
-    if self.itemName.SetMaxLines then self.itemName:SetMaxLines(3) end
-    self.itemTag=text(detail,8,-62,197,14)
-    self.itemInfo=text(detail,8,-82,197,14)
-    if self.itemInfo.SetMaxLines then self.itemInfo:SetMaxLines(6) end
-    self.status=text(detail,8,-172,197,14)
-    if self.status.SetMaxLines then self.status:SetMaxLines(3) end
-    self.pick=control(detail,"Pick up",197,32,8,-216,function() useSlot(self,false) end)
-    self.minus=control(detail,"-",36,30,8,-252,function() self.amount=math.max(1,self.amount-1); C.refresh() end)
-    self.plus=control(detail,"+",36,30,169,-252,function()
-        self.amount=math.min(math.max(1,(self.selected and self.selected.count or 1)-1),self.amount+1); C.refresh()
-    end)
-    self.split,self.splitLabel=control(detail,"Split",116,30,48,-252,function() useSlot(self,true) end)
-    self.cancel=control(detail,"Cancel move",197,32,8,-216,function()
-        if combat() then return notice(self,"Leave combat to cancel.") end
-        if self.carrying and cursorItem() and ClearCursor then pcall(ClearCursor) end
-        self.carrying=not not cursorItem()
-        notice(self,self.carrying and "Finish the cursor action in the game." or "Move cancelled.")
-    end)
-    -- The selected item's action, by what's open: sell at a vendor, put in
-    -- the bank, attach to mail, add to a trade or auction, else equip or
-    -- use it. A secure button (the game's own item action on that bag
-    -- slot), aimed out of combat.
+    -- the selected item: name, compare / details, actions
+    local detail=box(frame,404,-36,172,VIEW_HEIGHT)
+    self.itemName=text(detail,7,-6,158,15)
+    if self.itemName.SetMaxLines then self.itemName:SetMaxLines(2) end
+    self.itemTag=text(detail,7,-42,158,13)
+    self.itemInfo=text(detail,7,-60,158,13)
+    if self.itemInfo.SetMaxLines then self.itemInfo:SetMaxLines(7) end
+    self.status=text(detail,7,-146,158,12)
+    if self.status.SetMaxLines then self.status:SetMaxLines(1) end
+    -- the main action follows what's open (see updateAction): a secure
+    -- button doing the game's item action on the slot, aimed out of combat
     local act=CreateFrame("Button","ThorCompanionBagAction",detail,"SecureActionButtonTemplate")
-    act:SetSize(197,36); act:SetPoint("TOPLEFT",8,-306)
+    act:SetSize(158,34); act:SetPoint("TOPLEFT",7,-164)
     act:RegisterForClicks("AnyUp")
-    local abg=C.fill(act,.12,.27,.2)
-    local alab=C.label(act,16); alab:SetPoint("CENTER"); alab:SetJustifyH("CENTER")
+    local abg=C.fill(act,.12,.29,.21)
+    local alab=C.label(act,15,{.79,.96,.85}); alab:SetPoint("CENTER"); alab:SetJustifyH("CENTER")
     act:SetScript("OnEnter",function() abg:SetColorTexture(.17,.38,.28,1) end)
-    act:SetScript("OnLeave",function() abg:SetColorTexture(.12,.27,.2,1) end)
+    act:SetScript("OnLeave",function() abg:SetColorTexture(.12,.29,.21,1) end)
     act:HookScript("OnClick",function()
-        -- a vendor, bank, mail, trade or auction window: the click hands the
+        -- a vendor, bank, mail, trade or auction window: the tap hands the
         -- item to it (the game's container use, from this tap)
-        local s=self.actSlot
-        if self.actCtx and s and not combat() then
+        local slotRef=self.actSlot
+        if self.actCtx and slotRef and not combat() then
             local use=C_Container.UseContainerItem or UseContainerItem
-            local ok=use and pcall(use,s[1],s[2])
+            local ok=use and pcall(use,slotRef[1],slotRef[2])
             if not ok then notice(self,"The game didn't take that.") end
         end
         C.refresh()
     end)
     self.act,self.actLabel=act,alab
-    self.junk,self.junkLabel=control(detail,"Sell junk",197,36,8,-306,function() self:sellJunk() end)
+    self.equipBtn=control(detail,"Equip",158,30,7,-202,function()
+        local o=self.selected
+        if not (o and o.link) then return end
+        if combat() then return notice(self,"Leave combat to change gear.") end
+        local equip=(C_Item and C_Item.EquipItemByName) or EquipItemByName
+        if not (equip and pcall(equip,o.link)) then notice(self,"Couldn't equip that.") end
+        C.refresh()
+    end)
+    self.pick=control(detail,"Move",158,28,7,-236,function() useSlot(self,false) end)
+    self.cancel=control(detail,"Cancel move",158,28,7,-236,function()
+        if combat() then return notice(self,"Leave combat to cancel.") end
+        if self.carrying and cursorItem() and ClearCursor then pcall(ClearCursor) end
+        self.carrying=not not cursorItem()
+        notice(self,self.carrying and "Finish the cursor action in the game." or "Move cancelled.")
+    end)
+    self.minus=control(detail,"-",30,28,7,-268,function() self.amount=math.max(1,self.amount-1); C.refresh() end)
+    self.split,self.splitLabel=control(detail,"Split",90,28,41,-268,function() useSlot(self,true) end)
+    self.plus=control(detail,"+",30,28,135,-268,function()
+        self.amount=math.min(math.max(1,(self.selected and self.selected.count or 1)-1),self.amount+1); C.refresh()
+    end)
+    self.junk,self.junkLabel=control(detail,"Sell all junk",158,26,7,-298,function() self:sellJunk() end)
+end
+-- Bag gear against what you wear in that slot: item level and stat
+-- differences (the game's own item stats).
+local function compare(o)
+    if not (o and o.link and o.link~="" and C.equippedFor) then return end
+    local cur=C.equippedFor(o.equip)
+    if not cur then return end
+    local stats=(C_Item and C_Item.GetItemStats) or GetItemStats
+    local lines={}
+    local ilA=C.itemLevel and C.itemLevel(o.link) or 0
+    local ilB=C.itemLevel and C.itemLevel(cur) or 0
+    lines[#lines+1]="vs "..(cur:match("|h%[(.-)%]|h") or "worn").." (ilvl "..ilB..")"
+    if stats then
+        local okA,a=pcall(stats,o.link)
+        local okB,b=pcall(stats,cur)
+        a=okA and a or {}; b=okB and b or {}
+        local diffs={}
+        local seen={}
+        for k in pairs(a) do seen[k]=true end
+        for k in pairs(b) do seen[k]=true end
+        for k in pairs(seen) do
+            local d=(C.number(a[k]) or 0)-(C.number(b[k]) or 0)
+            if d~=0 then diffs[#diffs+1]={name=_G[k] or k,d=d} end
+        end
+        table.sort(diffs,function(x,y) return math.abs(x.d)>math.abs(y.d) end)
+        for n=1,math.min(5,#diffs) do
+            local d=diffs[n]
+            lines[#lines+1]=(d.d>0 and "|cff4de07a+" or "|cfff07070")..math.floor(d.d+.5).." "..tostring(d.name):lower().."|r"
+        end
+        if #diffs==0 then lines[#lines+1]="Same stats" end
+    end
+    return table.concat(lines,"\n"),ilA-ilB
 end
 local function getTooltip(o)
     if not (o and o.occupied) then return "" end
@@ -454,64 +528,82 @@ function inv:refresh()
     local totals={0,0,0,0,0,0,0,0}
     local api=C_Container
     if not (api and api.GetContainerNumSlots and api.GetContainerItemInfo) then
-        self.summary:SetText("Bags unavailable"); return
+        self.slotsPill.text:SetText("Bags unavailable"); return
     end
     if self.carrying and not cursorItem() then self.carrying=false end
     scanObjectives()
+    local upgrades=C.gearUpgrades and C.gearUpgrades() or {}
+    local junkValue=0
     for bag=0,(NUM_BAG_SLOTS or 4) do
         local n=C.number(api.GetContainerNumSlots(bag)) or 0
         for slot=1,n do
             local o=readSlot(bag,slot)
             total=total+1; if o.occupied then used=used+1 end
+            o.up=upgrades[o.key]==true
             byKey[o.key]=o
             local cat=category(o)
+            if cat==6 then junkValue=junkValue+sellPrice(o) end
             local matches=self.query=="" or (o.name and o.name:lower():find(self.query,1,true))
-            if matches then totals[1]=totals[1]+1; totals[cat]=totals[cat]+1 end
-            if self.carrying or (matches and (self.filter==1 or cat==self.filter)) then items[#items+1]=o end
+            if matches then
+                if cat~=8 then totals[1]=totals[1]+1 end
+                totals[cat]=totals[cat]+1
+            end
+            if self.carrying or (matches and ((self.filter==1 and cat~=8) or cat==self.filter)) then items[#items+1]=o end
         end
     end
+    self.junkValue=junkValue
     local byBag=self.carrying or self.sort==4
-    local function group(o) return byBag and o.bag or (category(o)..":"..detail(o)) end
+    local function group(o) return byBag and tostring(o.bag) or (category(o)..":"..detail(o)) end
     table.sort(items,function(a,b)
         local ga,gb=group(a),group(b)
         if ga~=gb then return ga<gb end
+        if not byBag and a.up~=b.up then return a.up end
         if not byBag and self.sort==3 and a.quality~=b.quality then return (a.quality or -1)>(b.quality or -1) end
         if not byBag and self.sort~=1 and (a.name or "")~=(b.name or "") then return (a.name or "")<(b.name or "") end
         return a.bag==b.bag and a.slot<b.slot or a.bag<b.bag
     end)
-    self.summary:SetText(used.." / "..total.." slots  •  "..#items.." shown")
+    self.slotsPill.text:SetText(used.." / "..total.." slots")
+    self.moneyPill.text:SetText(money(GetMoney and GetMoney()))
+    local ctx,verb=self:context()
+    local ctxNames={merchant="Vendor open",bank="Bank open",mail="Mail open",trade="Trade open",auction="Auction open"}
+    self.ctxPill:SetShown(ctx~=nil)
+    self.ctxPill.text:SetText(ctx and ctxNames[ctx] or "")
     self.sortLabel:SetText(self.carrying and "Bag" or sorts[self.sort])
     for i,t in ipairs(self.tags) do
-        local r,g,b=unpack(tagColors[i] or {.49,.84,.96})
-        t.label:SetText(filters[i].." "..totals[i])
-        if totals[i]==0 and self.filter~=i then r,g,b=.45,.49,.53 end
+        local active=self.filter==i
+        local r,g,b=unpack(tagColors[i] or {.75,.88,.95})
+        if totals[i]==0 and not active then r,g,b=.45,.49,.53 end
         t.label:SetTextColor(r,g,b)
-        t.bg:SetColorTexture(self.filter==i and .23 or .105,self.filter==i and .29 or .13,self.filter==i and .33 or .16,1)
+        t.count:SetText(totals[i])
+        t.bg:SetColorTexture(active and .15 or .085,active and .25 or .11,active and .29 or .13,1)
     end
-    self.pages=1
     if self.selected then
         if same(self.selected,byKey[self.selected.key]) then self.selected=byKey[self.selected.key] else self.selected=nil end
     end
-    local upgrades=C.gearUpgrades and C.gearUpgrades() or {}
     local y,col,header,lastGroup=0,0,0,nil
-    local counts={}
-    for _,o in ipairs(items) do local k=group(o); counts[k]=(counts[k] or 0)+1 end
+    local counts,values={},{}
+    for _,o in ipairs(items) do
+        local k=group(o); counts[k]=(counts[k] or 0)+1
+        if category(o)==6 then values[k]=(values[k] or 0)+sellPrice(o) end
+    end
     for i,o in ipairs(items) do
         local key=group(o)
         if key~=lastGroup then
-            if col>0 then y=y+58 end
+            if col>0 then y=y+STEP end
             col=0; header=header+1
-            local name=byBag and (key==0 and "Backpack" or "Bag "..key) or detail(o)
-            self:section(header,name.."  ("..counts[key]..")",y)
-            y=y+28; lastGroup=key
+            local name=byBag and (o.bag==0 and "Backpack" or "Bag "..o.bag) or detail(o)
+            local extra=values[key] and ("  ·  "..money(values[key])) or ""
+            if not byBag and category(o)==2 then extra="  ·  upgrades first" end
+            self:section(header,name.."  ("..counts[key]..")"..extra,y,not byBag and tagColors[category(o)] or nil)
+            y=y+22; lastGroup=key
         end
         local r=self:slot(i)
         r.button.slotData=o
         r.button:ClearAllPoints()
-        r.button:SetPoint("TOPLEFT",self.content,"TOPLEFT",col*59,-y)
+        r.button:SetPoint("TOPLEFT",self.content,"TOPLEFT",col*STEP,-y)
         r.button:Show()
         local red,green,blue=color(o.quality or 0)
-        r.bg:SetColorTexture(red,green,blue,o.occupied and 1 or .35)
+        r.bg:SetColorTexture(red,green,blue,o.occupied and 1 or .3)
         r.icon:SetShown(o.occupied==true)
         if o.occupied then
             r.icon:SetTexture(o.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
@@ -521,40 +613,43 @@ function inv:refresh()
         local paint=ps and ps.API and ps.API.PaintBagButton
         local painted=false
         if type(paint)=="function" then
-            -- Refresh only when the bag panel redraws, including returning to
-            -- it after a Polestar update while the buttons weren't visible.
             painted=pcall(paint,r.button,o.bag,o.slot,o.link~="" and o.link or nil)
         end
         r.questMark:SetShown(not painted and o.needed==true)
-        r.up:SetShown(upgrades[o.key]==true)
+        r.up:SetShown(o.up==true)
         r.count:SetText(o.occupied and o.count>1 and tostring(o.count) or "")
         r.selected:SetShown(self.selected~=nil and self.selected.key==o.key)
         col=col+1
-        if col==6 then col=0; y=y+58 end
+        if col==COLS then col=0; y=y+STEP end
     end
-    if col>0 then y=y+58 end
+    if col>0 then y=y+STEP end
     for i=#items+1,#self.slots do self.slots[i].button:Hide(); self.slots[i].button.slotData=nil end
     for i=header+1,#self.headers do self.headers[i]:Hide() end
     self.contentHeight=math.max(VIEW_HEIGHT,y)
     if #items==0 then self:section(1,"No matching items",0) end
-    self.content:SetSize(350,self.contentHeight)
+    self.content:SetSize(GRID_W,self.contentHeight)
     self.appliedOffset=nil
     if self.scroll.UpdateScrollChildRect then self.scroll:UpdateScrollChildRect() end
     self:setOffset(self.offset)
+    -- the selected item
     local o=self.selected
     self.itemName:SetText(o and (o.name or "Empty slot") or "Select an item")
     self.itemName:SetTextColor(color(o and o.quality or 1))
     self.itemTag:SetText(o and (detail(o)..(o.needed and " - Needed" or "")) or "")
     local tr,tg,tb=unpack(tagColors[o and category(o) or 7])
     self.itemTag:SetTextColor(tr,tg,tb)
-    self.itemInfo:SetText(getTooltip(o))
+    local cmp=o and category(o)==2 and compare(o)
+    self.itemInfo:SetText(cmp or getTooltip(o))
     self.status:SetText(self.message or "")
     local enabled=o and o.occupied and not self.carrying and not combat() and not o.locked
     local canSplit=enabled and o.count>1
+    local gear=o and o.occupied and category(o)==2
     self.pick:SetShown(not not enabled)
     self.minus:SetShown(not not canSplit); self.plus:SetShown(not not canSplit); self.split:SetShown(not not canSplit)
     self.splitLabel:SetText("Split "..self.amount)
     self.cancel:SetShown(not not self.carrying)
+    -- Equip as its own button when the main one sells / deposits
+    self.equipBtn:SetShown(not not (enabled and gear and ctx))
     self:updateAction(o)
 end
 local function shown(name) local f=_G[name]; return f and f.IsShown and f:IsShown() end
@@ -573,12 +668,12 @@ function inv:updateAction(o)
         else verb="Use" end
     end
     -- Sell junk instead, at a vendor with nothing picked
-    local junk=ctx=="merchant" and not item
+    local junk=ctx=="merchant" and (self.junkValue or 0)>0
     self.junk:SetShown(junk)
     if junk then
         local n=0
         for _,s in pairs(self.lastJunk or {}) do n=n+1 end
-        self.junkLabel:SetText("Sell junk")
+        self.junkLabel:SetText("Sell all junk"..((self.junkValue or 0)>0 and ("  ·  "..money(self.junkValue)) or ""))
     end
     if combat() then
         -- can't re-aim in a fight: shows what it's aimed at
@@ -595,7 +690,12 @@ function inv:updateAction(o)
         self.actKey,self.actVerb=key,verb
     end
     self.act:SetShown(key~=nil)
-    self.actLabel:SetText(verb or "")
+    local label=verb or ""
+    if ctx=="merchant" and item then
+        local price=sellPrice(o)
+        label=price>0 and ("Sell  ·  "..money(price)) or "Can't be sold"
+    end
+    self.actLabel:SetText(label)
 end
 -- Every grey item with a sell price, one at a time.
 function inv:sellJunk()

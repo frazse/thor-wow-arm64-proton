@@ -92,6 +92,24 @@ local function bagCandidates()
     return out
 end
 
+-- For the Bags tab's compare: an item's level, and what you wear where an
+-- item of that equip type goes (the weaker one for rings / trinkets /
+-- one-hand weapons).
+function C.itemLevel(link)
+    local o=itemInfo(link)
+    return o and o.ilvl or 0
+end
+function C.equippedFor(equipLoc)
+    local best,bestL
+    for _,slot in ipairs(FITS[equipLoc or ""] or {}) do
+        local link=GetInventoryItemLink("player",slot)
+        if link then
+            local l=C.itemLevel(link)
+            if not bestL or l<bestL then best,bestL=link,l end
+        end
+    end
+    return best
+end
 -- Bag items that are upgrades ("bag:slot" keys), for the Bags tab.
 local upCache,upTime
 function C.gearUpgrades()
