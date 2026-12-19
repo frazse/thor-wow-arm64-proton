@@ -242,9 +242,9 @@ if which and layer=="bare" then
     owner:SetAttribute(which.."held",nil)
     owner:RunAttribute("sethold")
     if owner:GetAttribute(which.."used") then return false end
-elseif which and not down then
+elseif which and down then
     return false
-elseif not which then
+elseif not which and down then
     if owner:GetAttribute("lbheld") then owner:SetAttribute("lbused",1) end
     if owner:GetAttribute("rbheld") then owner:SetAttribute("rbused",1) end
 end
@@ -383,7 +383,12 @@ function P.apply()
                     b:SetAttribute("v:"..name..":"..layer,a and a.t~="clear" and (a.t=="item" and ("item:"..a.v) or a.v) or nil)
                 end
             end
-            if always then b:RegisterForClicks("AnyDown","AnyUp") else b:RegisterForClicks("AnyDown") end
+            -- Press and release both reach the button: the game's secure
+            -- button acts on one of them for a key press (useOnKeyDown, or
+            -- its ActionButtonUseKeyDown setting). Ours act on the press;
+            -- hold shoulders on the release.
+            b:RegisterForClicks("AnyDown","AnyUp")
+            b:SetAttribute("useOnKeyDown",not always)
             if not wrapped[b] then
                 wrapped[b]=true
                 SecureHandlerWrapScript(b,"OnClick",h,PRESS)

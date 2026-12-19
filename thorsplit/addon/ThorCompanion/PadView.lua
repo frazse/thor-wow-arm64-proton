@@ -110,7 +110,14 @@ local function heldLayer(applied)
     local mods=applied.mods or {}
     local lt=mods.lt and down(mods.lt) or false
     local rt=mods.rt and down(mods.rt) or false
-    local pad=GetGamePadState and GetGamePadState()
+    -- (GetGamePadState reads nothing held outside secure code here)
+    local pad
+    local G=C_GamePad
+    if G and G.GetActiveDeviceID and G.GetDeviceMappedState then
+        local ok,id=pcall(G.GetActiveDeviceID)
+        if ok and id then local ok2,st=pcall(G.GetDeviceMappedState,id); if ok2 then pad=st end end
+    end
+    pad=pad or (GetGamePadState and GetGamePadState())
     if pad and pad.buttons then
         lt=lt or (applied.lt and pad.buttons[applied.lt]) or false
         rt=rt or (applied.rt and pad.buttons[applied.rt]) or false
