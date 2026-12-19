@@ -646,7 +646,11 @@ function inv:refresh()
         local slotName=o.equip and o.equip~="" and _G[o.equip] or nil
         local parts={}
         if slotName and slotName~="" then parts[#parts+1]=slotName end
-        if o.sub and o.sub~="" then parts[#parts+1]=o.sub end
+        if o.sub and o.sub~="" then
+            -- red when you lack the skill for it (as the game's tooltip shows)
+            local _,typeRed=C.bagItemUsable and C.bagItemUsable(o.bag,o.slot,o.sub)
+            parts[#parts+1]=typeRed and ("|cffff3030"..o.sub.."|r") or o.sub
+        end
         local il=C.itemLevel and o.link and C.itemLevel(o.link)
         if il and il>0 then parts[#parts+1]="ilvl "..il end
         if #parts>0 then tagText=table.concat(parts,"  ·  ") end

@@ -55,6 +55,26 @@ local function equipped(slot)
     end
     return o
 end
+-- Whether you can use a bag item, the way the game shows it: its tooltip
+-- paints what you lack (armour / weapon type, level, class) red. Returns
+-- usable, and whether its type line (sub) is the red one.
+local function isRed(c) return type(c)=="table" and (c.r or 0)>.9 and (c.g or 1)<.3 and (c.b or 1)<.3 end
+function C.bagItemUsable(bag,slot,sub)
+    local api=C_TooltipInfo and C_TooltipInfo.GetBagItem
+    if not api then return nil end
+    local ok,data=pcall(api,bag,slot)
+    if not (ok and data and data.lines) then return nil end
+    local usable,typeRed=true,false
+    for i,line in ipairs(data.lines) do
+        if i>1 then
+            local lt,rt=C.text(line.leftText),C.text(line.rightText)
+            local lr,rr=isRed(line.leftColor),isRed(line.rightColor)
+            if lr and lt~="" then usable=false; if sub and lt==sub then typeRed=true end end
+            if rr and rt~="" then usable=false; if sub and rt==sub then typeRed=true end end
+        end
+    end
+    return usable,typeRed
+end
 -- The heaviest armour you wear now: bag items heavier than that aren't
 -- offered as upgrades (you may not be able to wear them).
 local function heaviestArmour()
@@ -80,7 +100,11 @@ local function bagCandidates()
             local fits=o and FITS[o.equipLoc or ""]
             if fits then
                 o.bag,o.slot=bag,slot
-                o.usable=o.minLevel<=level and not (o.classID==4 and (o.subclassID or 0)>heavy and o.subclassID<=4 and heavy>0)
+                local can=C.bagItemUsable(bag,slot)
+                if can==nil then
+                    can=o.minLevel<=level and not (o.classID==4 and (o.subclassID or 0)>heavy and o.subclassID<=4 and heavy>0)
+                end
+                o.usable=can
                 for _,s in ipairs(fits) do
                     out[s]=out[s] or {}
                     table.insert(out[s],o)
@@ -353,11 +377,11 @@ function char:gearItems()
         -- the bag items that fit the picked slot
         local cur=equipped(self.pick)
         for _,o in ipairs(cands[self.pick] or {}) do
-            items[#items+1]={icon=o.icon,name=o.name,quality=o.quality,
-                value="ilvl "..o.ilvl..(o.usable and "" or "  (can't use?)"),
-                up=(o.usable and (not cur or o.ilvl>cur.ilvl)) and "▲" or nil,equipFrom=o}
+            if o.usable then items[#items+1]={icon=o.icon,name=o.name,quality=o.quality,
+                value="ilvl "..o.ilvl,
+                up=(not cur or o.ilvl>cur.ilvl) and "▲" or nil,equipFrom=o} end
         end
-        if #items==0 then items[1]={name="No bag items fit this slot.",value=""} end
+        if #items==0 then items[1]={name="No bag items you can use fit this slot.",value=""} end
         return items
     end
     for _,s in ipairs(SLOTS) do
