@@ -190,6 +190,14 @@ for i=1,(self:GetAttribute("count") or 0) do
         if kind=="clear" then kind,val=nil,nil end
         b:SetAttribute("r:"..layer..":k",kind)
         b:SetAttribute("r:"..layer..":v",val)
+        local m
+        if kind then
+            for j=1,n do
+                local set=self:GetAttribute(list..":"..j)
+                if b:GetAttribute("k:"..set..":"..layer) then m=b:GetAttribute("m:"..set..":"..layer) break end
+            end
+        end
+        b:SetAttribute("r:"..layer..":m",m)
         -- a game binding command can't be clicked: on the plain layer it is
         -- bound straight (the trigger layers then press the same command)
         if kind=="bind" then if layer=="bare" then cmd=val end
@@ -234,17 +242,36 @@ local layer=(lt and rt) and "ltrt" or lt and "lt" or rt and "rt" or "bare"
 owner:SetAttribute("lastpress",(self:GetAttribute("bname") or "?").." "..layer.." pad="..(pad and "yes" or "no").." lt="..tostring(lt).." rt="..tostring(rt).." kind="..tostring(self:GetAttribute("r:"..layer..":k")))
 local which=self:GetAttribute("holdkey")
 if which and layer=="bare" then
+    -- The game's own LB / RB gets the press and the release (its right
+    -- stick targeting while held); a tap also runs our action. The secure
+    -- button acts on whichever phase useOnKeyDown names, so it is set for
+    -- this phase.
+    local nd,nu=self:GetAttribute("nativedown"),self:GetAttribute("nativeup")
     if down then
         owner:SetAttribute(which.."held",1)
         owner:SetAttribute(which.."used",nil)
         owner:RunAttribute("sethold")
-        return false
+        if not nd then return false end
+        self:SetAttribute("useOnKeyDown",true)
+        self:SetAttribute("type","macro")
+        self:SetAttribute("macrotext",nd)
+        return
     end
     owner:SetAttribute(which.."held",nil)
     owner:RunAttribute("sethold")
-    if owner:GetAttribute(which.."used") then return false end
-elseif which and down then
-    return false
+    local text=nu
+    if not owner:GetAttribute(which.."used") then
+        local m=self:GetAttribute("r:bare:m")
+        if m then text=text and (text.."\n"..m) or m end
+    end
+    if not text then return false end
+    self:SetAttribute("useOnKeyDown",false)
+    self:SetAttribute("type","macro")
+    self:SetAttribute("macrotext",text)
+    return
+elseif which then
+    self:SetAttribute("useOnKeyDown",true)
+    if not down then return false end
 elseif not which and down then
     if owner:GetAttribute("lbheld") then owner:SetAttribute("lbused",1) end
     if owner:GetAttribute("rbheld") then owner:SetAttribute("rbused",1) end
@@ -327,19 +354,30 @@ end
 -- The game's own action on a key, as a /click that presses it (down).
 -- P.natives[key]: the game's own button there, for the Home display.
 P.natives={}
--- The game's controller bar buttons behind A / B / X / Y (its bindings
--- there are commands, not clicks).
+-- The game's own handling of a controller key: its input button for the
+-- key (InputFunctionBindingButton_PAD1 ...), which picks its own page and
+-- layer, Jump / Interact, and LB / RB's right-stick targeting. Pressed
+-- down, then up. (Its controller bar buttons as a last resort for faces.)
 local FACEBUTTON={A=8,B=7,X=5,Y=6}
+local function inputButton(key)
+    local name="InputFunctionBindingButton_"..key
+    return _G[name] and name or nil
+end
+P.inputButton=inputButton
 local function nativeClick(key,name)
-    local action=GetBindingAction and GetBindingAction(key,true)
-    local frame,btn=tostring(action or ""):match("^CLICK ([^:]+):?(.*)$")
-    if not (frame and _G[frame]) and FACEBUTTON[name] then
-        frame,btn="GamepadMainActionBarFramePageUnitTopCenteredAnchorTopBarActionButton"..FACEBUTTON[name],"LeftButton"
+    local frame,btn=inputButton(key),"LeftButton"
+    if not frame then
+        local action=GetBindingAction and GetBindingAction(key,true)
+        frame,btn=tostring(action or ""):match("^CLICK ([^:]+):?(.*)$")
+        if frame and frame:match("^ThorPad_") then frame=nil end
+        if not (frame and _G[frame]) and FACEBUTTON[name] then
+            frame,btn="GamepadMainActionBarFramePageUnitTopCenteredAnchorTopBarActionButton"..FACEBUTTON[name],"LeftButton"
+        end
     end
     P.natives[name]=frame and _G[frame] and frame or nil
     if frame and _G[frame] then
-        btn=btn~="" and btn or "LeftButton"
-        return "/click "..frame.." "..btn.." 1\n/click "..frame.." "..btn.." 0"
+        btn=(btn and btn~="") and btn or "LeftButton"
+        return "/click "..frame.." "..btn.." 1\n/click "..frame.." "..btn.." 0",frame
     end
 end
 
@@ -364,52 +402,80 @@ function P.gameButtons()
     if found>0 then gameButtons=out end
     return out
 end
-local function currentPage()
-    local main=_G.GamepadMainActionBarFrame
-    local unit=main and main.PageUnit
-    if unit and unit.GetCurrentPage then
-        local ok,pg=pcall(unit.GetCurrentPage,unit)
-        if ok then return tonumber(pg) end
+-- Which game bar button is which key: faces at 5 - 8 (X Y B A), the
+-- D-pad at 1 - 4, ordered by where they sit.
+function P.keyIndex()
+    if P.keyIdx then return P.keyIdx end
+    local map={X=5,Y=6,B=7,A=8}
+    local top=P.gameButtons().bare
+    local pos={}
+    for i=1,4 do
+        local b=top[i]
+        local x,y
+        if b and b.GetCenter then x,y=b:GetCenter() end
+        if not (x and y) then pos=nil break end
+        pos[i]={i=i,x=x,y=y}
     end
+    if pos then
+        table.sort(pos,function(a,b) return a.y>b.y end)
+        map.Up,map.Down=pos[1].i,pos[4].i
+        local mid={pos[2],pos[3]}
+        table.sort(mid,function(a,b) return a.x<b.x end)
+        map.Left,map.Right=mid[1].i,mid[2].i
+        P.keyIdx=map
+    end
+    return map
 end
--- The page each form shows, learned while in it (out of combat).
-function P.notePage()
+-- The action slot a game bar button holds now.
+function P.slotOf(btn)
+    if not btn then return end
+    local s=tonumber(btn.action) or (btn.GetAttribute and tonumber(btn:GetAttribute("action")))
+    if not s and btn.GetID then local ok,id=pcall(btn.GetID,btn) s=ok and tonumber(id) or nil end
+    return s and s>0 and s or nil
+end
+-- The slots the game's bar buttons hold in the form you are in, learned
+-- out of combat: a form's empty key then bleeds through to the caster's.
+function P.noteSlots()
     if combat() then return end
-    local pg=currentPage()
-    if not pg then return end
     local a=account()
     local _,class=UnitClass("player")
-    a.pages=a.pages or {}
-    local key=tostring(class)..":"..P.currentForm()
-    if a.pages[key]~=pg then a.pages[key]=pg; return true end
+    a.slots=a.slots or {}
+    a.slots[class]=a.slots[class] or {}
+    local form=P.currentForm()
+    local now={}
+    local changed=false
+    local old=a.slots[class][form] or {}
+    for layer,list in pairs(P.gameButtons()) do
+        now[layer]={}
+        for i,b in pairs(list) do
+            now[layer][i]=P.slotOf(b)
+            if not old[layer] or old[layer][i]~=now[layer][i] then changed=true end
+        end
+    end
+    a.slots[class][form]=now
+    return changed
 end
-local function storageSlot(page,button)
-    local util=_G.GamepadActionBarBindingUtil
-    local unit=button and button.pageUnitSlotID
-    if not (util and util.GetGamepadStorageSlotIndexFromPageAndPageUnitSlotID and page and unit) then return end
-    local ok,slot=pcall(util.GetGamepadStorageSlotIndexFromPageAndPageUnitSlotID,page,unit)
-    return ok and tonumber(slot) or nil
-end
--- bleed[form][key][layer] = the caster page's slot, where the form's own
--- slot is empty and the caster's is not.
+-- bleed[form][key][layer] = the caster's slot, where the form's own slot
+-- for that key and layer is empty and the caster's is not.
 function P.bleedSlots(forms)
     local a=account()
     local _,class=UnitClass("player")
-    local pages=a.pages or {}
-    local caster=pages[tostring(class)..":none"] or 1
-    local bars=P.gameButtons()
+    local learned=a.slots and a.slots[class] or {}
+    local caster=learned.none
     local out={}
-    for _,form in ipairs(forms) do
-        local fp=pages[tostring(class)..":"..form]
-        if fp and fp~=caster then
-            for key,i in pairs(P.FACEINDEX) do
-                for layer,list in pairs(bars) do
-                    local btn=list[i]
-                    local own,cast=storageSlot(fp,btn),storageSlot(caster,btn)
-                    if own and cast and not HasAction(own) and HasAction(cast) then
-                        out[form]=out[form] or {}
-                        out[form][key]=out[form][key] or {}
-                        out[form][key][layer]=cast
+    if caster then
+        local idx=P.keyIndex()
+        for _,form in ipairs(forms) do
+            local own=learned[form]
+            if own then
+                for key,i in pairs(idx) do
+                    for layer,slots in pairs(own) do
+                        local o,c=slots[i],caster[layer] and caster[layer][i]
+                        if o and c and o~=c and not HasAction(o) and HasAction(c) then
+                            out[form]=out[form] or {}
+                            out[form][key]=out[form][key] or {}
+                            out[form][key][layer]=c
+                        end
                     end
                 end
             end
@@ -460,7 +526,10 @@ function P.apply()
             end
             for i,c in ipairs(combos) do b:SetAttribute("combo"..i,c) end
             b:SetAttribute("combos",#combos)
-            b:SetAttribute("native",nativeClick(P.KEYS[key],key))
+            local nat,frame=nativeClick(P.KEYS[key],key)
+            b:SetAttribute("native",nat)
+            b:SetAttribute("nativedown",always and frame and ("/click "..frame.." LeftButton 1") or nil)
+            b:SetAttribute("nativeup",always and frame and ("/click "..frame.." LeftButton 0") or nil)
             b:SetAttribute("always",always or nil)
             b:SetAttribute("holdkey",always and key:lower() or nil)
             for name in pairs(p.sets) do
@@ -468,6 +537,13 @@ function P.apply()
                     local a=P.get(p,name,key,layer)
                     b:SetAttribute("k:"..name..":"..layer,a and a.t or nil)
                     b:SetAttribute("v:"..name..":"..layer,a and a.t~="clear" and (a.t=="item" and ("item:"..a.v) or a.v) or nil)
+                    local m
+                    if a and a.t=="spell" then
+                        local sn=(C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(a.v)) or (GetSpellInfo and GetSpellInfo(a.v))
+                        m=sn and ("/cast "..sn) or nil
+                    elseif a and a.t=="item" then m="/use item:"..a.v
+                    elseif a and a.t=="macro" then m=a.v end
+                    b:SetAttribute("m:"..name..":"..layer,m)
                 end
             end
             local hasbleed=false
@@ -484,7 +560,7 @@ function P.apply()
             -- its ActionButtonUseKeyDown setting). Ours act on the press;
             -- hold shoulders on the release.
             b:RegisterForClicks("AnyDown","AnyUp")
-            b:SetAttribute("useOnKeyDown",not always)
+            b:SetAttribute("useOnKeyDown",true)
             if not wrapped[b] then
                 wrapped[b]=true
                 SecureHandlerWrapScript(b,"OnClick",h,PRESS)
@@ -695,16 +771,18 @@ ev:RegisterEvent("CVAR_UPDATE")
 ev:SetScript("OnEvent",function(_,event,arg)
     if event=="UPDATE_SHAPESHIFT_FORM" then
         -- a form's page seen for the first time: its bleed-through changes
-        if C_Timer then C_Timer.After(.3,function() if P.notePage() and P.applied then P.apply() end end) end
+        if C_Timer then C_Timer.After(.3,function() if P.noteSlots() and P.applied then P.apply() end end) end
         return
     elseif event=="ACTIONBAR_SLOT_CHANGED" then
         if P.applied and not combat() and C_Timer and not P.slotTimer then
             P.slotTimer=true
-            C_Timer.After(1,function() P.slotTimer=nil; P.apply() end)
+            C_Timer.After(1,function() P.slotTimer=nil; P.noteSlots(); P.apply() end)
         end
         return
     end
-    if event=="PLAYER_LOGIN" then P.notePage(); P.apply()
+    if event=="PLAYER_LOGIN" then
+        if C_Timer then C_Timer.After(1,function() if P.noteSlots() then P.apply() end end) end
+        P.apply()
     elseif event=="PLAYER_REGEN_ENABLED" then if pending then P.apply() end
     elseif event=="UPDATE_SHAPESHIFT_FORMS" then
         -- a new form learned: its index list changed
@@ -737,9 +815,17 @@ function P.debug()
         table.sort(idx)
         say("game bar "..layer..": "..(#idx>0 and table.concat(idx," ") or "not found"))
     end
-    local pages={}
-    for k,v in pairs(account().pages or {}) do pages[#pages+1]=k.."="..v end
-    say("pages seen: "..(#pages>0 and table.concat(pages,", ") or "none").."  now: "..tostring(currentPage()))
+    local idx=P.keyIndex()
+    local parts={}
+    for _,k in ipairs({"Up","Down","Left","Right","X","Y","B","A"}) do
+        local i=idx[k]
+        parts[#parts+1]=k.."="..tostring(i)..":"..tostring(i and P.slotOf(bars.bare[i]))..(i and bars.rt[i] and ("/rt "..tostring(P.slotOf(bars.rt[i]))) or "")
+    end
+    say("keys -> button:slot now ("..P.currentForm().."): "..table.concat(parts," "))
+    local _,class=UnitClass("player")
+    local learned={}
+    for f in pairs(account().slots and account().slots[class] or {}) do learned[#learned+1]=f end
+    say("forms learned: "..(#learned>0 and table.concat(learned,", ") or "none"))
     if header then
         header:Execute([[self:SetAttribute("dbg-secure",GetGamePadState and "yes" or "no")]])
         say("GetGamePadState in secure code: "..tostring(header:GetAttribute("dbg-secure")))

@@ -207,10 +207,26 @@ local function native(combo,key)
     local text=_G["BINDING_NAME_"..action] or (GetBindingText and GetBindingText(action,"BINDING_NAME_")) or action
     return {native=true,icon=BINDICON[action] or "Interface/Icons/INV_Misc_Gear_01",name=text}
 end
-local function fill(s,a,combo,key)
+-- The game's own action on a key and layer: what its controller bar
+-- button there holds now (the game pages it for the form and layer).
+local function gameAction(key,layer)
+    local P=C.pad
+    local i=P and P.keyIndex and P.keyIndex()[key]
+    local bars=i and P.gameButtons()
+    local btn=bars and bars[layer] and bars[layer][i]
+    local slot=btn and P.slotOf(btn)
+    local tex=slot and GetActionTexture and GetActionTexture(slot)
+    if not tex then return end
+    local kind,id=GetActionInfo(slot)
+    local title=kind=="spell" and ((C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)) or (GetSpellInfo and GetSpellInfo(id)))
+        or kind=="item" and (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id))
+        or GetActionText and GetActionText(slot) or ""
+    return {native=true,icon=tex,name=title,slot=slot}
+end
+local function fill(s,a,combo,key,layer)
     s.hp:Hide()
     s.f:SetAlpha(1)
-    if not a then a=native(combo,key) end
+    if not a then a=gameAction(key,layer) or native(combo,key) end
     if a and a.native then
         s.icon:SetDesaturated(false)
         s.icon:SetTexture(a.icon)
@@ -286,7 +302,7 @@ function view:update(force)
             a={native=true,icon=GetActionTexture(slot),slot=slot,
                 name=kind=="spell" and ((C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)) or (GetSpellInfo and GetSpellInfo(id))) or (GetActionText and GetActionText(slot)) or ""}
         end
-        fill(s,a,P.combo(key,l,P.applied.mods) or P.KEYS[key],key)
+        fill(s,a,P.combo(key,l,P.applied.mods) or P.KEYS[key],key,l)
     end
     local parts={}
     if form~="none" then parts[#parts+1]=form:sub(1,1):upper()..form:sub(2) end
