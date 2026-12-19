@@ -195,6 +195,7 @@ for i=1,(self:GetAttribute("count") or 0) do
         if kind=="bind" then if layer=="bare" then cmd=val end
         elseif kind then any=true end
     end
+    if b:GetAttribute("hasbleed") then any=true end
     local combos=b:GetAttribute("combos") or 0
     for c=1,combos do
         local combo=b:GetAttribute("combo"..c)
@@ -254,6 +255,13 @@ if kind=="spell" or kind=="item" or kind=="macro" then
     self:SetAttribute(kind=="macro" and "macrotext" or kind,self:GetAttribute("r:"..layer..":v"))
     return
 end
+local form=owner:GetAttribute("pad-form") or "none"
+local slot=form~="none" and self:GetAttribute("bleed:"..form..":"..layer)
+if slot then
+    self:SetAttribute("type","action")
+    self:SetAttribute("action",slot)
+    return
+end
 local nat=self:GetAttribute("native")
 if nat then
     self:SetAttribute("type","macro")
@@ -282,6 +290,7 @@ local function ensureHeader()
     header:SetAttribute("resolve",RESOLVE)
     header:SetAttribute("sethold",SETHOLD)
     header:SetAttribute("_onstate-pad",[[self:SetAttribute("pad-state",newstate) self:RunAttribute("resolve")]])
+    header:SetAttribute("_onstate-padform",[[self:SetAttribute("pad-form",newstate)]])
     return header
 end
 P.header=function() return header end
@@ -334,6 +343,82 @@ local function nativeClick(key,name)
     end
 end
 
+-- The game's own controller bar: one bar per layer (Top: plain, Left:
+-- LT, Right: RT, Bottom: LT + RT), each with the face buttons at 5 - 8
+-- (X Y B A). Every form or stance shows its own page of slots there; a
+-- key a form leaves empty "bleeds through" to the caster page's slot.
+local BARLAYER={TopBar="bare",LeftBar="lt",RightBar="rt",BottomBar="ltrt"}
+P.FACEINDEX={X=5,Y=6,B=7,A=8}
+local gameButtons
+function P.gameButtons()
+    if gameButtons then return gameButtons end
+    local out={bare={},lt={},rt={},ltrt={}}
+    local found=0
+    for name,f in pairs(_G) do
+        if type(name)=="string" and name:sub(1,33)=="GamepadMainActionBarFramePageUnit" then
+            local bar,i=name:match("(%u%l+Bar)ActionButton(%d+)$")
+            local layer=bar and BARLAYER[bar]
+            if layer and type(f)=="table" then out[layer][tonumber(i)]=f; found=found+1 end
+        end
+    end
+    if found>0 then gameButtons=out end
+    return out
+end
+local function currentPage()
+    local main=_G.GamepadMainActionBarFrame
+    local unit=main and main.PageUnit
+    if unit and unit.GetCurrentPage then
+        local ok,pg=pcall(unit.GetCurrentPage,unit)
+        if ok then return tonumber(pg) end
+    end
+end
+-- The page each form shows, learned while in it (out of combat).
+function P.notePage()
+    if combat() then return end
+    local pg=currentPage()
+    if not pg then return end
+    local a=account()
+    local _,class=UnitClass("player")
+    a.pages=a.pages or {}
+    local key=tostring(class)..":"..P.currentForm()
+    if a.pages[key]~=pg then a.pages[key]=pg; return true end
+end
+local function storageSlot(page,button)
+    local util=_G.GamepadActionBarBindingUtil
+    local unit=button and button.pageUnitSlotID
+    if not (util and util.GetGamepadStorageSlotIndexFromPageAndPageUnitSlotID and page and unit) then return end
+    local ok,slot=pcall(util.GetGamepadStorageSlotIndexFromPageAndPageUnitSlotID,page,unit)
+    return ok and tonumber(slot) or nil
+end
+-- bleed[form][key][layer] = the caster page's slot, where the form's own
+-- slot is empty and the caster's is not.
+function P.bleedSlots(forms)
+    local a=account()
+    local _,class=UnitClass("player")
+    local pages=a.pages or {}
+    local caster=pages[tostring(class)..":none"] or 1
+    local bars=P.gameButtons()
+    local out={}
+    for _,form in ipairs(forms) do
+        local fp=pages[tostring(class)..":"..form]
+        if fp and fp~=caster then
+            for key,i in pairs(P.FACEINDEX) do
+                for layer,list in pairs(bars) do
+                    local btn=list[i]
+                    local own,cast=storageSlot(fp,btn),storageSlot(caster,btn)
+                    if own and cast and not HasAction(own) and HasAction(cast) then
+                        out[form]=out[form] or {}
+                        out[form][key]=out[form][key] or {}
+                        out[form][key][layer]=cast
+                    end
+                end
+            end
+        end
+    end
+    P.bleed=out
+    return out
+end
+
 local wrapped={}
 local pending
 -- Builds everything from the profile. Out of combat only.
@@ -353,9 +438,11 @@ function P.apply()
     for _,set in ipairs({"holdlb","lbrb"}) do if p.sets[set] and next(p.sets[set]) then hasHold.LB=true end end
     for _,set in ipairs({"holdrb","lbrb"}) do if p.sets[set] and next(p.sets[set]) then hasHold.RB=true end end
     local driver,forms=P.driver(p)
+    local bleed=P.bleedSlots(forms)
     local count=0
     for _,key in ipairs(P.ORDER) do
         local used=false
+        for _,keys in pairs(bleed) do if keys[key] then used=true end end
         for name in pairs(p.sets) do
             for _,layer in ipairs(P.LAYERS) do if P.get(p,name,key,layer) then used=true end end
         end
@@ -383,6 +470,15 @@ function P.apply()
                     b:SetAttribute("v:"..name..":"..layer,a and a.t~="clear" and (a.t=="item" and ("item:"..a.v) or a.v) or nil)
                 end
             end
+            local hasbleed=false
+            for _,form in ipairs(forms) do
+                for _,layer in ipairs(P.LAYERS) do
+                    local slot=bleed[form] and bleed[form][key] and bleed[form][key][layer] or nil
+                    b:SetAttribute("bleed:"..form..":"..layer,slot)
+                    if slot then hasbleed=true end
+                end
+            end
+            b:SetAttribute("hasbleed",hasbleed or nil)
             -- Press and release both reach the button: the game's secure
             -- button acts on one of them for a key press (useOnKeyDown, or
             -- its ActionButtonUseKeyDown setting). Ours act on the press;
@@ -411,6 +507,11 @@ function P.apply()
     h:SetAttribute("hold","")
     h:SetAttribute("lbheld",nil); h:SetAttribute("rbheld",nil)
     RegisterStateDriver(h,"pad",driver)
+    -- the form alone, for bleed-through at the press
+    local fparts={}
+    for i,f in ipairs(forms) do fparts[#fparts+1]="[form:"..i.."]"..f end
+    fparts[#fparts+1]="none"
+    RegisterStateDriver(h,"padform",table.concat(fparts,";"))
     h:Execute([[self:RunAttribute("resolve")]])
     P.applied={count=count,mods=mods,forms=forms,lt=li,rt=ri}
     if C.refresh then C.refresh() end
@@ -588,9 +689,22 @@ local ev=CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_LOGIN")
 ev:RegisterEvent("PLAYER_REGEN_ENABLED")
 ev:RegisterEvent("UPDATE_SHAPESHIFT_FORMS")
+ev:RegisterEvent("UPDATE_SHAPESHIFT_FORM")
+ev:RegisterEvent("ACTIONBAR_SLOT_CHANGED")
 ev:RegisterEvent("CVAR_UPDATE")
 ev:SetScript("OnEvent",function(_,event,arg)
-    if event=="PLAYER_LOGIN" then P.apply()
+    if event=="UPDATE_SHAPESHIFT_FORM" then
+        -- a form's page seen for the first time: its bleed-through changes
+        if C_Timer then C_Timer.After(.3,function() if P.notePage() and P.applied then P.apply() end end) end
+        return
+    elseif event=="ACTIONBAR_SLOT_CHANGED" then
+        if P.applied and not combat() and C_Timer and not P.slotTimer then
+            P.slotTimer=true
+            C_Timer.After(1,function() P.slotTimer=nil; P.apply() end)
+        end
+        return
+    end
+    if event=="PLAYER_LOGIN" then P.notePage(); P.apply()
     elseif event=="PLAYER_REGEN_ENABLED" then if pending then P.apply() end
     elseif event=="UPDATE_SHAPESHIFT_FORMS" then
         -- a new form learned: its index list changed
@@ -613,6 +727,19 @@ function P.debug()
         say(k..": "..tostring(game)..(own~=game and ("  (now: "..tostring(own)..")") or ""))
     end
     for k,f in pairs(P.natives) do say("fallback "..k.." -> "..tostring(f)) end
+    local bars=P.gameButtons()
+    for _,layer in ipairs(P.LAYERS) do
+        local idx={}
+        for i,b in pairs(bars[layer]) do
+            local hk=b.HotKey and b.HotKey.GetText and b.HotKey:GetText()
+            idx[#idx+1]=i..(hk and hk~="" and ("="..hk) or "")..(b.pageUnitSlotID and ("#"..b.pageUnitSlotID) or "")
+        end
+        table.sort(idx)
+        say("game bar "..layer..": "..(#idx>0 and table.concat(idx," ") or "not found"))
+    end
+    local pages={}
+    for k,v in pairs(account().pages or {}) do pages[#pages+1]=k.."="..v end
+    say("pages seen: "..(#pages>0 and table.concat(pages,", ") or "none").."  now: "..tostring(currentPage()))
     if header then
         header:Execute([[self:SetAttribute("dbg-secure",GetGamePadState and "yes" or "no")]])
         say("GetGamePadState in secure code: "..tostring(header:GetAttribute("dbg-secure")))

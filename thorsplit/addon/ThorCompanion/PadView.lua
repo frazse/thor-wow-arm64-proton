@@ -159,6 +159,14 @@ local function titleOf(a)
     end
     return tostring(a.name or (a.t=="bind" and a.v) or "")
 end
+-- In combat cooldown times are protected values: they can be handed to
+-- the swipe but not compared. Only readable times skip the short ones.
+local function setCooldown(s,start,dur)
+    if start==nil or dur==nil then s.cd:Clear() return end
+    local ok,long=pcall(function() return dur>1.5 end)
+    if ok and not long then s.cd:Clear() return end
+    if not pcall(s.cd.SetCooldown,s.cd,start,dur) then s.cd:Clear() end
+end
 local function cooldown(s,a)
     local start,dur
     if a and a.t=="spell" then
@@ -170,8 +178,7 @@ local function cooldown(s,a)
         local fn=(C_Container and C_Container.GetItemCooldown) or GetItemCooldown
         if fn then start,dur=fn(a.v) end
     end
-    start,dur=number(start),number(dur)
-    if start and dur and dur>1.5 then pcall(s.cd.SetCooldown,s.cd,start,dur) else s.cd:Clear() end
+    setCooldown(s,start,dur)
 end
 -- What the game's own binding on a key does (for keys we leave alone).
 local function native(combo,key)
@@ -181,7 +188,10 @@ local function native(combo,key)
     local slot=tonumber(action:match("^ACTIONBUTTON(%d+)$"))
     local name=action:match("^CLICK ([^:]+)")
     -- our own button on the key: the game's button it falls back to
-    if name and name:match("^ThorPad_") then name=C.pad and C.pad.natives[key] end
+    if name and name:match("^ThorPad_") then
+        name=C.pad and C.pad.natives[key]
+        if not name then return end
+    end
     local f=name and _G[name]
     if f then slot=tonumber(f.action or (f.GetAttribute and f:GetAttribute("action"))) end
     if slot and GetActionTexture then
@@ -194,7 +204,7 @@ local function native(combo,key)
         return {native=true,icon=tex,name=title,slot=slot}
     end
     if name then return end
-    local text=GetBindingText and GetBindingText(action,"BINDING_NAME_") or action
+    local text=_G["BINDING_NAME_"..action] or (GetBindingText and GetBindingText(action,"BINDING_NAME_")) or action
     return {native=true,icon=BINDICON[action] or "Interface/Icons/INV_Misc_Gear_01",name=text}
 end
 local function fill(s,a,combo,key)
@@ -208,10 +218,7 @@ local function fill(s,a,combo,key)
         s.name:SetText(a.name or "")
         if s.text then s.text:SetText(a.name or "") end
         s.f:SetAlpha(.75)
-        if a.slot and GetActionCooldown then
-            local start,dur=GetActionCooldown(a.slot)
-            start,dur=number(start),number(dur)
-            if start and dur and dur>1.5 then pcall(s.cd.SetCooldown,s.cd,start,dur) else s.cd:Clear() end
+        if a.slot and GetActionCooldown then setCooldown(s,GetActionCooldown(a.slot))
         else s.cd:Clear() end
         return
     end
@@ -273,6 +280,12 @@ function view:update(force)
         -- shoulders show their own bare action while a hold set is up
         local l=(hold~="" and P.KEYS[key] and (key=="LB" or key=="RB")) and "bare" or (hold~="" and "bare" or layer)
         local a=P.resolve(p,key,l,cond,form,hold~="" and hold or nil)
+        local slot=not a and form~="none" and P.bleed and P.bleed[form] and P.bleed[form][key] and P.bleed[form][key][l]
+        if slot and GetActionTexture and GetActionTexture(slot) then
+            local kind,id=GetActionInfo(slot)
+            a={native=true,icon=GetActionTexture(slot),slot=slot,
+                name=kind=="spell" and ((C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)) or (GetSpellInfo and GetSpellInfo(id))) or (GetActionText and GetActionText(slot)) or ""}
+        end
         fill(s,a,P.combo(key,l,P.applied.mods) or P.KEYS[key],key)
     end
     local parts={}
