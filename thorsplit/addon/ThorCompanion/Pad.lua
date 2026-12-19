@@ -212,8 +212,8 @@ local list="order:"..st
 local n=self:GetAttribute(list.."#") or 0
 for i=1,(self:GetAttribute("count") or 0) do
     local b=self:GetFrameRef("b"..i)
-    local need={}
-    local cmd={}
+    local need=newtable()
+    local cmd=newtable()
     for li=1,4 do
         local layer=li==1 and "bare" or li==2 and "lt" or li==3 and "rt" or "ltrt"
         local kind,val
