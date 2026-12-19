@@ -271,7 +271,9 @@ for i=1,(self:GetAttribute("count") or 0) do
     -- key whatever the modifier, so while a trigger is held the plain key
     -- is ours too when any of the key's layers is; plain LB / RB are never
     -- ours without a trigger (the game's targeting).
-    if b:GetAttribute("menukey") then
+    if b:GetAttribute("own") then
+        for c=1,(b:GetAttribute("combos") or 0) do if not cmd[c] then need[c]=true end end
+    elseif b:GetAttribute("menukey") then
         local nb=b:GetAttribute("nativebind")
         local plain=b:GetAttribute("L:bare")
         local any=false
@@ -305,7 +307,8 @@ end
 -- targeting keeps working), then that layer's action, else what the
 -- game's own bar has on this key and layer.
 local PRESS=[[
-if not down then return false end
+local own=self:GetAttribute("own")
+if not own and not down then return false end
 local lt,rt,lb,rb
 local pad=GetGamePadState and GetGamePadState()
 local held=pad and pad.buttons
@@ -332,7 +335,47 @@ if not kind then
     kind=self:GetAttribute("r:"..layer..":k")
     val=self:GetAttribute("r:"..layer..":v")
 end
-owner:SetAttribute("lastpress",(self:GetAttribute("bname") or "?").." "..layer.." hold="..tostring(hold).." pad="..(pad and "yes" or "no").." kind="..tostring(kind))
+owner:SetAttribute("lastpress",(self:GetAttribute("bname") or "?").." "..layer.." hold="..tostring(hold).." pad="..(pad and "yes" or "no").." kind="..tostring(kind).." down="..tostring(down))
+if not own then
+    -- another key while LB / RB is held: that hold isn't a tap
+    if lb then owner:SetAttribute("used-LB",1) end
+    if rb then owner:SetAttribute("used-RB",1) end
+else
+    local tk=self:GetAttribute("tapkey")
+    local acts=kind=="spell" or kind=="item" or kind=="macro"
+    if tk and layer=="bare" then
+        -- LB / RB alone: the plain bind runs on the release of a tap (a
+        -- hold - long, or used with another key - does nothing)
+        if down then
+            owner:SetAttribute("down-"..tk,GetTime())
+            owner:SetAttribute("used-"..tk,nil)
+            return false
+        end
+        local t=owner:GetAttribute("down-"..tk)
+        if owner:GetAttribute("used-"..tk) or not t or GetTime()-t>0.35 or not acts then return false end
+        self:SetAttribute("useOnKeyDown",false)
+        self:SetAttribute("type",kind)
+        self:SetAttribute(kind=="macro" and "macrotext" or kind,val)
+        return
+    end
+    if acts then
+        if not down then return false end
+        self:SetAttribute("useOnKeyDown",true)
+        self:SetAttribute("type",kind)
+        self:SetAttribute(kind=="macro" and "macrotext" or kind,val)
+        return
+    end
+    -- nothing of ours here: Start / Select press the game's own button
+    -- down and up with the key (its Start menu); LB / RB do nothing
+    local ib=self:GetAttribute("inputbtn")
+    if ib then
+        self:SetAttribute("useOnKeyDown",down and true or false)
+        self:SetAttribute("type","macro")
+        self:SetAttribute("macrotext","/click "..ib.." LeftButton "..(down and "1" or "0"))
+        return
+    end
+    return false
+end
 if kind=="spell" or kind=="item" or kind=="macro" then
     self:SetAttribute("type",kind)
     self:SetAttribute(kind=="macro" and "macrotext" or kind,val)
@@ -594,7 +637,7 @@ function P.apply()
         for _,keys in pairs(bleed) do if keys[key] then used=true end end
         for name in pairs(p.sets) do
             for _,layer in ipairs(P.LAYERS) do
-                if P.get(p,name,key,layer) and not (shoulder and layer=="bare") then used=true end
+                if P.get(p,name,key,layer) then used=true end
             end
         end
         if used then
@@ -614,8 +657,16 @@ function P.apply()
             for n,c in ipairs(combos) do b:SetAttribute("combo"..n,c) end
             b:SetAttribute("combos",#combos)
             b:SetAttribute("face",(key=="A" or key=="B" or key=="X" or key=="Y") or nil)
-            b:SetAttribute("menukey",(key=="ST" or key=="SE" or key=="L3" or key=="R3" or shoulder) or nil)
+            b:SetAttribute("menukey",(key=="L3" or key=="R3") or nil)
             b:SetAttribute("shoulder",shoulder or nil)
+            -- Start / Select / LB / RB are ours on every key (LB / RB: a tap
+            -- runs the plain bind, a hold is for the hold sets and the
+            -- right-stick targeting below; Start / Select with nothing of
+            -- ours press the game's own button with the key)
+            local ownKey=(key=="ST" or key=="SE" or shoulder) or nil
+            b:SetAttribute("own",ownKey)
+            b:SetAttribute("tapkey",shoulder and key or nil)
+            b:SetAttribute("inputbtn",(key=="ST" or key=="SE") and inputButton(P.KEYS[key]) or nil)
             -- the game's own binding for the key (none: it handles the key itself)
             local own=GetBindingAction and GetBindingAction(P.KEYS[key],false)
             if own and own:match("^CLICK ThorPad_") then own=nil end
@@ -647,7 +698,6 @@ function P.apply()
             for name in pairs(p.sets) do
                 for _,layer in ipairs(P.LAYERS) do
                     local a=P.get(p,name,key,layer)
-                    if shoulder and layer=="bare" then a=nil end
                     local t,v=a and a.t,a and a.t~="clear" and (a.t=="item" and ("item:"..a.v) or a.v) or nil
                     -- a form's own spell is cast as /cast (and /cancelform
                     -- in that form), so it shifts in and out like the bar
@@ -912,6 +962,42 @@ function P.watchTriggers()
     end
     return all
 end
+-- LB / RB held (no trigger) and the right stick pushed: the game's own
+-- target picking, begun here (LB friendly, RB hostile) since LB / RB are
+-- our buttons; ended when the button comes up, marked as used so the
+-- game doesn't also take it as a tap.
+local swing=CreateFrame("Frame")
+local swingWhich,swingActive,swingBX,swingBY
+swing:SetScript("OnUpdate",function()
+    local A=P.applied
+    local api=C_GamePad
+    if not (A and api and api.GetDeviceMappedState and api.GetActiveDeviceID) then return end
+    local ok,st=pcall(api.GetDeviceMappedState,api.GetActiveDeviceID())
+    local b=ok and st and st.buttons
+    if not b then return end
+    local lb=A.lb and b[A.lb]
+    local rb=A.rb and b[A.rb]
+    local trig=(A.lt and b[A.lt]) or (A.rt and b[A.rt]) or IsShiftKeyDown() or IsControlKeyDown() or IsAltKeyDown()
+    local which=(not trig) and ((lb and not rb) and 1 or (rb and not lb) and 0) or nil
+    local stick=st.sticks and st.sticks[2]
+    local sx,sy=stick and stick.x or 0,stick and stick.y or 0
+    local logic=_G.GamepadTargetLogic
+    if which~=swingWhich then
+        if swingActive~=nil and type(logic)=="table" then
+            pcall(function() logic.wasModifierUsed=true end)
+            pcall(logic.EndTargeting,logic)
+        end
+        swingActive=nil
+        swingWhich=which
+        swingBX,swingBY=sx,sy
+    end
+    if which~=nil and swingActive==nil and type(logic)=="table" then
+        local dx,dy=sx-(swingBX or 0),sy-(swingBY or 0)
+        if dx*dx+dy*dy>.0025 then
+            if pcall(logic.BeginTargeting,logic,which) then swingActive=which end
+        end
+    end
+end)
 -- LT / RT held: Start and Select become ours on every key (the game opens
 -- its Start menu for Start whenever its plain key is the game's). Read
 -- from the controller each frame; changed out of combat only.
