@@ -10,7 +10,19 @@ local SIZE=46
 local CROSS={Up={0,1},Down={0,-1},Left={-1,0},Right={1,0},Y={0,1},A={0,-1},X={-1,0},B={1,0}}
 local SHOULDERS={"L3","LB","SE","ST","RB","R3"}
 local LABEL={A="A",B="B",X="X",Y="Y",Up="Up",Down="Down",Left="Left",Right="Right",LB="LB",RB="RB",L3="L3",R3="R3",SE="Select",ST="Start"}
-local BINDICON={TOGGLEAUTORUN="Interface/Icons/Ability_Rogue_Sprint"}
+local BINDICON={TOGGLEAUTORUN="Interface/Icons/Ability_Rogue_Sprint",JUMP="Interface/Icons/Ability_Rogue_Sprint",
+    INTERACTTARGET="Interface/Icons/INV_Misc_Bag_08",INTERACTMOUSEOVER="Interface/Icons/INV_Misc_Bag_08",
+    TARGETNEARESTENEMY="Interface/Icons/Ability_Hunter_MarkedForDeath",TARGETNEARESTFRIEND="Interface/Icons/Spell_Holy_PrayerOfHealing"}
+-- Macros without a picture of their own: one by what they do.
+local MACROICON={
+    {"^/targetenemy","Interface/Icons/Ability_Hunter_MarkedForDeath"},
+    {"^/targetfriend","Interface/Icons/Spell_Holy_PrayerOfHealing"},
+    {"^/target","Interface/Icons/Ability_Hunter_SniperShot"},
+    {"WorldMap","Interface/Icons/INV_Misc_Map_01"},{"QuestLog","Interface/Icons/INV_Misc_Map_01"},
+    {"Profession","Interface/Icons/Trade_Engineering"},
+    {"CycleActionBarPage","Interface/Icons/INV_Misc_Gear_01"},
+    {"InputFunctionBindingButton","Interface/Icons/INV_Misc_GroupNeedMore"},
+}
 local QUESTION="Interface/Icons/INV_Misc_QuestionMark"
 local function number(v) return C.number and C.number(v) or (type(v)=="number" and v or nil) end
 
@@ -111,6 +123,13 @@ local function iconOf(a)
     elseif a.t=="bind" then return BINDICON[a.v] or "Interface/Icons/INV_Misc_Gear_01"
     end
     if a.icon then return a.icon end
+    -- /click on one of the game's buttons: that button's own picture
+    local frame=tostring(a.v or ""):match("^/click%s+([%w_]+)")
+    local f=frame and _G[frame]
+    local t=f and (f.icon or f.Icon)
+    local tex=t and t.GetTexture and t:GetTexture()
+    if tex then return tex end
+    for _,m in ipairs(MACROICON) do if tostring(a.v or ""):find(m[1]) then return m[2] end end
     local item=tostring(a.v or ""):match("item:(%d+)")
     if item then return (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(tonumber(item))) or QUESTION end
     local spell=tostring(a.v or ""):match("^#showtooltip%s+([^\n]+)") or tostring(a.v or ""):match("/cast%s+([^\n;]+)")
@@ -140,8 +159,46 @@ local function cooldown(s,a)
     start,dur=number(start),number(dur)
     if start and dur and dur>1.5 then pcall(s.cd.SetCooldown,s.cd,start,dur) else s.cd:Clear() end
 end
-local function fill(s,a)
+-- What the game's own binding on a key does (for keys we leave alone).
+local function native(combo)
+    if not (combo and GetBindingAction) then return end
+    local action=GetBindingAction(combo,true)
+    if not action or action=="" then return end
+    local slot=tonumber(action:match("^ACTIONBUTTON(%d+)$"))
+    local name=action:match("^CLICK ([^:]+)")
+    local f=name and _G[name]
+    if f then slot=tonumber(f.action or (f.GetAttribute and f:GetAttribute("action"))) end
+    if slot and GetActionTexture then
+        local tex=GetActionTexture(slot)
+        if not tex then return end
+        local kind,id=GetActionInfo(slot)
+        local title=kind=="spell" and ((C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)) or (GetSpellInfo and GetSpellInfo(id)))
+            or kind=="item" and (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id))
+            or kind=="macro" and GetActionText and GetActionText(slot) or ""
+        return {native=true,icon=tex,name=title,slot=slot}
+    end
+    if name then return end
+    local text=GetBindingText and GetBindingText(action,"BINDING_NAME_") or action
+    return {native=true,icon=BINDICON[action] or "Interface/Icons/INV_Misc_Gear_01",name=text}
+end
+local function fill(s,a,combo)
     s.hp:Hide()
+    s.f:SetAlpha(1)
+    if not a then a=native(combo) end
+    if a and a.native then
+        s.icon:SetDesaturated(false)
+        s.icon:SetTexture(a.icon)
+        s.name:SetTextColor(.7,.74,.78)
+        s.name:SetText(a.name or "")
+        if s.text then s.text:SetText(a.name or "") end
+        s.f:SetAlpha(.75)
+        if a.slot and GetActionCooldown then
+            local start,dur=GetActionCooldown(a.slot)
+            start,dur=number(start),number(dur)
+            if start and dur and dur>1.5 then pcall(s.cd.SetCooldown,s.cd,start,dur) else s.cd:Clear() end
+        else s.cd:Clear() end
+        return
+    end
     if not a then
         s.icon:SetTexture(nil); s.icon:SetColorTexture(.12,.14,.17,1)
         s.name:SetText(""); if s.text then s.text:SetText("") end
@@ -200,7 +257,7 @@ function view:update(force)
         -- shoulders show their own bare action while a hold set is up
         local l=(hold~="" and P.KEYS[key] and (key=="LB" or key=="RB")) and "bare" or (hold~="" and "bare" or layer)
         local a=P.resolve(p,key,l,cond,form,hold~="" and hold or nil)
-        fill(s,a)
+        fill(s,a,P.combo(key,l,P.applied.mods))
     end
     local parts={}
     if form~="none" then parts[#parts+1]=form:sub(1,1):upper()..form:sub(2) end
