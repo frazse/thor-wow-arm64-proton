@@ -1120,6 +1120,25 @@ function P.command(rest)
         end
     elseif cmd=="icons" and arg=="targets" then startLog("targets"); P.dumpTargets(); say("Saved to the log: /reload, then send the file")
     elseif cmd=="icons" then startLog("icons"); P.dumpIcons(arg~="" and arg:upper() or nil); say("Saved to the log: /reload, then send WTF/Account/<account>/SavedVariables/ThorCompanion.lua")
+    elseif cmd=="apis" then
+        -- every global function (and C_ namespace function) whose name has
+        -- the word: /thorcompanion pad apis skill (added to the log)
+        if not logLines then startLog("apis") end
+        local word=(arg or ""):lower()
+        local found={}
+        for name,v in pairs(_G) do
+            if type(name)=="string" then
+                if type(v)=="function" and name:lower():find(word,1,true) then found[#found+1]=name
+                elseif type(v)=="table" and name:match("^C_") then
+                    for k,f in pairs(v) do
+                        if type(f)=="function" and (name..k):lower():find(word,1,true) then found[#found+1]=name.."."..k end
+                    end
+                end
+            end
+        end
+        table.sort(found)
+        say(#found.." matching '"..word.."': "..table.concat(found,", "))
+        say("Saved to the log: /reload, then send the file")
     elseif cmd=="debug" then P.debug()
     elseif cmd=="rtctrl" and (arg=="on" or arg=="off") then
         -- RT as the game's emulated Ctrl: RT + key is then a key of its
