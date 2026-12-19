@@ -264,7 +264,28 @@ for _,e in ipairs({"QUEST_LOG_UPDATE","MINIMAP_UPDATE_TRACKING","BAG_UPDATE_DELA
     -- Different client branches may not implement every event.
     pcall(events.RegisterEvent,events,e)
 end
+-- The game's own cast bars, hidden while Home has ours (default), put
+-- back with /thorcompanion castbar game. They are moved onto a hidden
+-- parent (not protected frames, so this is fine in combat too).
+local castHide=CreateFrame("Frame"); castHide:Hide()
+local castParents={}
+function C.syncGameCastbar()
+    local hide=db and db.gameCastbar~="show"
+    for _,name in ipairs({"PlayerCastingBarFrame","CastingBarFrame","PetCastingBarFrame"}) do
+        local f=_G[name]
+        if f and f.SetParent then
+            if hide then
+                if not castParents[name] then castParents[name]=f:GetParent() or UIParent end
+                if f:GetParent()~=castHide then f:SetParent(castHide) end
+            elseif castParents[name] then
+                f:SetParent(castParents[name])
+                castParents[name]=nil
+            end
+        end
+    end
+end
 events:SetScript("OnEvent",function(_,event,name)
+    if event=="PLAYER_ENTERING_WORLD" then C.syncGameCastbar() end
     if event=="ADDON_LOADED" and name==addon then
         ThorCompanionDB=ThorCompanionDB or {enabled=false}
         db=ThorCompanionDB
@@ -352,6 +373,11 @@ SlashCmdList.THORCOMPANION=function(arg)
         if mode=="world" then db.homeMap="world" elseif mode=="native" then db.homeMap=nil end
         if mode then dirty=true; sync() end
         say("Home minimap: "..(db.homeMap=="world" and "world (ThorCompanion's continent map)" or "native (the game's minimap)"))
+    elseif cmd=="castbar" then
+        local mode=(arg or ""):lower():match("^%s*%S+%s+(%S+)")
+        if mode=="game" or mode=="show" then db.gameCastbar="show" elseif mode=="ours" or mode=="hide" then db.gameCastbar=nil end
+        C.syncGameCastbar()
+        say("Game cast bar: "..(db.gameCastbar=="show" and "shown (/thorcompanion castbar ours to hide it)" or "hidden, Home's is used (/thorcompanion castbar game to show it)"))
     elseif cmd=="fog" then
         -- Unexplored areas on the continent map: tinted (on), hidden (off)
         -- or tinted with a colour: /thorcompanion fog .6 .8 1
