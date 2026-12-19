@@ -74,6 +74,20 @@ local function watchMask(m)
     end)
     if ok then watchedMasks[m]=true end
 end
+-- Pin and route addons (HereBeDragons, Polestar, LibDBIcon) ask the
+-- global GetMinimapShape() how far out they may draw: round by default,
+-- so they stop at a circle. While the square mask is on, it answers
+-- "SQUARE"; on undock the earlier function (or none) comes back.
+local shapeSaved,oldShape
+local function squareShape(on)
+    if on and not shapeSaved then
+        shapeSaved,oldShape=true,rawget(_G,"GetMinimapShape")
+        _G.GetMinimapShape=function() return "SQUARE" end
+    elseif not on and shapeSaved then
+        _G.GetMinimapShape=oldShape
+        shapeSaved,oldShape=nil,nil
+    end
+end
 local function setMask(app,asset)
     if not safe(app.map) or not app.map.SetMaskTexture then return false end
     app.applying=true
@@ -103,6 +117,7 @@ local function refreshAppearance()
     end
     if app.dirty then
         app.maskApplied=setMask(app,SQUARE_MASK)
+        squareShape(app.maskApplied)
         app.masked=app.masked or app.maskApplied
         app.dirty=false
     end
@@ -141,6 +156,7 @@ local function restoreDayNight(old)
 end
 local function restoreAppearance(old)
     local app=old.appearance
+    squareShape(false)
     if not app then return true end
     -- Mask restore can be rejected by the client; don't strand the
     -- renderer in the dock because restoration of a cosmetic failed.
