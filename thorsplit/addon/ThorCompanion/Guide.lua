@@ -570,8 +570,11 @@ function guide:refresh()
         tostring(self.lastGuide),tostring(self.focusRevision or 0),self.follow and "" or tostring(tx),
         self.follow and "" or tostring(ty)},":")
     local playerX,playerY=C.playerPosition(playerMap)
+    -- fx/fy/fz: the view the native map should hold, in map id's own
+    -- coordinates, redone on each refresh so it follows the player.
     local tracking={playerMap=playerMap,px=playerX,py=playerY,
-        targetMap=not self.follow and inside(tx,ty) and id or nil,tx=tx,ty=ty}
+        targetMap=not self.follow and inside(tx,ty) and id or nil,tx=tx,ty=ty,
+        map=id,fx=x,fy=y,fz=not self.follow and z or nil}
     if C.syncWorldMap(id,x,y,z,key,"guide",tracking) then
         local provider,kind=C.worldMapProvider()
         local mode=self.follow and "Player" or "Objective"

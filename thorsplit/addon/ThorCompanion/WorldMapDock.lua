@@ -442,6 +442,29 @@ local function guideCamera(tracking)
     mod.ShowNow(u,v,math.max(1,z))
     return mode
 end
+-- Native map: keep the Guide view on the player (and the goal) as the
+-- player moves. A zoom change jumps once; a pan at the same zoom glides.
+-- A finger on the map pauses this for a few seconds.
+local function nativeCamera(t)
+    local f=state.f
+    local x,y=C.number(t.fx),C.number(t.fy)
+    if not (x and y) or C.number(f:GetMapID())~=t.map then return end
+    local sc=f.ScrollContainer
+    local now=C.number(f.GetCanvasScale and f:GetCanvasScale())
+    local scale=now
+    if t.fz and f.GetScaleForMinZoom and f.GetScaleForMaxZoom then
+        local min,max=C.number(f:GetScaleForMinZoom()),C.number(f:GetScaleForMaxZoom())
+        if min and max and min>0 and max>=min then scale=math.min(max,min*t.fz) end
+    end
+    local rezoom=scale and (not now or now<=0 or math.abs(scale/now-1)>.05)
+    if not rezoom and sc and sc.SetPanTarget then
+        sc:SetPanTarget(x/100,y/100)
+    elseif f.InstantPanAndZoom and scale then
+        f:InstantPanAndZoom(scale,x/100,y/100,true)
+    elseif f.PanTo then f:PanTo(x/100,y/100)
+    else return end
+    return t.fz and "Player + goal" or "Following player"
+end
 function C.worldMapCameraMode()
     return state and state.cameraMode
 end
@@ -452,14 +475,18 @@ end
 function C.worldMapCameraTick()
     local request=pendingCamera
     if not request then return end
+    local kind=openMapKind()
     if state~=request.owner or activeSlot~=slots.guide or combat()
-        or not C.nativeWorldMapActive() or C.db.worldMapFollow==false or openMapKind()~="pad" then
+        or not C.nativeWorldMapActive() or C.db.worldMapFollow==false or kind=="stitched" then
         pendingCamera=nil; return
     end
-    -- Let a finger/mouse drag finish before applying a queued camera move.
-    if IsMouseButtonDown and IsMouseButtonDown("LeftButton") then return end
+    -- Let a finger/mouse drag finish before applying a queued camera move,
+    -- and leave a hand-set view alone for a few seconds after it.
+    local t=GetTime and GetTime() or 0
+    if IsMouseButtonDown and IsMouseButtonDown("LeftButton") then state.handUntil=t+4; return end
+    if state.handUntil and t<state.handUntil then return end
     pendingCamera=nil
-    local ok,mode=pcall(guideCamera,request.tracking)
+    local ok,mode=pcall(kind=="pad" and guideCamera or nativeCamera,request.tracking)
     state.cameraMode=ok and mode or nil
     if state.cameraMode then state.cameraKey=request.key end
 end
@@ -549,7 +576,7 @@ function C.syncWorldMap(id,x,y,zoom,key,surface,tracking)
     local active=focus(id,x,y,zoom,key) and C.nativeWorldMapActive()
     if active then
         pcall(guideChrome)
-        if activeSlot==slots.guide and tracking and C.db.worldMapFollow~=false and openMapKind()=="pad" then
+        if activeSlot==slots.guide and tracking and C.db.worldMapFollow~=false and openMapKind()~="stitched" then
             local cameraKey=key..":"..tostring(tracking.playerMap)..":"..
                 tostring(tracking.px and math.floor(tracking.px*4))..":"..
                 tostring(tracking.py and math.floor(tracking.py*4))
@@ -566,6 +593,7 @@ end
 function C.zoomNativeWorldMap(delta)
     if not C.nativeWorldMapActive() then return false end
     if combat() then return true end
+    if state and GetTime then state.handUntil=GetTime()+4 end
     local api=_G.OpenMapAPI
     local kind=openMapKind()
     if kind=="stitched" and api.GetView and api.ShowWorld then
