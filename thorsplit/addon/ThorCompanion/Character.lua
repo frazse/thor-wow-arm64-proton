@@ -1,0 +1,334 @@
+-- Character tab on the second screen: your gear (with upgrades from your
+-- bags), your stats, reputations and skills. Gear is swapped by tapping a
+-- slot and then one of the bag items that fit it (out of combat).
+local _,C=...
+local char={view="gear",offset=0}
+local W,H=576,360
+local ROW=29
+
+local function combat() return InCombatLockdown and InCombatLockdown() end
+local function try(fn,...)
+    local r={pcall(fn,...)}
+    if r[1] then return select(2,unpack(r,1,table.maxn(r))) end
+end
+local function num(v) return C.number(v) end
+local function txt(v,fallback) return C.text(v,fallback) end
+
+---------------------------------------------------------------------------
+-- Gear
+---------------------------------------------------------------------------
+local SLOTS={
+    {1,"Head"},{2,"Neck"},{3,"Shoulder"},{15,"Back"},{5,"Chest"},{4,"Shirt"},{19,"Tabard"},{9,"Wrist"},
+    {10,"Hands"},{6,"Waist"},{7,"Legs"},{8,"Feet"},{11,"Ring"},{12,"Ring"},{13,"Trinket"},{14,"Trinket"},
+    {16,"Main hand"},{17,"Off hand"},{18,"Ranged"},
+}
+local FITS={
+    INVTYPE_HEAD={1},INVTYPE_NECK={2},INVTYPE_SHOULDER={3},INVTYPE_BODY={4},INVTYPE_CHEST={5},INVTYPE_ROBE={5},
+    INVTYPE_WAIST={6},INVTYPE_LEGS={7},INVTYPE_FEET={8},INVTYPE_WRIST={9},INVTYPE_HAND={10},INVTYPE_FINGER={11,12},
+    INVTYPE_TRINKET={13,14},INVTYPE_CLOAK={15},INVTYPE_WEAPON={16,17},INVTYPE_2HWEAPON={16},INVTYPE_WEAPONMAINHAND={16},
+    INVTYPE_WEAPONOFFHAND={17},INVTYPE_SHIELD={17},INVTYPE_HOLDABLE={17},INVTYPE_RANGED={18},INVTYPE_RANGEDRIGHT={18},
+    INVTYPE_THROWN={18},INVTYPE_RELIC={18},INVTYPE_TABARD={19},
+}
+local QUALITY={[0]={.62,.62,.62},{1,1,1},{.12,1,0},{0,.44,.87},{.64,.21,.93},{1,.5,0},{.9,.8,.5},{0,.8,1}}
+local function qcolor(q) return QUALITY[q or 1] or QUALITY[1] end
+
+local function itemInfo(link)
+    if not link then return end
+    local name,_,quality,ilvl,minLevel,_,_,_,equipLoc,icon,_,classID,subclassID
+    if C_Item and C_Item.GetItemInfo then
+        name,_,quality,ilvl,minLevel,_,_,_,equipLoc,icon,_,classID,subclassID=C_Item.GetItemInfo(link)
+    else
+        name,_,quality,ilvl,minLevel,_,_,_,equipLoc,icon,_,classID,subclassID=GetItemInfo(link)
+    end
+    if not name then return end
+    local real=(C_Item and C_Item.GetDetailedItemLevelInfo and C_Item.GetDetailedItemLevelInfo(link))
+        or (GetDetailedItemLevelInfo and GetDetailedItemLevelInfo(link))
+    return {name=name,quality=quality,ilvl=num(real) or num(ilvl) or 0,minLevel=num(minLevel) or 0,
+        equipLoc=equipLoc,icon=icon,classID=classID,subclassID=subclassID,link=link}
+end
+local function equipped(slot)
+    local link=GetInventoryItemLink("player",slot)
+    local o=itemInfo(link)
+    if o then
+        local cur,max=GetInventoryItemDurability(slot)
+        o.durability=(num(cur) and num(max) and max>0) and cur/max or nil
+    end
+    return o
+end
+-- The heaviest armour you wear now: bag items heavier than that aren't
+-- offered as upgrades (you may not be able to wear them).
+local function heaviestArmour()
+    local best=0
+    for _,s in ipairs(SLOTS) do
+        local o=equipped(s[1])
+        if o and o.classID==4 and (o.subclassID or 0)>=1 and o.subclassID<=4 and s[1]~=2 and s[1]~=11 and s[1]~=12 and s[1]~=13 and s[1]~=14 and s[1]~=15 then
+            best=math.max(best,o.subclassID)
+        end
+    end
+    return best
+end
+-- Bag items that fit each slot, best item level first.
+local function bagCandidates()
+    local out={}
+    if not (C_Container and C_Container.GetContainerNumSlots) then return out end
+    local level=UnitLevel("player") or 1
+    local heavy=heaviestArmour()
+    for bag=0,4 do
+        for slot=1,C_Container.GetContainerNumSlots(bag) do
+            local info=C_Container.GetContainerItemInfo(bag,slot)
+            local o=info and itemInfo(info.hyperlink)
+            local fits=o and FITS[o.equipLoc or ""]
+            if fits then
+                o.bag,o.slot=bag,slot
+                o.usable=o.minLevel<=level and not (o.classID==4 and (o.subclassID or 0)>heavy and o.subclassID<=4 and heavy>0)
+                for _,s in ipairs(fits) do
+                    out[s]=out[s] or {}
+                    table.insert(out[s],o)
+                end
+            end
+        end
+    end
+    for _,list in pairs(out) do table.sort(list,function(a,b) return a.ilvl>b.ilvl end) end
+    return out
+end
+
+---------------------------------------------------------------------------
+-- Stats, reputation, skills
+---------------------------------------------------------------------------
+local function pct(v) v=num(v); return v and string.format("%.2f%%",v) or "-" end
+local function int(v) v=num(v); return v and tostring(math.floor(v+.5)) or "-" end
+local function stats()
+    local rows={}
+    local function add(name,value) rows[#rows+1]={name=name,value=value} end
+    local function head(name) rows[#rows+1]={name=name,head=true} end
+    head("Attributes")
+    for i,name in ipairs({"Strength","Agility","Stamina","Intellect","Spirit"}) do
+        local _,eff=try(UnitStat,"player",i); add(name,int(eff))
+    end
+    head("Defence")
+    add("Health",int(UnitHealthMax("player")))
+    local _,armor=try(UnitArmor,"player"); add("Armor",int(armor))
+    if GetDodgeChance then add("Dodge",pct(try(GetDodgeChance))) end
+    if GetParryChance then add("Parry",pct(try(GetParryChance))) end
+    if GetBlockChance then add("Block",pct(try(GetBlockChance))) end
+    head("Melee and ranged")
+    local base,pos,neg=try(UnitAttackPower,"player"); add("Attack power",int((num(base) or 0)+(num(pos) or 0)+(num(neg) or 0)))
+    local rb,rp,rn=try(UnitRangedAttackPower,"player"); add("Ranged attack power",int((num(rb) or 0)+(num(rp) or 0)+(num(rn) or 0)))
+    if GetCritChance then add("Crit",pct(try(GetCritChance))) end
+    if GetRangedCritChance then add("Ranged crit",pct(try(GetRangedCritChance))) end
+    if GetHitModifier then add("Hit",pct(try(GetHitModifier))) end
+    head("Spells")
+    local pm=UnitPowerMax("player",0); if num(pm) and pm>0 then add("Mana",int(pm)) end
+    if GetSpellBonusDamage then
+        local best=0
+        for school=2,7 do best=math.max(best,num(try(GetSpellBonusDamage,school)) or 0) end
+        add("Spell power",int(best))
+    end
+    if GetSpellBonusHealing then add("Healing",int(try(GetSpellBonusHealing))) end
+    if GetSpellCritChance then add("Spell crit",pct(try(GetSpellCritChance,2))) end
+    if GetManaRegen then
+        local _,casting=try(GetManaRegen)
+        local base=try(GetManaRegen)
+        add("Mana regen (5 s)",num(base) and string.format("%d / %d casting",(base or 0)*5,(num(casting) or 0)*5) or "-")
+    end
+    head("Resistances")
+    for i,name in ipairs({"Fire","Nature","Frost","Shadow","Arcane"}) do
+        local _,total=try(UnitResistance,"player",i+1); add(name,int(total))
+    end
+    return rows
+end
+local STANDING={"Hated","Hostile","Unfriendly","Neutral","Friendly","Honored","Revered","Exalted"}
+local STANDCOLOR={{.8,.13,.13},{.8,.25,0},{.75,.27,0},{.9,.7,0},{0,.6,.1},{0,.6,.1},{0,.6,.1},{0,.6,.1}}
+local function reputations()
+    local rows={}
+    local n=try(GetNumFactions) or 0
+    for i=1,n do
+        local name,_,standing,low,high,value,_,_,isHeader,_,hasRep=try(GetFactionInfo,i)
+        if name then
+            if isHeader and not hasRep then rows[#rows+1]={name=txt(name),head=true}
+            else
+                local lo,hi,v=num(low) or 0,num(high) or 1,num(value) or 0
+                rows[#rows+1]={name=txt(name),value=(STANDING[standing] or "")..string.format("  %d / %d",v-lo,hi-lo),
+                    bar=(hi>lo) and (v-lo)/(hi-lo) or 1,color=STANDCOLOR[standing]}
+            end
+        end
+    end
+    return rows
+end
+local function skills()
+    local rows={}
+    local n=try(GetNumSkillLines) or 0
+    for i=1,n do
+        local name,isHeader,_,rank,_,_,max=try(GetSkillLineInfo,i)
+        if name then
+            if isHeader then rows[#rows+1]={name=txt(name),head=true}
+            else
+                local r,m=num(rank) or 0,num(max) or 0
+                rows[#rows+1]={name=txt(name),value=m>0 and string.format("%d / %d",r,m) or tostring(r),bar=m>0 and r/m or nil,color={.27,.53,.8}}
+            end
+        end
+    end
+    return rows
+end
+
+---------------------------------------------------------------------------
+-- UI
+---------------------------------------------------------------------------
+local function notice(msg) char.msg=msg; char.msgUntil=GetTime()+4 end
+
+local function rowFrame(parent,w)
+    local r=CreateFrame("Button",nil,parent)
+    r:SetSize(w,ROW-2)
+    r.bg=C.fill(r,.08,.1,.12,1)
+    r.icon=r:CreateTexture(nil,"ARTWORK"); r.icon:SetSize(24,24); r.icon:SetPoint("LEFT",3,0)
+    r.icon:SetTexCoord(.08,.92,.08,.92)
+    r.name=C.label(r,14); r.name:SetPoint("LEFT",32,0); r.name:SetWidth(w-110); r.name:SetWordWrap(false)
+    r.value=C.label(r,14,{.75,.8,.84}); r.value:SetPoint("RIGHT",-6,0); r.value:SetJustifyH("RIGHT")
+    r.bar=r:CreateTexture(nil,"BORDER"); r.bar:SetPoint("BOTTOMLEFT",0,0); r.bar:SetHeight(3)
+    r.up=C.label(r,15,{.2,1,.3}); r.up:SetPoint("RIGHT",r.value,"LEFT",-6,0)
+    return r
+end
+
+function char:build(frame)
+    self.tabs={}
+    local names={{"gear","Gear"},{"stats","Stats"},{"rep","Reputation"},{"skills","Skills"}}
+    for i,v in ipairs(names) do
+        local b,bg,l=C.button(frame,v[2],139,30,function()
+            self.view=v[1]; self.offset=0; self.pick=nil; C.refresh()
+        end)
+        b:SetPoint("TOPLEFT",(i-1)*145,0)
+        l:SetFont(STANDARD_TEXT_FONT,15,"")
+        self.tabs[v[1]]={bg=bg}
+    end
+    -- two columns of rows (gear) or one list (the rest)
+    self.rows={}
+    local colW=283
+    for i=1,20 do
+        local col=(i-1)>=10 and 1 or 0
+        local r=rowFrame(frame,colW)
+        r:SetPoint("TOPLEFT",col*(colW+10),-38-((i-1)%10)*ROW)
+        local index=i
+        r:SetScript("OnClick",function() self:tapRow(index) end)
+        self.rows[i]=r
+    end
+    -- list paging
+    self.upBtn=C.button(frame,"▲",60,28,function() self.offset=math.max(0,self.offset-18); C.refresh() end)
+    self.upBtn:SetPoint("BOTTOMLEFT",0,0)
+    self.downBtn=C.button(frame,"▼",60,28,function() self.offset=self.offset+18; C.refresh() end)
+    self.downBtn:SetPoint("BOTTOMLEFT",66,0)
+    self.back=C.button(frame,"Back to gear",140,28,function() self.pick=nil; C.refresh() end)
+    self.back:SetPoint("BOTTOMRIGHT",0,0)
+    self.status=C.label(frame,14,{.75,.8,.84})
+    self.status:SetPoint("BOTTOMLEFT",140,8); self.status:SetWidth(280)
+end
+
+function char:tapRow(i)
+    local item=self.items and self.items[i]
+    if not item then return end
+    if self.view~="gear" then return end
+    if not self.pick then
+        if item.slot then self.pick=item.slot; self.offset=0; C.refresh() end
+        return
+    end
+    -- picking: equip this bag item into the slot
+    if item.equipFrom then
+        if combat() then return notice("Leave combat to change gear.") end
+        if CursorHasItem and CursorHasItem() then return notice("Finish the cursor action first.") end
+        local o=item.equipFrom
+        local equip=(C_Item and C_Item.EquipItemByName) or EquipItemByName
+        local ok=equip and pcall(equip,o.link,self.pick)
+        notice(ok and ("Equipped "..o.name) or "Couldn't equip that.")
+        self.pick=nil
+        C.refresh()
+    end
+end
+
+function char:gearItems()
+    local cands=bagCandidates()
+    local items={}
+    if self.pick then
+        -- the bag items that fit the picked slot
+        local cur=equipped(self.pick)
+        for _,o in ipairs(cands[self.pick] or {}) do
+            items[#items+1]={icon=o.icon,name=o.name,quality=o.quality,
+                value="ilvl "..o.ilvl..(o.usable and "" or "  (can't use?)"),
+                up=(o.usable and (not cur or o.ilvl>cur.ilvl)) and "▲" or nil,equipFrom=o}
+        end
+        if #items==0 then items[1]={name="No bag items fit this slot.",value=""} end
+        return items
+    end
+    for _,s in ipairs(SLOTS) do
+        local o=equipped(s[1])
+        local better
+        for _,c in ipairs(cands[s[1]] or {}) do
+            if c.usable and (not o or c.ilvl>o.ilvl) then better=c break end
+        end
+        local value=o and ("ilvl "..o.ilvl) or ""
+        if o and o.durability and o.durability<1 then value=string.format("%d%%  ",o.durability*100)..value end
+        items[#items+1]={slot=s[1],icon=o and o.icon or nil,name=o and o.name or (s[2].." (empty)"),
+            quality=o and o.quality or nil,empty=not o,value=value,up=better and "▲" or nil,
+            low=o and o.durability and o.durability<.25}
+    end
+    return items
+end
+
+function char:refresh()
+    for id,t in pairs(self.tabs) do
+        local on=self.view==id
+        t.bg:SetColorTexture(on and .23 or .105,on and .29 or .13,on and .33 or .16,1)
+    end
+    local gear=self.view=="gear"
+    local items
+    if gear then items=self:gearItems()
+    elseif self.view=="stats" then items=stats()
+    elseif self.view=="rep" then items=reputations()
+    else items=skills() end
+    -- gear: two columns of ten; lists: two columns, paged
+    local per=gear and 20 or 18
+    if not gear or self.pick then
+        self.offset=math.max(0,math.min(self.offset,math.max(0,#items-per)))
+    else self.offset=0 end
+    self.items={}
+    for i,r in ipairs(self.rows) do
+        local it=(not gear or self.pick) and (i<=per and items[self.offset+i]) or (gear and items[i])
+        if i>per then it=nil end
+        self.items[i]=it
+        if it then
+            r:Show()
+            r.icon:SetTexture(it.icon)
+            r.icon:SetShown(it.icon~=nil)
+            r.name:ClearAllPoints()
+            r.name:SetPoint("LEFT",it.icon and 32 or 8,0)
+            r.name:SetText(it.name or "")
+            if it.head then
+                r.name:SetTextColor(1,.82,0)
+                r.bg:SetColorTexture(.04,.05,.06,1)
+            else
+                local c=it.quality and qcolor(it.quality) or (it.empty and {.45,.5,.55}) or {.89,.93,.96}
+                r.name:SetTextColor(c[1],c[2],c[3])
+                r.bg:SetColorTexture(it.low and .25 or .08,it.low and .08 or .1,it.low and .08 or .12,1)
+            end
+            r.value:SetText(it.value or "")
+            r.up:SetText(it.up or "")
+            if it.bar then
+                local c=it.color or {.3,.6,.9}
+                r.bar:SetColorTexture(c[1],c[2],c[3],.9)
+                r.bar:SetWidth(math.max(1,(r:GetWidth())*math.max(0,math.min(1,it.bar))))
+                r.bar:Show()
+            else r.bar:Hide() end
+        else r:Hide() end
+    end
+    local paged=not gear or self.pick
+    self.upBtn:SetShown(paged and self.offset>0)
+    self.downBtn:SetShown(paged and self.offset+per<#items)
+    self.back:SetShown(gear and self.pick~=nil)
+    local msg=(self.msg and GetTime()<(self.msgUntil or 0)) and self.msg or nil
+    if gear and self.pick and not msg then
+        for _,s in ipairs(SLOTS) do if s[1]==self.pick then msg="Pick an item for "..s[2]..(combat() and " (after combat)" or "") end end
+    elseif gear and not msg then
+        msg="Tap a slot to swap it.  ▲ = better item in your bags"
+    end
+    self.status:SetText(msg or "")
+end
+
+C.register("character","Character",char)
