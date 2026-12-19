@@ -568,8 +568,8 @@ function home:build(frame)
     self.map.maxZoom=24
     -- Separate button covers the map: a tap opens the full view; no duplicate
     -- live Minimap frame or mouse/secure manipulation.
-    -- The continent map as the minimap (default; mapsource native: the
-    -- game's own minimap, docked).
+    -- The continent map as the minimap: only with /thorcompanion homemap
+    -- world. Default: the game's own minimap, docked.
     if C.newWorldCanvas then
         self.world=C.newWorldCanvas(mapBox,258,145)
         self.world.compact=true
@@ -691,7 +691,7 @@ function home:refresh()
     self.objective:SetText(t)
     local id=C.playerMap()
     local x,y=C.playerPosition(id)
-    local cid=self.world and C.db.guideMap~="native" and C.continentOf(id)
+    local cid=self.world and C.db.homeMap=="world" and C.continentOf(id)
     if cid then
         local w=self.world
         if not self.worldOn then

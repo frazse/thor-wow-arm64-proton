@@ -330,7 +330,11 @@ local function fitRectangle()
     if not safe(m) or not childOf(m,state.f) then return end
     local ms,hs=C.number(m:GetEffectiveScale()),C.number(holder:GetEffectiveScale())
     if not ms or not hs or ms<=0 or hs<=0 then return end
-    local w,h=holder:GetWidth()*hs/ms,holder:GetHeight()*hs/ms
+    -- The renderer draws terrain inside a circle that fits its own frame.
+    -- A square as wide as the box's diagonal puts that circle round the
+    -- whole box; the holder clips what lies outside the box.
+    local side=math.sqrt(holder:GetWidth()^2+holder:GetHeight()^2)*hs/ms
+    local w,h=side,side
     local mw,mh=C.number(m:GetWidth()),C.number(m:GetHeight())
     if not mw or not mh or mw<=0 or mh<=0 then return end
     local point,relative,rp,x,y=m:GetPoint()
@@ -455,8 +459,8 @@ function C.syncMinimapDock(enabled)
     if not holder then return end
     -- The OpenMap MiniMap mode is gone; a saved choice becomes native.
     if C.db and C.db.minimapMode=="openmap" then C.db.minimapMode="native" end
-    -- With the continent map (mapsource world) Home uses that instead.
-    local on=enabled and C.db and nativeMode(C.db.minimapMode) and C.db.guideMap=="native"
+    -- With /thorcompanion homemap world Home uses the continent map instead.
+    local on=enabled and C.db and nativeMode(C.db.minimapMode) and C.db.homeMap~="world"
     if not on then restore(); return end
     if state and state.fade then maintainDockVisibility() end
     if combat() then return end

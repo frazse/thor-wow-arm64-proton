@@ -343,6 +343,11 @@ SlashCmdList.THORCOMPANION=function(arg)
         local mode=(arg or ""):lower():match("^%s*%S+%s+(%S+)")
         if mode=="world" or mode=="native" then db.guideMap=mode; dirty=true; sync() end
         say("Map source: "..(db.guideMap=="native" and "native (the game's world map)" or "world (ThorCompanion's continent map)"))
+    elseif cmd=="homemap" then
+        local mode=(arg or ""):lower():match("^%s*%S+%s+(%S+)")
+        if mode=="world" then db.homeMap="world" elseif mode=="native" then db.homeMap=nil end
+        if mode then dirty=true; sync() end
+        say("Home minimap: "..(db.homeMap=="world" and "world (ThorCompanion's continent map)" or "native (the game's minimap)"))
     elseif cmd=="fog" then
         -- Unexplored areas on the continent map: tinted (on), hidden (off)
         -- or tinted with a colour: /thorcompanion fog .6 .8 1
@@ -370,6 +375,6 @@ SlashCmdList.THORCOMPANION=function(arg)
         db.enabled=true; dirty=true; sync()
         db.page=cmd
         if root then selectPage(cmd) end
-    else say("on | off | home | map | guide | quests | bags | character | cfreset compact/cross | mapsource world/native | fog on/off/r g b | minimap native/plain/fit/custom/status | worldmap native/custom/status/debug | combat on/off/status") end
+    else say("on | off | home | map | guide | quests | bags | character | cfreset compact/cross | mapsource world/native | homemap native/world | fog on/off/r g b | minimap native/plain/fit/custom/status | worldmap native/custom/status/debug | combat on/off/status") end
 end
 
