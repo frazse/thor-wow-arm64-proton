@@ -133,7 +133,7 @@ local function allAreas(id,d,seen)
 end
 -- Unexplored areas: drawn with this tint, or hidden ("off").
 -- /thorcompanion fog on|off|<r> <g> <b>
-local FOG={.62,.78,1}
+local FOG={.5,.5,.5}
 local function fogColor()
     local f=C.db and C.db.fog
     if f=="off" then return end
@@ -222,16 +222,25 @@ function canvas:spans(z)
     local sx=100/z
     return sx,(lw/z*self.h/self.w)/lh*100
 end
+-- The part of the continent the view may show: the zones' rectangles
+-- (plus a small margin), so the continent picture's parchment frame stays
+-- out of sight. The whole continent when it has no zones.
+function canvas:area()
+    return self.box or {x0=0,x1=100,y0=0,y1=100}
+end
 function canvas:zoomRange()
+    local b=self:area()
     local lw,lh=self:dims()
-    return math.min(1,lw*self.h/(self.w*lh)),ZOOM_MAX
+    local bw,bh=(b.x1-b.x0)/100*lw,(b.y1-b.y0)/100*lh
+    return math.min(lw/bw,lw*self.h/(self.w*bh)),ZOOM_MAX
 end
 function canvas:clampView(x,y,z)
     local lo,hi=self:zoomRange()
     z=clamp(z,lo,hi)
     local sx,sy=self:spans(z)
-    x=sx>=100 and 50 or clamp(x,sx/2,100-sx/2)
-    y=sy>=100 and 50 or clamp(y,sy/2,100-sy/2)
+    local b=self:area()
+    x=sx>=b.x1-b.x0 and (b.x0+b.x1)/2 or clamp(x,b.x0+sx/2,b.x1-sx/2)
+    y=sy>=b.y1-b.y0 and (b.y0+b.y1)/2 or clamp(y,b.y0+sy/2,b.y1-sy/2)
     return x,y,z
 end
 function canvas:bounds()
@@ -301,6 +310,17 @@ function canvas:setMap(cid)
         end
         -- Big zones first; cities and other small maps above them.
         table.sort(self.zones,function(a,b) return a.area>b.area end)
+        local box
+        for _,z in ipairs(self.zones) do
+            box=box or {x0=z.x0,x1=z.x1,y0=z.y0,y1=z.y1}
+            box.x0,box.x1=math.min(box.x0,z.x0),math.max(box.x1,z.x1)
+            box.y0,box.y1=math.min(box.y0,z.y0),math.max(box.y1,z.y1)
+        end
+        if box then
+            box.x0,box.x1=math.max(0,box.x0-2),math.min(100,box.x1+2)
+            box.y0,box.y1=math.max(0,box.y0-2),math.min(100,box.y1+2)
+        end
+        self.box=box
         self.snap=true
     end
     for _,zone in ipairs(self.zones) do
@@ -460,7 +480,9 @@ function canvas:draw()
             local city=zone.area<CITY_AREA
             -- Layers, low to high: zone base art (neighbours -8, the named
             -- zone -7; cities 0), then explored art (-4/-3; cities 2/3).
-            local zb=zone.base
+            -- Zones with the full area table need no base art: its parchment
+            -- frame would only cover neighbours. Others keep it for fog.
+            local zb=not (zone.areas and fogColor()) and zone.base
             if zb then
                 local baseSub=city and 0 or zone==named and -7 or -8
                 for j=0,zb.rows-1 do
