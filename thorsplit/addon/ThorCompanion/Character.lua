@@ -59,24 +59,44 @@ end
 -- paints what you lack (armour / weapon type, level, class) red. Returns
 -- usable, and whether its type line (sub) is the red one.
 local function isRed(c) return type(c)=="table" and (c.r or 0)>.9 and (c.g or 1)<.3 and (c.b or 1)<.3 end
+-- The lines of a bag item's tooltip with their colours: read from a
+-- hidden tooltip of our own (the game's tooltip data doesn't always carry
+-- the colours).
+local scan
+local function tipLines(bag,slot)
+    if not scan then
+        scan=CreateFrame("GameTooltip","ThorCompanionScanTip",UIParent,"GameTooltipTemplate")
+        scan:SetOwner(UIParent,"ANCHOR_NONE")
+    end
+    scan:ClearLines()
+    scan:SetOwner(UIParent,"ANCHOR_NONE")
+    local ok=pcall(scan.SetBagItem,scan,bag,slot)
+    if not ok then return end
+    local out={}
+    for i=2,scan:NumLines() do
+        for _,side in ipairs({"Left","Right"}) do
+            local fs=_G["ThorCompanionScanTipText"..side..i]
+            if fs and fs:IsShown() then
+                local text=C.text(fs:GetText())
+                local r,g,b=fs:GetTextColor()
+                out[#out+1]={text=text,c={r=r,g=g,b=b}}
+            end
+        end
+    end
+    scan:Hide()
+    return out
+end
 function C.bagItemUsable(bag,slot,sub)
-    local api=C_TooltipInfo and C_TooltipInfo.GetBagItem
-    if not api then return nil end
-    local ok,data=pcall(api,bag,slot)
-    if not (ok and data and data.lines) then return nil end
+    local lines=tipLines(bag,slot)
+    if not lines then return nil end
     local usable,typeRed,levelRed=true,false,false
     local want=sub and sub:lower() or nil
-    local function check(text,col)
-        if text=="" or not isRed(col) then return end
-        usable=false
-        local t=text:lower()
-        if want and (t==want or t:find(want,1,true) or want:find(t,1,true)) then typeRed=true end
-        if t:find("%d") then levelRed=true end
-    end
-    for i,line in ipairs(data.lines) do
-        if i>1 then
-            check(C.text(line.leftText),line.leftColor)
-            check(C.text(line.rightText),line.rightColor)
+    for _,l in ipairs(lines) do
+        if l.text~="" and isRed(l.c) then
+            usable=false
+            local t=l.text:lower()
+            if want and (t==want or t:find(want,1,true) or want:find(t,1,true)) then typeRed=true end
+            if t:find("%d") then levelRed=true end
         end
     end
     -- (red but not on a line naming the type: the type unless it's a level
