@@ -559,9 +559,23 @@ function home:build(frame)
     self.dockButton,_,self.dockLabel=C.button(frame,"Dock CF",110,27,toggleDock)
     self.dockButton:SetPoint("TOPRIGHT",frame,"TOPRIGHT",0,-236)
     self.cast=bar(frame,0,-236,458,27)
+    -- The current Polestar step in the Guide tab's style: gold step title,
+    -- then goal rows from the current one on (current row highlighted,
+    -- finished ones dimmed), as many as fit.
     local objective=box(frame,0,-272,305,106)
-    self.objective=label(objective,9,-7,287,17)
-    if self.objective.SetMaxLines then self.objective:SetMaxLines(5) end
+    self.objectiveBox=objective
+    self.objective=label(objective,9,-6,287,17)
+    self.objective:SetTextColor(.9,.8,.55)
+    if self.objective.SetMaxLines then self.objective:SetMaxLines(1) end
+    self.goalRows={}
+    for i=1,4 do
+        local row=CreateFrame("Frame",nil,objective)
+        local bg=C.fill(row,.095,.105,.12)
+        local text=label(row,6,-4,275,14)
+        if text.SetMaxLines then text:SetMaxLines(2) end
+        row:Hide()
+        self.goalRows[i]={row,text,bg}
+    end
     local mapBox=box(frame,312,-272,264,151)
     self.map=C.newMap(mapBox,258,145)
     self.map.compact=true
@@ -665,6 +679,49 @@ function home:followWorld(dt)
     w:live(self.worldElapsed)
     self.worldElapsed=0
 end
+-- Goal text without links or inline icons (as in the Guide tab).
+local function plain(s)
+    return (C.text(s):gsub("|H.-|h(.-)|h","%1"):gsub("|T.-|t",""):gsub("|A.-|a",""))
+end
+function home:goalList(view)
+    local goals={}
+    local started=false
+    for _,goal in ipairs(view and view.goals or {}) do
+        if not goal.folded and goal.status~="na" then
+            if goal.index==view.current then started=true end
+            if started then goals[#goals+1]=goal end
+        end
+    end
+    -- No current goal marked: show the step's goals from the top.
+    if #goals==0 and view then
+        for _,goal in ipairs(view.goals or {}) do
+            if not goal.folded and goal.status~="na" then goals[#goals+1]=goal end
+        end
+    end
+    local top,bottom=28,self.objectiveBox:GetHeight()-4
+    for i,r in ipairs(self.goalRows) do
+        local goal=goals[i]
+        local shown=false
+        if goal then
+            local current=goal.index==view.current
+            -- ASCII prefixes also work with the client's limited game font.
+            local prefix=goal.status=="done" and "[Done] " or current and "> " or "- "
+            r[2]:SetText(prefix..plain(goal.text or goal.t)..(goal.countText and ("  "..C.text(goal.countText)) or ""))
+            r[2]:SetTextColor(goal.status=="done" and .55 or .92,goal.status=="done" and .8 or .94,.82)
+            r[3]:SetColorTexture(current and .15 or .095,current and .22 or .105,current and .26 or .12,1)
+            local measured=r[2].GetStringHeight and r[2]:GetStringHeight()
+            local rh=(measured and measured>0 and measured or 16)+8
+            if top+rh<=bottom or i==1 then
+                r[1]:ClearAllPoints()
+                r[1]:SetPoint("TOPLEFT",self.objectiveBox,"TOPLEFT",4,-top)
+                r[1]:SetSize(self.objectiveBox:GetWidth()-8,math.min(rh,bottom-top))
+                top=top+rh+3
+                shown=true
+            end
+        end
+        r[1]:SetShown(shown)
+    end
+end
 function home:refresh()
     local pd,row=cf()
     local configured=C.db and C.db.dockCF
@@ -675,20 +732,15 @@ function home:refresh()
     local p=_G.Polestar
     local e=p and p.Engine
     local t="No active Polestar guide"
+    local view
     if C.guideReady and C.guideReady() and e then
         local g=call(e.GetGuide)
         local idx=call(e.GetStepIndex)
-        local view=idx and call(e.GetStepView,idx,true)
-        if view then
-            t=C.text(view.title,g and C.text(g.title) or "Guide")
-            for _,goal in ipairs(view.goals or {}) do
-                if not goal.folded and goal.index==view.current then
-                    t=t.."\n"..C.text(goal.text or goal.t).." "..C.text(goal.countText); break
-                end
-            end
-        end
+        view=idx and call(e.GetStepView,idx,true)
+        if view then t=C.text(view.title,g and C.text(g.title) or "Guide") end
     end
-    self.objective:SetText(t)
+    self.objective:SetText(plain(t))
+    self:goalList(view)
     local id=C.playerMap()
     local x,y=C.playerPosition(id)
     local cid=self.world and C.db.homeMap=="world" and C.continentOf(id)
