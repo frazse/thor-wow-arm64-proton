@@ -454,6 +454,7 @@ local function watchHolder(f)
     end
 end
 function C.syncControllerDock(enabled)
+    if C.pad and C.pad.applied then enabled=false end
     if not home.dock then return end
     local pd,row,rule=cf()
     local on=enabled and C.db and C.db.dockCF
@@ -525,6 +526,7 @@ function home:build(frame)
     self.dock=box(frame,0,-33,576,151)
     self.dockText=label(self.dock,12,-51,552,18)
     self.extraRow=box(frame,0,-187,576,46)
+    if C.newPadView then self.padView=C.newPadView(self.dock,self.extraRow) end
     self.extras={}
     for i,entry in ipairs(extraKeys) do
         local slot=CreateFrame("Frame",nil,self.extraRow)
@@ -637,6 +639,7 @@ function home:build(frame)
     b.questText:SetPoint("RIGHT",-6,0); b.questText:SetWidth(198); b.questText:SetJustifyH("RIGHT")
 end
 function home:live(dt)
+    if self.padOn then self.padView:update(false) end
     local h,m=call(UnitHealth,"player"),call(UnitHealthMax,"player")
     updateBar(self.health,h,m,"Health",healthColor())
     local power,token=call(UnitPowerType,"player")
@@ -725,11 +728,17 @@ function home:goalList(view)
     end
 end
 function home:refresh()
+    -- Our controller bar, when it runs, in place of ControllerForever's
+    local ours=self.padView and C.pad and C.pad.applied and true or false
+    if self.padView then
+        if self.padOn~=ours then self.padOn=ours; self.padView:SetShown(ours) end
+        if ours then self.padView:update(true) end
+    end
     local pd,row=cf()
     local configured=C.db and C.db.dockCF
     self.dockLabel:SetText(configured and "Undock CF" or "Dock CF")
-    self.dockButton:SetShown(pd~=nil and row~=nil)
-    self.dockText:SetShown(not home.attached)
+    self.dockButton:SetShown(pd~=nil and row~=nil and not ours)
+    self.dockText:SetShown(not home.attached and not ours)
     self.dockText:SetText(not pd and "ControllerForever not loaded" or configured and "Waiting for ControllerForever compact crosses" or "Dock ControllerForever's compact bar here")
     local p=_G.Polestar
     local e=p and p.Engine

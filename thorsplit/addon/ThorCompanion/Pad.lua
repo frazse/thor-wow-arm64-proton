@@ -1,0 +1,538 @@
+-- ThorCompanion's controller bar: actions on the controller's buttons that
+-- change with the layer (LT / RT held), the form or stance, and the target
+-- (a hostile or a friendly one), plus hold-LB / hold-RB / LB+RB sets.
+--
+-- Profile (one per character, all kept account-wide by GUID):
+--   sets[set][key][layer] = action
+--     set:   "base", "form:<form>", "hostile", "hostile:<form>",
+--            "friendly", "holdlb", "holdrb", "lbrb"
+--     key:   A B X Y Up Down Left Right LB RB L3 R3 SE ST
+--     layer: bare lt rt ltrt   (hold sets use bare only)
+--   action = {t="spell"|"item"|"macro"|"bind"|"clear", v=value, name=, icon=}
+--     bind: a game binding command (TOGGLEAUTORUN ...)
+--     clear: nothing here, and no fallback to a lower set
+--   hostileMode = "target" (hostile target), "combat" (in combat) or "off"
+--
+-- A key with nothing in the current sets is not bound by us at all: the
+-- game's own binding (its controller bars, Jump, Interact...) stays.
+--
+-- Secure side: one SecureActionButton per key and layer, bound by a secure
+-- header. A state driver gives the header the current condition and form;
+-- the header's own code picks the first set with an action for each button
+-- and sets or clears its override binding, in combat too. Holding LB / RB
+-- (our own buttons when a hold set has actions) switches to the hold sets
+-- the same way; LB / RB's own action runs on release if nothing else was
+-- pressed while held.
+local _, C = ...
+local P={}
+C.pad=P
+
+P.KEYS={A="PAD1",B="PAD2",X="PAD3",Y="PAD4",Up="PADDUP",Down="PADDDOWN",Left="PADDLEFT",Right="PADDRIGHT",
+    LB="PADLSHOULDER",RB="PADRSHOULDER",L3="PADLSTICK",R3="PADRSTICK",SE="PADBACK",ST="PADFORWARD"}
+P.ORDER={"Up","Down","Left","Right","A","B","X","Y","LB","RB","L3","R3","SE","ST"}
+P.LAYERS={"bare","lt","rt","ltrt"}
+P.HOLD={["lb|"]="holdlb",["rb|"]="holdrb",["lbrb|"]="lbrb"}
+
+local function combat() return InCombatLockdown and InCombatLockdown() end
+local function say(t) if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff7fd4f5ThorCompanion|r "..t) end end
+local function copy(t)
+    if type(t)~="table" then return t end
+    local o={}
+    for k,v in pairs(t) do o[k]=copy(v) end
+    return o
+end
+P.copy=copy
+
+---------------------------------------------------------------------------
+-- Storage
+---------------------------------------------------------------------------
+local function account()
+    ThorCompanionAccountDB=ThorCompanionAccountDB or {}
+    local a=ThorCompanionAccountDB
+    a.pad=a.pad or {chars={}}
+    a.pad.chars=a.pad.chars or {}
+    return a.pad
+end
+function P.newProfile() return {version=1,sets={},hostileMode="target"} end
+local function guid() return UnitGUID and UnitGUID("player") end
+-- This character's profile; a new character starts from the default.
+function P.profile()
+    local a=account()
+    local id=guid()
+    if not id then return P.newProfile() end
+    local p=a.chars[id]
+    if not p then
+        p=a.default and copy(a.default.profile) or P.newProfile()
+        p.fromDefault=a.default and a.default.from or nil
+        a.chars[id]=p
+    end
+    p.sets=p.sets or {}
+    p.name=UnitName and UnitName("player") or p.name
+    local _,class=UnitClass and UnitClass("player")
+    p.class=class or p.class
+    return p
+end
+function P.get(p,set,key,layer)
+    local s=p.sets[set]
+    local k=s and s[key]
+    return k and k[layer]
+end
+function P.put(p,set,key,layer,action)
+    p.sets[set]=p.sets[set] or {}
+    p.sets[set][key]=p.sets[set][key] or {}
+    p.sets[set][key][layer]=action
+end
+
+---------------------------------------------------------------------------
+-- Forms and stances: index -> key ("bear", "cat", "battle"...)
+---------------------------------------------------------------------------
+local function formKey(name)
+    name=tostring(name or ""):lower():gsub("^dire ",""):gsub(" form$",""):gsub(" stance$",""):gsub(" presence$","")
+    return name~="" and name or nil
+end
+function P.forms()
+    local out={}
+    local n=GetNumShapeshiftForms and GetNumShapeshiftForms() or 0
+    for i=1,n do
+        local _,_,_,spell=GetShapeshiftFormInfo(i)
+        local name=spell and (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(spell) or (GetSpellInfo and GetSpellInfo(spell)))
+        out[i]=formKey(name) or ("form"..i)
+    end
+    return out
+end
+function P.currentForm()
+    local i=GetShapeshiftForm and GetShapeshiftForm() or 0
+    return i>0 and P.forms()[i] or "none"
+end
+
+---------------------------------------------------------------------------
+-- Which sets are tried, in order, for a condition, form and hold
+---------------------------------------------------------------------------
+-- cond: "F" friendly target, "H" hostile target / in combat, "N" neither
+function P.order(cond,form,hold)
+    local list={}
+    if hold and P.HOLD[hold] then list[#list+1]=P.HOLD[hold] end
+    if cond=="F" then list[#list+1]="friendly" end
+    if cond=="H" then
+        if form~="none" then list[#list+1]="hostile:"..form end
+        list[#list+1]="hostile"
+    end
+    if form~="none" then list[#list+1]="form:"..form end
+    list[#list+1]="base"
+    return list
+end
+-- The action a key and layer has right now (display, and tests).
+function P.resolve(p,key,layer,cond,form,hold)
+    for _,set in ipairs(P.order(cond,form,hold)) do
+        local a=P.get(p,set,key,layer)
+        if a then
+            if a.t=="clear" then return nil,set end
+            return a,set
+        end
+    end
+end
+-- The current condition as the state driver sees it.
+function P.condition(p)
+    if UnitExists and UnitExists("target") then
+        if UnitCanAssist and UnitCanAssist("player","target") then return "F" end
+        if p.hostileMode=="target" and UnitCanAttack and UnitCanAttack("player","target") and not UnitIsDead("target") then return "H" end
+    end
+    if p.hostileMode=="combat" and combat() then return "H" end
+    return "N"
+end
+
+---------------------------------------------------------------------------
+-- Layers -> binding keys (LT / RT act as the modifiers the game's
+-- GamePadEmulate* settings give them)
+---------------------------------------------------------------------------
+local MODRANK={ALT=1,CTRL=2,SHIFT=3}
+function P.triggerMods()
+    local m={}
+    local cvar=C_CVar and C_CVar.GetCVar or GetCVar
+    for mod,name in pairs({SHIFT="GamePadEmulateShift",CTRL="GamePadEmulateCtrl",ALT="GamePadEmulateAlt"}) do
+        local v=cvar and cvar(name)
+        if v=="PADLTRIGGER" then m.lt=mod elseif v=="PADRTRIGGER" then m.rt=mod end
+    end
+    return m
+end
+function P.combo(key,layer,mods)
+    local list={}
+    if layer=="lt" or layer=="ltrt" then if not mods.lt then return end; list[#list+1]=mods.lt end
+    if layer=="rt" or layer=="ltrt" then if not mods.rt then return end; list[#list+1]=mods.rt end
+    table.sort(list,function(a,b) return MODRANK[a]<MODRANK[b] end)
+    return (#list>0 and table.concat(list,"-").."-" or "")..P.KEYS[key]
+end
+
+---------------------------------------------------------------------------
+-- Secure side
+---------------------------------------------------------------------------
+-- Runs in the header's restricted environment.
+local RESOLVE=[[
+local st=self:GetAttribute("pad-state") or "N:none"
+local list="order:"..(self:GetAttribute("hold") or "")..st
+local n=self:GetAttribute(list.."#") or 0
+for i=1,(self:GetAttribute("count") or 0) do
+    local b=self:GetFrameRef("b"..i)
+    local combo=b:GetAttribute("combo")
+    local kind,val
+    for j=1,n do
+        local set=self:GetAttribute(list..":"..j)
+        kind=b:GetAttribute("k:"..set)
+        if kind then val=b:GetAttribute("v:"..set) break end
+    end
+    if kind=="clear" then kind=nil end
+    if kind=="spell" or kind=="item" or kind=="macro" then
+        b:SetAttribute("type",kind)
+        b:SetAttribute(kind=="macro" and "macrotext" or kind,val)
+        self:SetBindingClick(true,combo,b:GetAttribute("bname"),"LeftButton")
+    elseif kind=="bind" then
+        b:SetAttribute("type",nil)
+        if b:GetAttribute("always") then self:SetBindingClick(true,combo,b:GetAttribute("bname"),"LeftButton")
+        else self:SetBinding(true,combo,val) end
+        b:SetAttribute("bindcmd",val)
+    elseif b:GetAttribute("always") then
+        b:SetAttribute("type",nil)
+        self:SetBindingClick(true,combo,b:GetAttribute("bname"),"LeftButton")
+    else
+        self:ClearBinding(combo)
+    end
+end
+]]
+local SETHOLD=[[
+local lb,rb=self:GetAttribute("lbheld"),self:GetAttribute("rbheld")
+self:SetAttribute("hold",(lb and rb) and "lbrb|" or lb and "lb|" or rb and "rb|" or "")
+self:RunAttribute("resolve")
+]]
+-- LB / RB while a hold set has actions: hold switches sets, a tap (nothing
+-- pressed while held) runs the shoulder's own action on release.
+local HOLDPRE=[[
+local which=self:GetAttribute("holdkey")
+if down then
+    owner:SetAttribute(which.."held",1)
+    owner:SetAttribute(which.."used",nil)
+    owner:RunAttribute("sethold")
+    return false
+end
+owner:SetAttribute(which.."held",nil)
+owner:RunAttribute("sethold")
+if owner:GetAttribute(which.."used") then return false end
+if not self:GetAttribute("type") then return false end
+]]
+local USEDPRE=[[
+if owner:GetAttribute("lbheld") then owner:SetAttribute("lbused",1) end
+if owner:GetAttribute("rbheld") then owner:SetAttribute("rbused",1) end
+]]
+
+local header
+local buttons={}
+local function button(key,layer)
+    local name="ThorPad_"..key.."_"..layer
+    local b=buttons[name]
+    if b then return b end
+    b=CreateFrame("Button",name,UIParent,"SecureActionButtonTemplate")
+    b:Hide()
+    b:SetAttribute("bname",name)
+    b.key,b.layer=key,layer
+    buttons[name]=b
+    return b
+end
+local function ensureHeader()
+    if header then return header end
+    header=CreateFrame("Frame","ThorPadHeader",UIParent,"SecureHandlerStateTemplate")
+    header:SetAttribute("resolve",RESOLVE)
+    header:SetAttribute("sethold",SETHOLD)
+    header:SetAttribute("_onstate-pad",[[self:SetAttribute("pad-state",newstate) self:RunAttribute("resolve")]])
+    return header
+end
+P.header=function() return header end
+
+-- The macro condition string for the state driver.
+function P.driver(p)
+    local forms=P.forms()
+    local parts={}
+    local friendly=p.sets.friendly~=nil
+    local hostile=p.hostileMode=="target" and "harm,nodead" or p.hostileMode=="combat" and "combat" or nil
+    for i,key in ipairs(forms) do
+        if friendly then parts[#parts+1]="[form:"..i..",help]F:"..key end
+        if hostile then parts[#parts+1]="[form:"..i..","..hostile.."]H:"..key end
+        parts[#parts+1]="[form:"..i.."]N:"..key
+    end
+    if friendly then parts[#parts+1]="[help]F:none" end
+    if hostile then parts[#parts+1]="["..hostile.."]H:none" end
+    parts[#parts+1]="N:none"
+    return table.concat(parts,";"),forms
+end
+
+local wrapped={}
+local pending
+-- Builds everything from the profile. Out of combat only.
+function P.apply()
+    if combat() then pending=true; return false,"waiting for the fight to end" end
+    pending=false
+    local h=ensureHeader()
+    UnregisterStateDriver(h,"pad")
+    ClearOverrideBindings(h)
+    if not P.enabled() then return false,P.blocked() end
+    local p=P.profile()
+    local mods=P.triggerMods()
+    local hasHold={LB=false,RB=false}
+    for _,set in ipairs({"holdlb","lbrb"}) do if p.sets[set] and next(p.sets[set]) then hasHold.LB=true end end
+    for _,set in ipairs({"holdrb","lbrb"}) do if p.sets[set] and next(p.sets[set]) then hasHold.RB=true end end
+    -- every set name that can come up
+    local driver,forms=P.driver(p)
+    local sets={}
+    for name in pairs(p.sets) do sets[name]=true end
+    local count=0
+    for _,key in ipairs(P.ORDER) do
+        for _,layer in ipairs(P.LAYERS) do
+            local combo=P.combo(key,layer,mods)
+            local used=false
+            for name in pairs(sets) do if P.get(p,name,key,layer) then used=true end end
+            local always=layer=="bare" and hasHold[key]
+            if combo and (used or always) then
+                local b=button(key,layer)
+                count=count+1
+                h:SetFrameRef("b"..count,b)
+                b:SetAttribute("combo",combo)
+                b:SetAttribute("always",always or nil)
+                b:SetAttribute("holdkey",always and key:lower() or nil)
+                for name in pairs(sets) do
+                    local a=P.get(p,name,key,layer)
+                    b:SetAttribute("k:"..name,a and a.t or nil)
+                    b:SetAttribute("v:"..name,a and a.t~="clear" and (a.t=="item" and ("item:"..a.v) or a.v) or nil)
+                end
+                if always then b:RegisterForClicks("AnyDown","AnyUp") else b:RegisterForClicks("AnyDown") end
+                if not wrapped[b] then
+                    wrapped[b]=true
+                    SecureHandlerWrapScript(b,"OnClick",h,always and HOLDPRE or USEDPRE)
+                end
+            end
+        end
+    end
+    h:SetAttribute("count",count)
+    -- order lists for every condition, form and hold
+    local conds={"F","H","N"}
+    local formList={"none"}
+    for _,f in ipairs(forms) do formList[#formList+1]=f end
+    for _,hold in ipairs({"","lb|","rb|","lbrb|"}) do
+        for _,cond in ipairs(conds) do
+            for _,f in ipairs(formList) do
+                local base="order:"..hold..cond..":"..f
+                local list=P.order(cond,f,hold~="" and hold or nil)
+                h:SetAttribute(base.."#",#list)
+                for j,set in ipairs(list) do h:SetAttribute(base..":"..j,set) end
+            end
+        end
+    end
+    h:SetAttribute("hold","")
+    h:SetAttribute("lbheld",nil); h:SetAttribute("rbheld",nil)
+    RegisterStateDriver(h,"pad",driver)
+    h:Execute([[self:RunAttribute("resolve")]])
+    P.applied={count=count,mods=mods,forms=forms}
+    if C.refresh then C.refresh() end
+    return true
+end
+function P.disable()
+    if combat() then pending=true; return end
+    if header then UnregisterStateDriver(header,"pad"); ClearOverrideBindings(header) end
+    P.applied=nil
+end
+
+-- Off while ControllerForever runs (both would bind the same keys).
+function P.blocked()
+    local a=account()
+    if a.off then return "off (/thorcompanion pad on)" end
+    local loaded=C_AddOns and C_AddOns.IsAddOnLoaded or IsAddOnLoaded
+    if loaded and loaded("ControllerForever") then return "ControllerForever is enabled: import, then disable it" end
+end
+function P.enabled() return P.blocked()==nil end
+
+---------------------------------------------------------------------------
+-- Import from ControllerForever (while it is enabled: its saved tables are
+-- loaded then)
+---------------------------------------------------------------------------
+-- ControllerForever's hold slots, by index.
+local HOLDKEYS={"Left","Up","Right","Down","X","Y","B","A","L3","R3"}
+local function cfAction(slot,report)
+    if type(slot)~="table" then return end
+    if slot.cleared and not slot.spellID and not slot.macroText then return {t="clear"} end
+    if slot.actionType~="macro" then
+        local id=tonumber(slot.spellID)
+        return id and {t="spell",v=id} or nil
+    end
+    local text=tostring(slot.macroText or "")
+    local name=slot.macroName
+    local n=text:match("ControllerForeverHealPickParty(%d)")
+    if n then return {t="macro",v="/target party"..n,name="Party "..n} end
+    if text:find("ControllerForeverHealPickYou",1,true) then return {t="macro",v="/target player",name="Target self"} end
+    if text:match("^/cr autorun") then return {t="bind",v="TOGGLEAUTORUN",name="Auto Run"} end
+    -- The game's own face actions (Jump, Interact...) stay the game's.
+    if text:find("GamepadMainActionBarFramePageUnitTopCentered",1,true) then return end
+    if text:find("ControllerForever",1,true) or text:match("^/cr ") then
+        report[#report+1]=tostring(name or text:sub(1,40))
+        return
+    end
+    return {t="macro",v=text,name=name,icon=slot.macroIcon}
+end
+local function setFrom(p,set,key,layer,slot,report)
+    if not P.KEYS[key] then return end
+    local a=cfAction(slot,report)
+    if a then P.put(p,set,key,layer,a) end
+end
+-- One character's ControllerForever binds -> our profile.
+function P.fromCF(c,report)
+    local p=P.newProfile()
+    report=report or {}
+    for face,slot in pairs(type(c.slots)=="table" and c.slots or {}) do setFrom(p,"base",face,"bare",slot,report) end
+    for key,layers in pairs(type(c.shoulders)=="table" and c.shoulders or {}) do
+        for layer,slot in pairs(layers) do setFrom(p,"base",key,layer,slot,report) end
+    end
+    for form,layers in pairs(type(c.formBinds)=="table" and c.formBinds or {}) do
+        for layer,keys in pairs(layers) do
+            for key,slot in pairs(keys) do setFrom(p,"form:"..form,key,layer,slot,report) end
+        end
+    end
+    for form,keys in pairs(type(c.formShoulders)=="table" and c.formShoulders or {}) do
+        local set=form=="heal" and "friendly" or "form:"..form
+        for key,layers in pairs(keys) do
+            for layer,slot in pairs(layers) do setFrom(p,set,key,layer,slot,report) end
+        end
+    end
+    -- per-form face sets and combat sets ("cfcombat", "cfcombat-cat")
+    for form,faces in pairs(type(c.formSlots)=="table" and c.formSlots or {}) do
+        local set=form=="cfcombat" and "hostile" or form:match("^cfcombat%-(.+)$") and ("hostile:"..form:match("^cfcombat%-(.+)$"))
+            or form=="cfheal" and "friendly" or ("form:"..form)
+        for face,slot in pairs(faces) do setFrom(p,set,face,"bare",slot,report) end
+    end
+    for store,set in pairs({holdLb="holdlb",holdRb="holdrb",lbLayer="lbrb"}) do
+        for i,slot in pairs(type(c[store])=="table" and c[store] or {}) do
+            local key=HOLDKEYS[tonumber(i) or 0]
+            if key then setFrom(p,set,key,"bare",slot,report) end
+        end
+    end
+    return p,report
+end
+function P.importCF()
+    local S=_G.ControllerForeverSlotsDB
+    local D=_G.ControllerForeverDB
+    if type(S)~="table" or type(S.__chars)~="table" then return false,"ControllerForever's saved binds are not loaded: enable ControllerForever, /reload, then import." end
+    local a=account()
+    local mode=type(D)=="table" and D.abxyMode or nil
+    local done,report=0,{}
+    for _,c in pairs(S.__chars) do
+        local id=type(c)=="table" and c.__guid
+        if id then
+            local p=P.fromCF(c,report)
+            p.hostileMode=(mode=="combat" or mode=="off") and mode or "target"
+            p.name,p.class=c.__name,c.__class
+            p.importedFrom="ControllerForever"
+            a.chars["Player-"..tostring(id):gsub("^Player%-","")]=p
+            done=done+1
+        end
+    end
+    local def=type(D)=="table" and D.__defaultBinds
+    if type(def)=="table" and type(def.binds)=="table" then
+        local p=P.fromCF(def.binds,report)
+        a.default={profile=P.withoutClass(p),from=tostring(def.from or "ControllerForever"),time=date and date("%Y-%m-%d %H:%M") or nil}
+    end
+    local seen,dropped={},{}
+    for _,n in ipairs(report) do if not seen[n] then seen[n]=true; dropped[#dropped+1]=n end end
+    return true,done,dropped
+end
+
+---------------------------------------------------------------------------
+-- The default profile: everything but class spells
+---------------------------------------------------------------------------
+function P.withoutClass(p)
+    local o=P.newProfile()
+    o.hostileMode=p.hostileMode
+    for set,keys in pairs(p.sets) do
+        -- form sets are the class's own
+        if not set:match("^form:") and not set:match("^hostile:") then
+            for key,layers in pairs(keys) do
+                for layer,a in pairs(layers) do
+                    if a.t~="spell" then P.put(o,set,key,layer,copy(a)) end
+                end
+            end
+        end
+    end
+    return o
+end
+function P.makeDefault()
+    local p=P.profile()
+    account().default={profile=P.withoutClass(p),from=p.name or "?",time=date and date("%Y-%m-%d %H:%M") or nil}
+end
+-- replace: this character's binds become the default's (its class spells
+-- go); fill: only empty places are filled from the default.
+function P.loadDefault(mode)
+    local a=account()
+    if not a.default then return false end
+    local id=guid()
+    local p=P.profile()
+    if mode=="replace" then
+        local n=copy(a.default.profile)
+        n.name,n.class=p.name,p.class
+        a.chars[id]=n
+    else
+        for set,keys in pairs(a.default.profile.sets) do
+            for key,layers in pairs(keys) do
+                for layer,act in pairs(layers) do
+                    if not P.get(p,set,key,layer) then P.put(p,set,key,layer,copy(act)) end
+                end
+            end
+        end
+    end
+    return true
+end
+function P.defaultInfo() return account().default end
+
+---------------------------------------------------------------------------
+-- Events
+---------------------------------------------------------------------------
+local ev=CreateFrame("Frame")
+ev:RegisterEvent("PLAYER_LOGIN")
+ev:RegisterEvent("PLAYER_REGEN_ENABLED")
+ev:RegisterEvent("UPDATE_SHAPESHIFT_FORMS")
+ev:RegisterEvent("CVAR_UPDATE")
+ev:SetScript("OnEvent",function(_,event,arg)
+    if event=="PLAYER_LOGIN" then P.apply()
+    elseif event=="PLAYER_REGEN_ENABLED" then if pending then P.apply() end
+    elseif event=="UPDATE_SHAPESHIFT_FORMS" then
+        -- a new form learned: its index list changed
+        if P.applied then local now=table.concat(P.forms(),",") if now~=table.concat(P.applied.forms,",") then P.apply() end end
+    elseif event=="CVAR_UPDATE" and type(arg)=="string" and arg:match("^GamePadEmulate") then P.apply() end
+end)
+
+-- /thorcompanion pad ...
+function P.command(rest)
+    local cmd,arg=(rest or ""):lower():match("^%s*(%S*)%s*(.-)%s*$")
+    if cmd=="import" then
+        local ok,n,dropped=P.importCF()
+        if not ok then say(n) return end
+        say(string.format("Imported %d characters from ControllerForever%s.",n,P.defaultInfo() and " and its default profile" or ""))
+        if dropped and #dropped>0 then say("Not imported (ControllerForever's own functions): "..table.concat(dropped,", ")) end
+        P.apply()
+    elseif cmd=="on" then account().off=nil; P.apply(); say("Controller bar on. "..(P.blocked() or ""))
+    elseif cmd=="off" then account().off=true; P.disable(); say("Controller bar off.")
+    elseif cmd=="default" then
+        if arg=="make" then P.makeDefault(); say("This character's binds (without class spells) are now the default for new characters.")
+        elseif arg=="load" or arg=="fill" then
+            if P.loadDefault(arg=="load" and "replace" or "fill") then P.apply(); say(arg=="load" and "Binds replaced with the default." or "Empty places filled from the default.")
+            else say("No default profile yet: /thorcompanion pad default make") end
+        else
+            local d=P.defaultInfo()
+            say(d and ("Default profile from "..tostring(d.from)..(d.time and (", "..d.time) or "")) or "No default profile.")
+            say("default make | default load | default fill")
+        end
+    elseif cmd=="mode" and (arg=="target" or arg=="combat" or arg=="off") then
+        P.profile().hostileMode=arg; P.apply(); say("Hostile set: "..arg)
+    else
+        local p=P.profile()
+        local n=0
+        for _,keys in pairs(p.sets) do for _,layers in pairs(keys) do for _ in pairs(layers) do n=n+1 end end end
+        say(string.format("Controller bar: %s. %d binds, hostile set: %s.",P.applied and "on" or (P.blocked() or "off"),n,p.hostileMode))
+        local m=P.triggerMods()
+        if not (m.lt and m.rt) then say("LT / RT are not set as modifiers in the game's controller settings: LT and RT layers can't bind.") end
+        say("pad import | on | off | default | mode target/combat/off")
+    end
+end

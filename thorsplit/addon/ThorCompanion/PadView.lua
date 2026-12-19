@@ -1,0 +1,210 @@
+-- Home's picture of the controller bar: the D-pad and A / B / X / Y as two
+-- crosses and the shoulder row, showing what each button does right now
+-- (layer held, form, target, hold LB / RB). Party targets show the party
+-- member's portrait, name and health. Display only: nothing here is secure.
+local _, C = ...
+local view={}
+view.__index=view
+
+local SIZE=46
+local CROSS={Up={0,1},Down={0,-1},Left={-1,0},Right={1,0},Y={0,1},A={0,-1},X={-1,0},B={1,0}}
+local SHOULDERS={"L3","LB","SE","ST","RB","R3"}
+local LABEL={A="A",B="B",X="X",Y="Y",Up="Up",Down="Down",Left="Left",Right="Right",LB="LB",RB="RB",L3="L3",R3="R3",SE="Select",ST="Start"}
+local BINDICON={TOGGLEAUTORUN="Interface/Icons/Ability_Rogue_Sprint"}
+local QUESTION="Interface/Icons/INV_Misc_QuestionMark"
+local function number(v) return C.number and C.number(v) or (type(v)=="number" and v or nil) end
+
+local function slot(parent,size,label)
+    local f=CreateFrame("Frame",nil,parent)
+    f:SetSize(size,size)
+    local icon=f:CreateTexture(nil,"ARTWORK")
+    icon:SetAllPoints(f)
+    if f.CreateMaskTexture and icon.AddMaskTexture then
+        local mask=f:CreateMaskTexture()
+        mask:SetTexture("Interface/CharacterFrame/TempPortraitAlphaMask","CLAMPTOBLACKADDITIVE","CLAMPTOBLACKADDITIVE")
+        mask:SetAllPoints(icon); icon:AddMaskTexture(mask)
+    end
+    local rim=f:CreateTexture(nil,"OVERLAY")
+    rim:SetPoint("TOPLEFT",-3,3); rim:SetPoint("BOTTOMRIGHT",3,-3)
+    rim:SetTexture("Interface/Buttons/UI-Quickslot2")
+    rim:SetTexCoord(.2,.8,.2,.8)
+    rim:SetAlpha(.6)
+    local cd=CreateFrame("Cooldown",nil,f,"CooldownFrameTemplate")
+    cd:SetAllPoints(icon)
+    if cd.SetDrawEdge then cd:SetDrawEdge(false) end
+    if cd.SetSwipeTexture then pcall(cd.SetSwipeTexture,cd,"Interface/CharacterFrame/TempPortraitAlphaMask") end
+    if cd.SetUseCircularEdge then pcall(cd.SetUseCircularEdge,cd,true) end
+    local key=C.label(f,12,{.78,.85,.9})
+    key:SetFont(STANDARD_TEXT_FONT,12,"OUTLINE")
+    key:SetPoint("TOPRIGHT",f,"TOPRIGHT",4,4)
+    key:SetText(label)
+    local name=C.label(f,11,{.92,.94,.82})
+    name:SetFont(STANDARD_TEXT_FONT,11,"OUTLINE")
+    name:SetPoint("TOP",f,"BOTTOM",0,-1)
+    name:SetWidth(size+30)
+    if name.SetMaxLines then name:SetMaxLines(1) end
+    local hp=CreateFrame("StatusBar",nil,f)
+    hp:SetStatusBarTexture("Interface/Buttons/WHITE8X8")
+    hp:SetPoint("BOTTOMLEFT",f,"BOTTOMLEFT",4,1); hp:SetPoint("BOTTOMRIGHT",f,"BOTTOMRIGHT",-4,1)
+    hp:SetHeight(4); hp:SetMinMaxValues(0,1); hp:Hide()
+    return {f=f,icon=icon,cd=cd,name=name,hp=hp}
+end
+
+function C.newPadView(dock,row)
+    local self=setmetatable({slots={},dock=dock,row=row},view)
+    local holder=CreateFrame("Frame",nil,dock)
+    holder:SetAllPoints(dock)
+    holder:SetFrameLevel(dock:GetFrameLevel()+3)
+    self.holder=holder
+    local step=SIZE+8
+    for key,pos in pairs(CROSS) do
+        local s=slot(holder,SIZE,LABEL[key])
+        local cx=(key=="Up" or key=="Down" or key=="Left" or key=="Right") and 150 or 426
+        s.f:SetPoint("CENTER",holder,"TOPLEFT",cx+pos[1]*step,-72+pos[2]*step)
+        self.slots[key]=s
+    end
+    self.state=C.label(holder,14,{.62,.78,.9})
+    self.state:SetPoint("TOP",holder,"TOP",0,-8)
+    self.state:SetWidth(170)
+    self.layer=C.label(holder,20,{.9,.8,.55})
+    self.layer:SetFont(STANDARD_TEXT_FONT,20,"OUTLINE")
+    self.layer:SetPoint("CENTER",holder,"CENTER",0,-6)
+    local band=CreateFrame("Frame",nil,row)
+    band:SetAllPoints(row)
+    band:SetFrameLevel(row:GetFrameLevel()+3)
+    self.band=band
+    for i,key in ipairs(SHOULDERS) do
+        local s=slot(band,36,LABEL[key])
+        s.f:SetPoint("LEFT",band,"LEFT",(i-1)*96+8,0)
+        s.text=C.label(band,13,{.92,.94,.82})
+        s.text:SetPoint("LEFT",s.f,"RIGHT",6,0)
+        s.text:SetWidth(50)
+        if s.text.SetMaxLines then s.text:SetMaxLines(2) end
+        s.name:Hide()
+        self.slots[key]=s
+    end
+    holder:Hide(); band:Hide()
+    return self
+end
+function view:SetShown(on)
+    self.holder:SetShown(on); self.band:SetShown(on)
+    self.sig=nil
+end
+
+-- The layer held now (LT / RT as the game's modifiers).
+local function heldLayer(mods)
+    local function down(m) return m=="SHIFT" and IsShiftKeyDown() or m=="CTRL" and IsControlKeyDown() or m=="ALT" and IsAltKeyDown() end
+    local lt=mods.lt and down(mods.lt)
+    local rt=mods.rt and down(mods.rt)
+    return lt and rt and "ltrt" or lt and "lt" or rt and "rt" or "bare"
+end
+local function partyUnit(a)
+    if not a or a.t~="macro" then return end
+    local text=tostring(a.v or "")
+    return text:match("^/target (party%d)%s*$") or (text:match("^/target player%s*$") and "player")
+end
+local function iconOf(a)
+    if a.t=="spell" then
+        return (C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(a.v)) or (GetSpellTexture and GetSpellTexture(a.v)) or QUESTION
+    elseif a.t=="item" then
+        return (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(a.v)) or (GetItemIcon and GetItemIcon(a.v)) or QUESTION
+    elseif a.t=="bind" then return BINDICON[a.v] or "Interface/Icons/INV_Misc_Gear_01"
+    end
+    if a.icon then return a.icon end
+    local item=tostring(a.v or ""):match("item:(%d+)")
+    if item then return (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(tonumber(item))) or QUESTION end
+    local spell=tostring(a.v or ""):match("^#showtooltip%s+([^\n]+)") or tostring(a.v or ""):match("/cast%s+([^\n;]+)")
+    if spell then
+        local t=(C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(spell)) or (GetSpellTexture and GetSpellTexture(spell))
+        if t then return t end
+    end
+    return QUESTION
+end
+local function titleOf(a)
+    if a.t=="spell" then
+        return (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(a.v)) or (GetSpellInfo and GetSpellInfo(a.v)) or ""
+    end
+    return tostring(a.name or (a.t=="bind" and a.v) or "")
+end
+local function cooldown(s,a)
+    local start,dur
+    if a and a.t=="spell" then
+        if C_Spell and C_Spell.GetSpellCooldown then
+            local info=C_Spell.GetSpellCooldown(a.v)
+            if type(info)=="table" then start,dur=info.startTime,info.duration end
+        elseif GetSpellCooldown then start,dur=GetSpellCooldown(a.v) end
+    elseif a and a.t=="item" then
+        local fn=(C_Container and C_Container.GetItemCooldown) or GetItemCooldown
+        if fn then start,dur=fn(a.v) end
+    end
+    start,dur=number(start),number(dur)
+    if start and dur and dur>1.5 then pcall(s.cd.SetCooldown,s.cd,start,dur) else s.cd:Clear() end
+end
+local function fill(s,a)
+    s.hp:Hide()
+    if not a then
+        s.icon:SetTexture(nil); s.icon:SetColorTexture(.12,.14,.17,1)
+        s.name:SetText(""); if s.text then s.text:SetText("") end
+        s.cd:Clear()
+        return
+    end
+    local unit=partyUnit(a)
+    if unit then
+        if UnitExists(unit) then
+            SetPortraitTexture(s.icon,unit)
+            local _,class=UnitClass(unit)
+            local c=RAID_CLASS_COLORS and class and RAID_CLASS_COLORS[class]
+            s.name:SetText(UnitName(unit) or "")
+            if c then s.name:SetTextColor(c.r,c.g,c.b) end
+            local dead=UnitIsDeadOrGhost(unit)
+            s.icon:SetDesaturated(dead and true or false)
+            local hp,max=number(UnitHealth(unit)),number(UnitHealthMax(unit))
+            if hp and max and max>0 then
+                s.hp:SetMinMaxValues(0,max); s.hp:SetValue(hp)
+                if c then s.hp:SetStatusBarColor(c.r,c.g,c.b) end
+                s.hp:Show()
+            end
+        else
+            s.icon:SetTexture(nil); s.icon:SetColorTexture(.12,.14,.17,1)
+            s.name:SetText(""); s.icon:SetDesaturated(false)
+        end
+        if s.text then s.text:SetText(UnitName(unit) or "") end
+        s.cd:Clear()
+        return
+    end
+    s.icon:SetDesaturated(false)
+    s.icon:SetTexture(iconOf(a))
+    s.name:SetTextColor(.92,.94,.82)
+    s.name:SetText(titleOf(a))
+    if s.text then s.text:SetText(titleOf(a)) end
+    cooldown(s,a)
+end
+
+local LAYERNAME={bare="",lt="LT",rt="RT",ltrt="LT + RT"}
+local CONDNAME={F="Friendly target",H="Hostile",N=""}
+-- Redraws when what is held, the form, the target or the party changed
+-- (force: also every refresh, for cooldowns and health).
+function view:update(force)
+    local P=C.pad
+    if not (P and P.applied) then return end
+    local p=P.profile()
+    local layer=heldLayer(P.applied.mods)
+    local h=P.header()
+    local hold=h and h:GetAttribute("hold") or ""
+    local cond=P.condition(p)
+    local form=P.currentForm()
+    local sig=layer..hold..cond..form
+    if not force and sig==self.sig then return end
+    self.sig=sig
+    for key,s in pairs(self.slots) do
+        -- shoulders show their own bare action while a hold set is up
+        local l=(hold~="" and P.KEYS[key] and (key=="LB" or key=="RB")) and "bare" or (hold~="" and "bare" or layer)
+        local a=P.resolve(p,key,l,cond,form,hold~="" and hold or nil)
+        fill(s,a)
+    end
+    local parts={}
+    if form~="none" then parts[#parts+1]=form:sub(1,1):upper()..form:sub(2) end
+    if CONDNAME[cond]~="" then parts[#parts+1]=CONDNAME[cond] end
+    self.state:SetText(table.concat(parts," • "))
+    self.layer:SetText(hold=="lb|" and "Hold LB" or hold=="rb|" and "Hold RB" or hold=="lbrb|" and "LB + RB" or LAYERNAME[layer])
+end

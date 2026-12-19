@@ -343,6 +343,8 @@ SlashCmdList.THORCOMPANION=function(arg)
         local mode=(arg or ""):lower():match("^%s*%S+%s+(%S+)")
         if mode=="world" or mode=="native" then db.guideMap=mode; dirty=true; sync() end
         say("Map source: "..(db.guideMap=="native" and "native (the game's world map)" or "world (ThorCompanion's continent map)"))
+    elseif cmd=="pad" and C.pad then
+        C.pad.command((arg or ""):match("^%s*%S+%s*(.*)$"))
     elseif cmd=="guidedump" and C.dumpGuideStep then
         C.dumpGuideStep()
     elseif cmd=="homemap" then
@@ -377,6 +379,6 @@ SlashCmdList.THORCOMPANION=function(arg)
         db.enabled=true; dirty=true; sync()
         db.page=cmd
         if root then selectPage(cmd) end
-    else say("on | off | home | map | guide | quests | bags | character | cfreset compact/cross | mapsource world/native | homemap native/world | fog on/off/r g b | minimap native/plain/fit/custom/status | worldmap native/custom/status/debug | combat on/off/status") end
+    else say("on | off | home | map | guide | quests | bags | character | cfreset compact/cross | pad | mapsource world/native | homemap native/world | fog on/off/r g b | minimap native/plain/fit/custom/status | worldmap native/custom/status/debug | combat on/off/status") end
 end
 
