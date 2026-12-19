@@ -442,53 +442,115 @@ local function guideCamera(tracking)
     mod.ShowNow(u,v,math.max(1,z))
     return mode
 end
--- Native map: keep the Guide view on the player (and the goal) as the
--- player moves. A zoom change jumps once; a pan at the same zoom glides.
--- A finger on the map pauses this for a few seconds.
-local function nativeCamera(t)
+-- Native map camera for the Guide. Objective: the zoom that keeps the
+-- player and the goal just inside the map box, measured in screen units,
+-- so the map zooms in as the goal gets near and out as it gets far.
+-- Player: follow the player at the current zoom. The view eases toward
+-- that target every frame instead of jumping. A finger on the map, or
+-- +/-, pauses it for a few seconds.
+local CAMERA_MARGIN=48   -- screen units kept clear around player and goal
+local CAMERA_SPEED=3     -- higher: the view catches up faster
+local function cameraTarget(t)
     local f=state.f
-    local x,y=C.number(t.fx),C.number(t.fy)
-    if not (x and y) or C.number(f:GetMapID())~=t.map then return end
-    local sc=f.ScrollContainer
-    local now=C.number(f.GetCanvasScale and f:GetCanvasScale())
-    local scale=now
-    if t.fz and f.GetScaleForMinZoom and f.GetScaleForMaxZoom then
-        local min,max=C.number(f:GetScaleForMinZoom()),C.number(f:GetScaleForMaxZoom())
-        if min and max and min>0 and max>=min then scale=math.min(max,min*t.fz) end
+    if C.number(f:GetMapID())~=t.map then return end
+    local min,max=C.number(f:GetScaleForMinZoom()),C.number(f:GetScaleForMaxZoom())
+    if not (min and max and min>0 and max>=min) then return end
+    local px,py,gx,gy=C.number(t.ox),C.number(t.oy),C.number(t.gx),C.number(t.gy)
+    if not t.objective then
+        if not (px and py) then return end
+        return {x=px/100,y=py/100},"Following player"
     end
-    local rezoom=scale and (not now or now<=0 or math.abs(scale/now-1)>.05)
-    if not rezoom and sc and sc.SetPanTarget then
-        sc:SetPanTarget(x/100,y/100)
-    elseif f.InstantPanAndZoom and scale then
-        f:InstantPanAndZoom(scale,x/100,y/100,true)
-    elseif f.PanTo then f:PanTo(x/100,y/100)
-    else return end
-    return t.fz and "Player + goal" or "Following player"
+    if not (gx and gy) then return end
+    -- Player on another map: show the goal halfway into the zoom range.
+    if not (px and py) then return {x=gx/100,y=gy/100,scale=min+(max-min)*.5},"Objective" end
+    local sc=f.ScrollContainer
+    local child=sc and sc.Child
+    local cw,ch=C.number(child and child:GetWidth()),C.number(child and child:GetHeight())
+    local vw,vh=C.number(sc and sc:GetWidth()),C.number(sc and sc:GetHeight())
+    if not (cw and ch and vw and vh and cw>0 and ch>0 and vw>2*CAMERA_MARGIN and vh>2*CAMERA_MARGIN) then return end
+    -- Distance in canvas units at scale 1; on screen it is that times scale.
+    local dx=math.abs(gx-px)/100*cw
+    local dy=math.abs(gy-py)/100*ch
+    local scale=math.min((vw-2*CAMERA_MARGIN)/math.max(dx,1),(vh-2*CAMERA_MARGIN)/math.max(dy,1))
+    scale=math.max(min,math.min(max,scale))
+    return {x=(gx+px)/200,y=(gy+py)/200,scale=scale},"Player + goal"
+end
+local function readView(f,fallback)
+    local sc=f.ScrollContainer
+    local s=C.number(f.GetCanvasScale and f:GetCanvasScale())
+    local x=sc and sc.GetNormalizedHorizontalScroll and C.number(sc:GetNormalizedHorizontalScroll())
+    local y=sc and sc.GetNormalizedVerticalScroll and C.number(sc:GetNormalizedVerticalScroll())
+    if not s or s<=0 then return end
+    return {x=x or fallback.x,y=y or fallback.y,scale=s}
+end
+local function animateCamera()
+    local cam=state.cam
+    local tg=cam and cam.target
+    if not tg then return end
+    local f=state.f
+    if not f.InstantPanAndZoom then cam.target=nil; return end
+    local now=GetTime and GetTime() or 0
+    local dt=math.min(.1,math.max(0,now-(cam.last or now)))
+    cam.last=now
+    if not cam.cur then
+        cam.cur=readView(f,tg)
+        if not cam.cur then return end
+        return -- start easing on the next frame, from where the map is now
+    end
+    local cur=cam.cur
+    local ts=tg.scale or cur.scale
+    local k=1-math.exp(-dt*CAMERA_SPEED)
+    local x=cur.x+(tg.x-cur.x)*k
+    local y=cur.y+(tg.y-cur.y)*k
+    -- Zoom eases in log space, so in and out feel the same speed.
+    local scale=cur.scale*(ts/cur.scale)^k
+    local done=math.abs(tg.x-x)<.0005 and math.abs(tg.y-y)<.0005 and math.abs(scale/ts-1)<.002
+    if done then x,y,scale=tg.x,tg.y,ts end
+    if not pcall(f.InstantPanAndZoom,f,scale,x,y,true) then cam.target=nil; return end
+    cur.x,cur.y,cur.scale=x,y,scale
+    if done then cam.target=nil end
 end
 function C.worldMapCameraMode()
     return state and state.cameraMode
 end
 function C.invalidateWorldMapCamera()
     pendingCamera=nil
-    if state then state.cameraKey=nil; state.cameraMode=nil end
+    if state then state.cameraKey=nil; state.cameraMode=nil; state.cam=nil end
 end
 function C.worldMapCameraTick()
-    local request=pendingCamera
-    if not request then return end
+    if not state then return end
     local kind=openMapKind()
-    if state~=request.owner or activeSlot~=slots.guide or combat()
-        or not C.nativeWorldMapActive() or C.db.worldMapFollow==false or kind=="stitched" then
-        pendingCamera=nil; return
+    if activeSlot~=slots.guide or combat() or not C.nativeWorldMapActive()
+        or C.db.worldMapFollow==false or kind=="stitched" then
+        pendingCamera=nil; state.cam=nil; return
     end
-    -- Let a finger/mouse drag finish before applying a queued camera move,
-    -- and leave a hand-set view alone for a few seconds after it.
+    -- Let a finger/mouse drag finish, and leave a hand-set view alone for
+    -- a few seconds after it; the camera then starts from that view.
     local t=GetTime and GetTime() or 0
-    if IsMouseButtonDown and IsMouseButtonDown("LeftButton") then state.handUntil=t+4; return end
-    if state.handUntil and t<state.handUntil then return end
-    pendingCamera=nil
-    local ok,mode=pcall(kind=="pad" and guideCamera or nativeCamera,request.tracking)
-    state.cameraMode=ok and mode or nil
-    if state.cameraMode then state.cameraKey=request.key end
+    if IsMouseButtonDown and IsMouseButtonDown("LeftButton") then state.handUntil=t+4 end
+    if state.handUntil and t<state.handUntil then
+        if state.cam then state.cam.cur=nil; state.cam.last=nil end
+        return
+    end
+    local request=pendingCamera
+    if request and request.owner==state then
+        pendingCamera=nil
+        if kind=="pad" then
+            local ok,mode=pcall(guideCamera,request.tracking)
+            state.cameraMode=ok and mode or nil
+        else
+            local ok,target,mode=pcall(cameraTarget,request.tracking)
+            if ok and target then
+                state.cam=state.cam or {}
+                state.cam.target=target
+                state.cameraMode=mode
+            else state.cameraMode=nil end
+        end
+        if state.cameraMode then state.cameraKey=request.key end
+    elseif request then pendingCamera=nil end
+    if kind~="pad" and state.cam then
+        if not pcall(animateCamera) then state.cam=nil end
+    end
 end
 local function focus(id,x,y,zoom,key)
     local f=state.f
@@ -522,7 +584,11 @@ local function focus(id,x,y,zoom,key)
             elseif f.PanTo then f:PanTo(x/100,y/100) end
         end
     end)
-    if ok then state.key=key; return true end
+    if ok then
+        state.key=key
+        if state.cam then state.cam.cur=nil; state.cam.last=nil end
+        return true
+    end
     failure="map navigation rejected"
     restore()
     return false
