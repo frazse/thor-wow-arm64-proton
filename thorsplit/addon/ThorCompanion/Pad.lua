@@ -659,9 +659,7 @@ function P.apply()
     for i,f in ipairs(forms) do fparts[#fparts+1]="["..P.formCond(i).."]"..f end
     fparts[#fparts+1]="none"
     RegisterStateDriver(h,"padform",table.concat(fparts,";"))
-    -- LT's emulated modifier held (Start is then ours, see RESOLVE)
-    local lm=mods.lt and mods.lt:lower()
-    RegisterStateDriver(h,"padmod",lm and ("[mod:"..lm.."]1;0") or "0")
+    h:SetAttribute("pad-mod","0")
     h:Execute([[self:RunAttribute("resolve")]])
     P.applied={count=count,mods=mods,forms=forms,lt=li,rt=ri,lb=lbi,rb=rbi}
     if C.refresh then C.refresh() end
@@ -843,6 +841,24 @@ ev:RegisterEvent("UPDATE_SHAPESHIFT_FORMS")
 ev:RegisterEvent("UPDATE_SHAPESHIFT_FORM")
 ev:RegisterEvent("ACTIONBAR_SLOT_CHANGED")
 ev:RegisterEvent("CVAR_UPDATE")
+-- LT / RT held: Start and Select become ours on every key (the game opens
+-- its Start menu for Start whenever its plain key is the game's). Read
+-- from the controller each frame; changed out of combat only.
+local trig=CreateFrame("Frame")
+local trigHeld=false
+trig:SetScript("OnUpdate",function()
+    if not P.applied or not C.padHeldLayer or combat() then return end
+    local layer=C.padHeldLayer(P.applied)
+    local held=layer~="bare"
+    if held~=trigHeld then
+        trigHeld=held
+        local h=P.header()
+        if h then
+            h:SetAttribute("pad-mod",held and "1" or "0")
+            h:Execute([[self:RunAttribute("resolve")]])
+        end
+    end
+end)
 ev:SetScript("OnEvent",function(_,event,arg)
     if event=="ADDON_LOADED" then
         -- ControllerForever's saved binds right after they load: all
@@ -909,6 +925,11 @@ function P.debug()
     for i,f in ipairs(P.forms()) do fl[#fl+1]=i.."="..f.."["..P.formCond(i).."]" end
     say("forms: "..(#fl>0 and table.concat(fl,", ") or "none").."  shapeshift="..tostring(GetShapeshiftForm and GetShapeshiftForm()).." stealthed="..tostring(IsStealthed and IsStealthed())
         .."  state="..tostring(P.header() and P.header():GetAttribute("pad-state")).." form="..tostring(P.header() and P.header():GetAttribute("pad-form")))
+    local pf=P.profile()
+    local ra,rset=P.resolve(pf,"A","rt",P.condition(pf),P.currentForm())
+    local sets={}
+    for k in pairs(pf.sets or {}) do sets[#sets+1]=k end
+    say("RT+A resolves to "..tostring(ra and (ra.name or ra.v)).." from "..tostring(rset).."  sets: "..table.concat(sets,",").."  ThorPad_A r:rt="..tostring(_G.ThorPad_A and _G.ThorPad_A:GetAttribute("r:rt:k")).."/"..tostring(_G.ThorPad_A and _G.ThorPad_A:GetAttribute("r:rt:v")))
     local rb=bars.rt and bars.rt[P.keyIndex().A]
     if rb then say("RT+A game button: field="..tostring(rb.action).." attr="..tostring(rb.GetAttribute and rb:GetAttribute("action"))) end
     local _,class=UnitClass("player")

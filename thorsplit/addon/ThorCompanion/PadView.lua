@@ -231,6 +231,17 @@ function P_mirror(btn)
         if type(t)=="table" and t.IsShown and t:IsShown() then
             local atlas=t.GetAtlas and t:GetAtlas()
             local file=t.GetTexture and t:GetTexture()
+            -- Interact's context picture comes as a cursor name
+            -- ("Cursor Crosshair_UnablePickup_64"): the atlas of that name
+            if type(file)=="string" and file:match("^Cursor ") then
+                local base=file:gsub("^Cursor ","")
+                local stem=base:gsub("_%d+$","")
+                for _,name in ipairs({base,stem.."_64",stem.."_48",stem.."_32",stem}) do
+                    local ok,info=pcall(C_Texture.GetAtlasInfo,name)
+                    if ok and info then return {atlas=name} end
+                end
+                return {file="Interface/Cursor/"..stem:gsub("^Crosshair_","")}
+            end
             if (atlas and atlas~="") or file then
                 return {atlas=atlas~="" and atlas or nil,file=file,coords={t:GetTexCoord()}}
             end
@@ -240,6 +251,7 @@ end
 local mirror=P_mirror
 P_mirror=nil
 C.padMirror=mirror
+C.padHeldLayer=function(applied) return heldLayer(applied) end
 local FACENAME={A="Jump",B="Back",X="Interact",Y="Inspect"}
 -- the game's own keys that aren't on its bar
 local GAMEKEY={
