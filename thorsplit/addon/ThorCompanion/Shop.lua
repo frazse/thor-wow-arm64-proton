@@ -25,7 +25,7 @@ local QUALITY={[0]={.62,.62,.62},{1,1,1},{.12,1,0},{0,.44,.87},{.64,.21,.93},{1,
 -- A list of rows (two columns) on the left, a detail panel on the right.
 local LISTW,DETX,DETW,ROWH=372,380,196,44
 local function listPage(spec)
-    local page={offset=0,sel=nil,mode=spec.modes and spec.modes[1][1] or nil}
+    local page={offset=0,sel=nil,mode=spec.modes and spec.modes[1] and spec.modes[1][1] or nil}
     function page:build(frame)
         self.modeBtns={}
         local x=0
