@@ -260,9 +260,9 @@ function binds:build(frame)
         b:SetScript("OnClick",function() self:pick(index) end)
         self.listRows[i]=b
     end
-    self.up=C.button(frame,"▲",50,28,function() self.offset=math.max(0,self.offset-ROWS); C.refresh() end)
+    self.up=C.button(frame,"Prev",50,28,function() self.offset=math.max(0,self.offset-ROWS); C.refresh() end)
     self.up:SetPoint("TOPLEFT",290,-320)
-    self.down=C.button(frame,"▼",50,28,function() self.offset=self.offset+ROWS; C.refresh() end)
+    self.down=C.button(frame,"Next",50,28,function() self.offset=self.offset+ROWS; C.refresh() end)
     self.down:SetPoint("TOPLEFT",344,-320)
     -- the selected button's bind, removed (back to the default)
     self.clear=C.button(frame,"Clear",70,28,function() self:clearKey() end)

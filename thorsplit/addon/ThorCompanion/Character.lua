@@ -490,9 +490,9 @@ function char:build(frame)
         self.rows[i]=r
     end
     -- list paging
-    self.upBtn=C.button(frame,"▲",60,28,function() self.offset=math.max(0,self.offset-18); C.refresh() end)
+    self.upBtn=C.button(frame,"Prev",60,28,function() self.offset=math.max(0,self.offset-18); C.refresh() end)
     self.upBtn:SetPoint("BOTTOMLEFT",0,0)
-    self.downBtn=C.button(frame,"▼",60,28,function() self.offset=self.offset+18; C.refresh() end)
+    self.downBtn=C.button(frame,"Next",60,28,function() self.offset=self.offset+18; C.refresh() end)
     self.downBtn:SetPoint("BOTTOMLEFT",66,0)
     self.back=C.button(frame,"Back to gear",140,28,function() self.pick=nil; C.refresh() end)
     self.back:SetPoint("BOTTOMRIGHT",0,0)
@@ -526,7 +526,7 @@ function char:gearItems()
         for _,o in ipairs(cands[self.pick] or {}) do
             if o.usable then items[#items+1]={icon=o.icon,name=o.name,quality=o.quality,
                 value="ilvl "..o.ilvl,
-                up=(not cur or o.ilvl>cur.ilvl) and "▲" or nil,equipFrom=o} end
+                up=(not cur or o.ilvl>cur.ilvl) and "+" or nil,equipFrom=o} end
         end
         if #items==0 then items[1]={name="No bag items you can use fit this slot.",value=""} end
         return items
@@ -540,7 +540,7 @@ function char:gearItems()
         local value=o and ("ilvl "..o.ilvl) or ""
         if o and o.durability and o.durability<1 then value=string.format("%d%%  ",o.durability*100)..value end
         items[#items+1]={slot=s[1],icon=o and o.icon or nil,name=o and o.name or (s[2].." (empty)"),
-            quality=o and o.quality or nil,empty=not o,value=value,up=better and "▲" or nil,
+            quality=o and o.quality or nil,empty=not o,value=value,up=better and "+" or nil,
             low=o and o.durability and o.durability<.25}
     end
     return items
@@ -617,7 +617,7 @@ function char:refresh()
     if gear and self.pick and not msg then
         for _,s in ipairs(SLOTS) do if s[1]==self.pick then msg="Pick an item for "..s[2]..(combat() and " (after combat)" or "") end end
     elseif gear and not msg then
-        msg="Tap a slot to swap it.  ▲ = better item in your bags"
+        msg="Tap a slot to swap it.  green + = better item in your bags"
     end
     self.status:SetText(msg or "")
 end
