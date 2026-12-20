@@ -199,6 +199,16 @@ end
 -- ranged attack when the target is out of melee range, else the main
 -- hand weapon (as the game's own attack button shows)
 local RANGEDSPELL={[2]=2480,[3]=7918,[18]=7919,[16]=2764}
+local TYPEEN={[19]="Wands",[2]="Bows",[3]="Guns",[18]="Crossbows",[16]="Thrown"}
+function C.equippedType(sub)
+    if not IsEquippedItemType then return false end
+    local n=GetItemSubClassInfo and GetItemSubClassInfo(2,sub)
+    for _,name in ipairs({type(n)=="string" and n~="" and n or TYPEEN[sub],TYPEEN[sub]}) do
+        local ok,on=pcall(IsEquippedItemType,name)
+        if ok and on then return true end
+    end
+    return false
+end
 local function spellTex(id)
     return (C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(id)) or (GetSpellTexture and GetSpellTexture(id))
 end
@@ -213,20 +223,15 @@ local function inMelee()
     return r and r~=0 and true or false
 end
 function smartIcon()
-    local wand,ranged
-    for _,slot in ipairs({18,16}) do
-        local link=GetInventoryItemLink and GetInventoryItemLink("player",slot)
-        if link and C_Item and C_Item.GetItemInfoInstant then
-            local _,_,_,_,_,cls,sub=C_Item.GetItemInfoInstant(link)
-            if cls==2 and sub==19 then wand=slot break end
-            if cls==2 and RANGEDSPELL[sub] and slot==18 then ranged=sub end
-        end
-    end
+    -- (the same test as the bind's [equipped:...]: the game's type names)
+    local wand=C.equippedType(19)
+    local ranged
+    for sub in pairs(RANGEDSPELL) do if C.equippedType(sub) then ranged=sub break end end
     local function nameOf(id,en)
         local n=(C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)) or (GetSpellInfo and (GetSpellInfo(id)))
         return (type(n)=="string" and n~="" and n) or en
     end
-    if wand then return spellTex(5019) or GetInventoryItemTexture("player",wand),nameOf(5019,"Shoot") end
+    if wand then return spellTex(5019) or GetInventoryItemTexture("player",18),nameOf(5019,"Shoot") end
     if ranged and UnitExists("target") and UnitCanAttack("player","target") and not UnitIsDead("target") and not inMelee() then
         local id=(ranged~=16 and known(75)) and 75 or RANGEDSPELL[ranged]
         local EN={[75]="Auto Shot",[2480]="Shoot Bow",[7918]="Shoot Gun",[7919]="Shoot Crossbow",[2764]="Throw"}

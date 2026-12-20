@@ -154,6 +154,18 @@ local function hideGameSwing(f)
         swingBusy[self]=true; pcall(self.SetAlpha,self,0); swingBusy[self]=nil
     end)
 end
+-- each wand Shot: when, and the wand's speed
+do
+    local f=CreateFrame("Frame")
+    f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED","player")
+    f:SetScript("OnEvent",function(_,_,_,_,id)
+        local ok,isShoot=pcall(function() return id==5019 end)
+        if not (ok and isShoot) then return end
+        local speed=UnitRangedDamage and UnitRangedDamage("player")
+        if not (C.readable(speed) and type(speed)=="number" and speed>0) then speed=1.5 end
+        C.wandShot={at=GetTime(),dur=speed}
+    end)
+end
 local swingSetup
 local function setupSwing()
     if swingSetup then return end
@@ -363,6 +375,26 @@ function home:swingLive(casting)
         if okM and lo~=nil and hi~=nil then pcall(to.SetMinMaxValues,to,lo,hi) end
         local okV,v=pcall(sb.GetValue,sb)
         if okV and v~=nil then pcall(to.SetValue,to,v) end
+    end
+    -- the wand: the game has no swing bar for it; timed here from each
+    -- Shoot that goes off and the wand's speed
+    local wandName=(C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(5019)) or "Shoot"
+    local wanding=false
+    pcall(function() wanding=IsAutoRepeatSpell(wandName) and true or false end)
+    local now=GetTime()
+    if not on(rg) and C.wandShot and (wanding or now-C.wandShot.at<C.wandShot.dur) then
+        local w=C.wandShot
+        local left=math.max(0,w.dur-(now-w.at))
+        local bar=casting and self.swingStrip or self.swingMH
+        bar:SetMinMaxValues(0,w.dur); bar:SetValue(math.min(w.dur,now-w.at))
+        if casting then self.swingRow:Hide(); bar:Show() return end
+        self.swingStrip:Hide()
+        bar:ClearAllPoints(); bar:SetPoint("TOPLEFT",0,0); bar:SetHeight(27)
+        bar:SetStatusBarColor(.62,.48,.85,1)
+        bar.text:SetText(wandName)
+        if bar.time then bar.time:SetText(("%.1f"):format(left)) end
+        bar:Show(); self.swingOH:Hide(); self.swingRow:Show()
+        return
     end
     if casting or not first then
         self.swingRow:Hide()
