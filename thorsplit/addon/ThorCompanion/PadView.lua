@@ -201,6 +201,18 @@ local function iconOf(a)
         return (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(a.v)) or (GetItemIcon and GetItemIcon(a.v)) or QUESTION
     elseif a.t=="bind" then return BINDICON[a.v] or "Interface/Icons/INV_Misc_Gear_01"
     end
+    -- Smart attack: the wand or ranged weapon's picture when one is
+    -- equipped, else the main hand's
+    if a.t=="macro" and (a.smart or a.name=="Smart attack") then
+        for _,slot in ipairs({18,16}) do
+            local link=GetInventoryItemLink and GetInventoryItemLink("player",slot)
+            local cls,sub=link and C_Item and C_Item.GetItemInfoInstant and select(6,C_Item.GetItemInfoInstant(link))
+            if link and cls==2 and (sub==19 or sub==2 or sub==3 or sub==18 or sub==16) then
+                return GetInventoryItemTexture("player",slot)
+            end
+        end
+        return GetInventoryItemTexture and GetInventoryItemTexture("player",16) or "Interface\\Icons\\Ability_SteelMelee"
+    end
     if a.icon then return a.icon end
     -- /click on one of the game's buttons: that button's own picture
     local frame=tostring(a.v or ""):match("^/click%s+([%w_]+)")

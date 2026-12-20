@@ -429,6 +429,8 @@ SlashCmdList.THORCOMPANION=function(arg)
         C.cardCommand((arg or ""):match("^%s*%S+%s*(.-)%s*$"))
     elseif cmd=="hide" and C.hideCommand then
         C.hideCommand((arg or ""):match("^%s*%S+%s*(.-)%s*$"))
+    elseif cmd=="smart" and C.smartLog then
+        C.smartLog()
     elseif cmd=="bagcheck" and C.bagCheck then
         C.bagCheck()
     elseif cmd=="castbar" then

@@ -154,7 +154,14 @@ local function smartAttack()
         end
         return false
     end
-    local function weapon(sub) return (GetItemSubClassInfo and GetItemSubClassInfo(2,sub)) or nil end
+    -- (the game's own names, else the English ones)
+    local EN={[19]="Wands",[2]="Bows",[3]="Guns",[18]="Crossbows",[16]="Thrown"}
+    local SPELLEN={[5019]="Shoot",[75]="Auto Shot",[2480]="Shoot Bow",[7918]="Shoot Gun",[7919]="Shoot Crossbow",[2764]="Throw"}
+    local function weapon(sub)
+        local n=GetItemSubClassInfo and GetItemSubClassInfo(2,sub)
+        return (type(n)=="string" and n~="" and n) or EN[sub]
+    end
+    local spellName=function(id) local n=spellName(id); return (type(n)=="string" and n~="" and n) or SPELLEN[id] end
     local lines={"#showtooltip"}
     -- (a wand's Shoot: any class that can use wands has it)
     local _,class=UnitClass("player")
@@ -181,9 +188,36 @@ local function smartAttack()
         lines[#lines]=lines[#lines]:gsub(";%s*%[equipped:[^%]]*%][^;]*$","")
         text=table.concat(lines,"\n")
     end
-    return {t="macro",v=text,name="Smart attack",icon="Interface\\Icons\\Ability_SteelMelee"}
+    return {t="macro",v=text,name="Smart attack",smart=true}
 end
 C.smartAttack=smartAttack
+-- /thorcompanion smart: what Smart attack is built from, to the log
+function C.smartLog()
+    ThorCompanionAccountDB=ThorCompanionAccountDB or {}
+    local log={}; ThorCompanionAccountDB.log=log
+    local function say(t)
+        log[#log+1]=t
+        if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff7fd4f5ThorCompanion|r "..t) end
+    end
+    local _,class=UnitClass("player")
+    say("smart "..date("%Y-%m-%d %H:%M:%S").." "..tostring(UnitName("player")).." "..tostring(class))
+    for _,id in ipairs({5019,75,2480,7918,7919,2764,6603}) do
+        local n=C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)
+        local ps=IsPlayerSpell and IsPlayerSpell(id)
+        local info=n and C_Spell and C_Spell.GetSpellInfo and select(2,pcall(C_Spell.GetSpellInfo,n))
+        say(("spell %d name=%s player=%s byname=%s"):format(id,tostring(n),tostring(ps),tostring(info and (info.spellID or "yes"))))
+    end
+    for _,sub in ipairs({19,2,3,18,16}) do
+        local n=GetItemSubClassInfo and GetItemSubClassInfo(2,sub)
+        say(("type %d name=%s equipped=%s"):format(sub,tostring(n),tostring(n and IsEquippedItemType and IsEquippedItemType(n))))
+    end
+    for _,slot in ipairs({16,17,18}) do
+        local link=GetInventoryItemLink("player",slot)
+        local sub=link and select(7,C_Item and C_Item.GetItemInfo and C_Item.GetItemInfo(link) or GetItemInfo(link))
+        say(("slot %d %s type=%s"):format(slot,tostring(link),tostring(sub)))
+    end
+    for line in smartAttack().v:gmatch("[^\n]+") do say("macro: "..line) end
+end
 local function extras()
     local out={}
     out[#out+1]=smartAttack()

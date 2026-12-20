@@ -709,6 +709,8 @@ function P.apply()
                     local a=P.get(p,name,key,layer)
                     if a and a.t=="macro" and type(a.v)=="string" and a.v:match("^/click InputFunctionBindingButton_[%u]+%s*$") then a=nil end
                     local t,v=a and a.t,a and a.t~="clear" and (a.t=="item" and ("item:"..a.v) or a.v) or nil
+                    -- Smart attack: rebuilt from what you know now
+                    if a and a.t=="macro" and (a.smart or a.name=="Smart attack") and C.smartAttack then v=C.smartAttack().v end
                     -- a form's own spell is cast as /cast (and /cancelform
                     -- in that form), so it shifts in and out like the bar
                     if t=="spell" and formSpell[tonumber(v) or v] then
