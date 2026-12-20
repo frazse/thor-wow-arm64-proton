@@ -495,7 +495,8 @@ function home:goalList(view)
             -- ASCII prefixes also work with the client's limited game font.
             local info=false
             local prefix=info and "" or goal.status=="done" and "[Done] " or current and "> " or "- "
-            r[2]:SetText(prefix..plain(goal.text or goal.t)..(goal.countText and ("  "..C.text(goal.countText)) or ""))
+            local count=goal.countText and C.text(goal.countText) or (C.questCount and C.questCount(goal))
+            r[2]:SetText(prefix..plain(goal.text or goal.t)..(count and count~="" and ("  "..count) or ""))
             if info then r[2]:SetTextColor(.62,.78,.9)
             else r[2]:SetTextColor(goal.status=="done" and .55 or .92,goal.status=="done" and .8 or .94,.82) end
             r[3]:SetColorTexture(current and .15 or .095,current and .22 or .105,current and .26 or .12,1)

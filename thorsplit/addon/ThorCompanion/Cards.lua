@@ -257,10 +257,68 @@ local function byInstance(max,log)
     end
     return out
 end
+-- Your spells that land on the target, timed from your own casts: in
+-- combat the game hides every aura API from addons, but your casts (their
+-- spell IDs) still come through. A spell counts when its description says
+-- how long it lasts ("... over 18 sec", "for 10 sec"); kept per target.
+local durations,tracked={},{}
+local function lasts(id)
+    if durations[id]~=nil then return durations[id] or nil end
+    local d=false
+    pcall(function()
+        local text=(C_Spell and C_Spell.GetSpellDescription and C_Spell.GetSpellDescription(id)) or (GetSpellDescription and GetSpellDescription(id))
+        if not (C.readable(text) and type(text)=="string") then return end
+        text=text:lower()
+        for _,pat in ipairs({"over (%d+%.?%d*) sec","for up to (%d+%.?%d*) sec","for (%d+%.?%d*) sec","over (%d+%.?%d*) min","for (%d+%.?%d*) min"}) do
+            local n=tonumber(text:match(pat))
+            if n then d=pat:find("min") and n*60 or n; return end
+        end
+    end)
+    durations[id]=d
+    return d or nil
+end
+local function targetKey()
+    local ok,g=pcall(UnitGUID,"target")
+    if ok and C.readable(g) and type(g)=="string" then return g end
+    return "current"
+end
+do
+    local f=CreateFrame("Frame")
+    f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED","player")
+    f:RegisterEvent("PLAYER_TARGET_CHANGED")
+    f:SetScript("OnEvent",function(_,event,_,_,id)
+        if event=="PLAYER_TARGET_CHANGED" then tracked.current=nil return end
+        local okId,sid=pcall(function() return tonumber(id) end)
+        if not (okId and sid) then return end
+        local okH,hostile=pcall(function() return UnitExists("target") and UnitCanAttack("player","target") and true or false end)
+        if not (okH and hostile) then return end
+        local d=lasts(sid)
+        if not d then return end
+        local key=targetKey()
+        tracked[key]=tracked[key] or {}
+        tracked[key][sid]={at=GetTime(),dur=d,icon=(C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(sid)) or nil}
+    end)
+end
+local function trackedDebuffs(max)
+    local list=tracked[targetKey()]
+    if not list then return {} end
+    local okD,dead=pcall(UnitIsDead,"target")
+    if okD and dead==true then return {} end
+    local now,out=GetTime(),{}
+    for id,t in pairs(list) do
+        if now>=t.at+t.dur then list[id]=nil
+        else out[#out+1]={own=true,icon=t.icon,start=t.at,dur=t.dur} end
+    end
+    table.sort(out,function(a,b) return a.start<b.start end)
+    while #out>max do table.remove(out) end
+    return out
+end
 function C.targetDebuffs(max)
     if InCombatLockdown and InCombatLockdown() then
         local list=byInstance(max)
         if list and #list>0 then return list end
+        list=trackedDebuffs(max)
+        if #list>0 then return list end
         return gameTargetDebuffs(max)
     end
     local out={}
@@ -369,7 +427,10 @@ register("target",{title="Target",
         local shown=#list
         for i,a in ipairs(list) do
             local f=o.auras[i]
-            if a.instance then
+            if a.own then
+                if a.icon then pcall(f.icon.SetTexture,f.icon,a.icon) end
+                f.cd:SetCooldown(a.start,a.dur)
+            elseif a.instance then
                 if a.icon then pcall(f.icon.SetTexture,f.icon,a.icon) end
                 local okS=false
                 if a.durationObject and f.cd.SetCooldownFromDurationObject then

@@ -489,6 +489,7 @@ local function questCount(goal)
     if #parts==0 then return nil end
     return table.concat(parts,"  ")
 end
+C.questCount=questCount
 local function limit(s)
     -- Avoid splitting UTF-8 bytes; WoW fontstring max lines handles long text.
     return (C.text(s):gsub("|H.-|h(.-)|h","%1"):gsub("|T.-|t",""):gsub("|A.-|a",""))

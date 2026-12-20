@@ -132,6 +132,7 @@ local function canChange(f)
         and not (f.IsForbidden and f:IsForbidden())
         and not (f.IsProtected and f:IsProtected())
 end
+local nativeHooked,nativeFaded={},nil
 local function releaseNative()
     if nativeFrame and canChange(nativeFrame) then
         nativeFrame:SetShown(nativeWasShown)
@@ -149,6 +150,22 @@ local function updateNative()
     nativeButton:SetShown(page~="home")
     if nativeFrame~=f and canChange(f) then
         nativeFrame,nativeWasShown,nativeWanted=f,f:IsShown(),false
+    end
+    -- Polestar shows its window again around combat: hidden the moment it
+    -- shows (see-through while in combat, where it can't be hidden), so it
+    -- doesn't flash up on the main screen
+    if not nativeHooked[f] then
+        nativeHooked[f]=true
+        f:HookScript("OnShow",function(self)
+            if nativeFrame~=self or nativeWanted then pcall(self.SetAlpha,self,1) return end
+            if canChange(self) then self:Hide()
+            else pcall(self.SetAlpha,self,0); nativeFaded=true end
+        end)
+    end
+    if nativeFaded and canChange(f) then
+        nativeFaded=nil
+        if not nativeWanted then f:Hide() end
+        pcall(f.SetAlpha,f,1)
     end
     if nativeFrame==f and canChange(f) and not nativeWanted and f:IsShown() then f:Hide() end
     nativeLabel(nativeWanted)
@@ -195,6 +212,7 @@ local function build()
     nativeButton:SetScript("OnClick",function()
         if not canChange(nativeFrame) then return end
         nativeWanted=not nativeWanted
+        pcall(nativeFrame.SetAlpha,nativeFrame,1)
         nativeFrame:SetShown(nativeWanted)
         nativeLabel(nativeWanted)
     end)
