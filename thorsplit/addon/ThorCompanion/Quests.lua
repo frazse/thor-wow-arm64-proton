@@ -513,14 +513,16 @@ function quests:detail()
     self.dScore:SetText(bestText or ""); self.dScore:SetShown(bestText~=nil)
     -- story text: whatever fits between the last line and the buttons
     local below=(bestText and self.dScore) or (#items>0 and self.dRewards[1]) or anchor
+    -- (every line above starts at the panel's left edge + 8, so the story
+    -- hangs from the last one's bottom-left)
     self.dStory:ClearAllPoints()
-    self.dStory:SetPoint("TOPLEFT",d,"TOPLEFT",8,0)
-    self.dStory:SetPoint("TOP",below,"BOTTOM",0,-8)
-    self.dStory:SetPoint("BOTTOMRIGHT",d,"BOTTOMRIGHT",-8,88)
-    if self.dStory.SetMaxLines then
-        local h=(self.dStory:GetHeight() or 0)
-        self.dStory:SetMaxLines(math.max(0,math.floor(h/13)))
-    end
+    self.dStory:SetPoint("TOPLEFT",below,"BOTTOMLEFT",0,-8)
+    self.dStory:SetWidth(DETW-16)
+    local top,bottom=below:GetBottom(),d:GetBottom()
+    local room=(top and bottom) and (top-8-(bottom+88)) or 78
+    local lines=math.floor(room/13)
+    if self.dStory.SetMaxLines then self.dStory:SetMaxLines(math.max(1,lines)) end
+    if lines<1 then story="" end
     self.dStory:SetText(story); self.dStory:SetShown(story~="")
     -- actions
     self.trackLabel:SetText(watched(q) and "Untrack" or "Track")
