@@ -219,6 +219,8 @@ function C.smartLog()
     end
     for line in smartAttack().v:gmatch("[^\n]+") do say("macro: "..line) end
     say("autorepeat shoot="..tostring(C.autoRepeat and C.autoRepeat(5019)).." C_Spell="..tostring(C_Spell and C_Spell.IsAutoRepeatSpell~=nil).." global="..tostring(IsAutoRepeatSpell~=nil))
+    local rg=_G.SwingTimerRangedFrame
+    say("cast="..tostring((UnitCastingInfo("player")))..","..tostring((UnitChannelInfo("player"))).." rangedbar="..tostring(rg and rg:IsShown()).." home="..tostring(C.homeSwingDebug and C.homeSwingDebug()))
     say("wand shot="..tostring(C.wandShot and (GetTime()-C.wandShot.at)).." casts="..table.concat(C.lastCast or {},","))
 end
 local function extras()

@@ -628,7 +628,8 @@ function view:update(force)
         local fl=gb and gb.GetName and _G[(gb:GetName() or "").."Flash"]
         local mine=P.resolve(P.profile(),key,layer,P.condition(P.profile()),P.currentForm())
         local on
-        if mine then on=hold=="" and attacking and attacks(mine)
+        -- (ours blinks like the game's button: on and off every 0.4 s)
+        if mine then on=hold=="" and attacking and attacks(mine) and (GetTime()%.8)<.4
         else on=hold=="" and fl and fl.IsShown and fl:IsShown() end
         if sl.flash then sl.flash:SetShown(on and true or false) end
     end

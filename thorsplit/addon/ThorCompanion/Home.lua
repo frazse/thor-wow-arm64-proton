@@ -366,6 +366,11 @@ function home:live(dt)
     if self.worldOn then self:followWorld(dt)
     elseif not C.nativeMinimapActive() then self.map:live(dt,true) end
 end
+function C.homeSwingDebug()
+    local h=home
+    return ("casting=%s row=%s mh=%s strip=%s"):format(tostring(h.castKey),tostring(h.swingRow and h.swingRow:IsShown()),
+        tostring(h.swingMH and h.swingMH:IsShown()),tostring(h.swingStrip and h.swingStrip:IsShown()))
+end
 function home:swingLive(casting)
     if not self.swingRow then return end
     setupSwing()
@@ -390,8 +395,9 @@ function home:swingLive(casting)
     local wandName=(C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(5019)) or "Shoot"
     local wanding=C.autoRepeat and C.autoRepeat(5019) or false
     local now=GetTime()
-    if not on(rg) and C.wandShot and (wanding or now-C.wandShot.at<C.wandShot.dur) then
-        local w=C.wandShot
+    -- (shooting but no shot seen yet: the bar shows, waiting for one)
+    if not on(rg) and (wanding or (C.wandShot and now-C.wandShot.at<C.wandShot.dur)) then
+        local w=C.wandShot or {at=now,dur=1}
         local left=math.max(0,w.dur-(now-w.at))
         local bar=casting and self.swingStrip or self.swingMH
         bar:SetMinMaxValues(0,w.dur); bar:SetValue(math.min(w.dur,now-w.at))
