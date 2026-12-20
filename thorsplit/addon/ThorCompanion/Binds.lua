@@ -255,12 +255,13 @@ function binds:build(frame)
     end
     for key,p in pairs(PIC) do
         local cx=p[1]<0 and 230 or 430
-        place(key,cx+p[2]*40,-66+p[3]*38,34)
+        -- (Up / Y on top: y grows downward as a negative offset)
+        place(key,cx+p[2]*40,-88-p[3]*38,34)
     end
-    for i,key in ipairs(SHOULDERS) do place(key,170+(i-1)*52+(i>3 and 32 or 0),-148,30) end
+    for i,key in ipairs(SHOULDERS) do place(key,170+(i-1)*52+(i>3 and 32 or 0),-170,30) end
     -- the selected button's card
     local card=CreateFrame("Frame",nil,m)
-    card:SetPoint("TOPLEFT",138,-172); card:SetSize(438,186)
+    card:SetPoint("TOPLEFT",138,-194); card:SetPoint("BOTTOMRIGHT",m,"BOTTOMRIGHT",0,0)
     fill(card,.07,.1,.125)
     self.card=card
     self.cIcon=iconButton(card,44,false); self.cIcon:SetPoint("TOPLEFT",8,-8); self.cIcon:EnableMouse(false)

@@ -40,13 +40,13 @@ function settings:build(frame)
     for i,v in ipairs({{"general","General"},{"binds","Binds"}}) do
         local b,bg,lab=C.button(frame,v[2],100,26,function() self.view=v[1]; C.refresh() end)
         -- (up in the page's header, left of Hide)
-        b:SetPoint("BOTTOMRIGHT",frame,"TOPRIGHT",-(2-i)*104-94,14)
+        b:SetPoint("BOTTOMRIGHT",frame,"TOPRIGHT",-(2-i)*104-110,14)
         lab:SetFont(STANDARD_TEXT_FONT,13,"")
         self.tabs[v[1]]=bg
     end
     self.general=CreateFrame("Frame",nil,frame); self.general:SetAllPoints(frame)
     self.bindsFrame=CreateFrame("Frame",nil,frame)
-    self.bindsFrame:SetPoint("TOPLEFT",0,0); self.bindsFrame:SetPoint("BOTTOMRIGHT")
+    self.bindsFrame:SetPoint("TOPLEFT",0,0); self.bindsFrame:SetPoint("BOTTOMRIGHT",0,-36)
     if C.bindsPanel then C.bindsPanel.frame=self.bindsFrame; C.bindsPanel:build(self.bindsFrame) end
     frame=self.general
     self.rows={}
