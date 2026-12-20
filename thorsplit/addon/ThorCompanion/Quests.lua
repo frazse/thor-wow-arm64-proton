@@ -246,9 +246,21 @@ function quests:build(frame)
         r.badge=badge(r); r.badge:SetPoint("TOPRIGHT",-6,-5)
         r.zone=label(r,12,{.85,.71,.35},LISTW-8); r.zone:SetPoint("BOTTOMLEFT",2,3)
         local index=i
-        r:SetScript("OnClick",function() local q=self.shown and self.shown[index]; if q then self.sel=q.id or q.index; self.confirm=nil; C.refresh() end end)
+        r:SetScript("OnClick",function()
+            -- (a drag that scrolled the list isn't a tap)
+            if self.dragMoved then self.dragMoved=false return end
+            local q=self.shown and self.shown[index]
+            if q then self.sel=q.id or q.index; self.confirm=nil; C.refresh() end
+        end)
+        r:HookScript("OnMouseDown",function() self:dragStart() end)
         self.rows[i]=r
     end
+    -- touch: drag the list up / down; mouse wheel too
+    self.list:EnableMouse(true)
+    self.list:SetScript("OnMouseDown",function() self:dragStart() end)
+    if self.list.EnableMouseWheel then self.list:EnableMouseWheel(true) end
+    self.list:SetScript("OnMouseWheel",function(_,delta) self:scroll(-delta) end)
+    self.list:SetScript("OnUpdate",function() self:dragUpdate() end)
     -- detail panel
     local d=CreateFrame("Frame",nil,frame)
     d:SetPoint("TOPLEFT",DETX,-30); d:SetSize(DETW,LISTH)
@@ -297,6 +309,33 @@ function quests:build(frame)
     self.dropBtn,self.dropBg,self.dropLabel=act("Abandon",14+half,8,function() self:abandon() end,.23,.12,.13)
     self.status=label(d,11,{.75,.8,.84},DETW-16); self.status:SetPoint("BOTTOMLEFT",8,74)
 end
+local STEP=46   -- one row's worth of finger movement
+function quests:scroll(n)
+    local max=math.max(0,(self.listCount or 0)-1)
+    local new=math.max(0,math.min(max,self.offset+n))
+    if new~=self.offset then self.offset=new; C.refresh() return true end
+end
+local function cursorY(f)
+    local _,y=GetCursorPosition()
+    return (y or 0)/((f:GetEffectiveScale()) or 1)
+end
+function quests:dragStart()
+    self.dragY=cursorY(self.list)
+    self.dragOffset=self.offset
+    self.dragMoved=false
+end
+function quests:dragUpdate()
+    if not self.dragY then return end
+    if not IsMouseButtonDown("LeftButton") then self.dragY=nil return end
+    -- finger up: the list moves up, later quests come into view
+    local dy=cursorY(self.list)-self.dragY
+    if math.abs(dy)<12 and not self.dragMoved then return end
+    local steps=dy>0 and math.floor(dy/STEP+.5) or -math.floor(-dy/STEP+.5)
+    local max=math.max(0,(self.listCount or 0)-1)
+    local want=math.max(0,math.min(max,(self.dragOffset or 0)+steps))
+    self.dragMoved=true
+    if want~=self.offset then self.offset=want; C.refresh() end
+end
 function quests:current()
     for _,q in ipairs(self.all or {}) do if (q.id or q.index)==self.sel then return q end end
 end
@@ -344,6 +383,7 @@ function quests:refresh()
         if k==self.filter then p.bg:SetColorTexture(.13,.27,.35,1) else p.bg:SetColorTexture(.105,.13,.16,1) end
     end
     local list=filtered(all,self.filter)
+    self.listCount=#list
     if self.offset>=#list then self.offset=math.max(0,#list-1) end
     if not self:current() then
         -- the Polestar step's quest first, else the first one
