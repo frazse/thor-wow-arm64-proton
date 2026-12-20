@@ -423,4 +423,5 @@ learn:SetScript("OnEvent",function(_,event,id)
     -- (just after learning, the spellbook may not list it yet)
     if id then C_Timer.After(.5,function() pcall(offer,id) end) end
 end)
-C.register("binds","Binds",binds)
+-- (shown inside the Settings tab)
+C.bindsPanel=binds

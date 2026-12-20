@@ -89,6 +89,29 @@ register("pet",{title="Pet",secure=true,visibility="[@pet,exists] show; hide",
             end
             y=y-height-4
         end
+        -- Auto: while it's on, a tap on an ability switches its auto-cast
+        -- instead of casting it (a secure switch, so it works in combat;
+        -- a hold can't be timed by secure code)
+        local auto=CreateFrame("Button","ThorCompanionPetAuto",f,"SecureHandlerClickTemplate")
+        auto:SetSize(38,16); auto:SetPoint("TOPRIGHT",-4,-6)
+        auto:RegisterForClicks("AnyUp")
+        auto.bg=C.fill(auto,.15,.19,.23)
+        auto.label=C.label(auto,10,{.79,.83,.86}); auto.label:SetPoint("CENTER"); auto.label:SetText("Auto")
+        local n=0
+        for _,b in ipairs(o.buttons) do
+            if b.ability then n=n+1; auto:SetFrameRef("a"..n,b) end
+        end
+        auto:SetAttribute("count",n)
+        auto:SetAttribute("_onclick",[[
+            local on=not self:GetAttribute("on")
+            self:SetAttribute("on",on)
+            for i=1,(self:GetAttribute("count") or 0) do
+                local b=self:GetFrameRef("a"..i)
+                if b then b:SetAttribute("type",on and "macro" or "pet") end
+            end
+        ]])
+        o.auto=auto
+        o.name:SetWidth(w-48-42)
         return o
     end,
     update=function(o)
@@ -103,12 +126,22 @@ register("pet",{title="Pet",secure=true,visibility="[@pet,exists] show; hide",
         o.sub:SetText(table.concat(parts," · "))
         unitBar(o.hp,UnitHealth("pet"),UnitHealthMax("pet"))
         unitBar(o.mp,UnitPower("pet"),UnitPowerMax("pet"))
+        local autoOn=o.auto and o.auto:GetAttribute("on")
+        if o.auto then
+            o.auto.bg:SetColorTexture(autoOn and .35 or .15,autoOn and .29 or .19,autoOn and .12 or .23,1)
+            o.auto.label:SetTextColor(autoOn and .94 or .79,autoOn and .85 or .83,autoOn and .54 or .86)
+        end
         for _,b in ipairs(o.buttons) do
             local ok,name,tex,isToken,isActive,autoAllowed,autoOn=pcall(GetPetActionInfo,b.slot)
             if ok and name then
                 if isToken then name=_G[name] or name; tex=_G[tex] or tex end
                 if b.ability then
                     b.icon:SetTexture(tex); b.icon:Show(); b.label:SetText("")
+                    -- (what a tap does in Auto mode: its name, set out of combat)
+                    if not InCombatLockdown() and autoAllowed and b.autoName~=name then
+                        b.autoName=name
+                        b:SetAttribute("macrotext","/petautocasttoggle "..tostring(name))
+                    end
                 else
                     b.icon:Hide()
                     local short=tostring(name or ""):gsub("ressive$","r."):gsub("ensive$","."):gsub("ssive$","ss.")
@@ -391,9 +424,13 @@ end
 local function assigned()
     local s=settings()
     if s.center and s.center~="none" and CARDS[s.center] then return {center=s.center} end
+    -- (in a group the "in a group" choice, when set, takes the side's place)
+    local grouped=IsInGroup and IsInGroup()
+    local left=(grouped and s.leftGroup) or s.left
+    local right=(grouped and s.rightGroup) or s.right
     local out={}
-    if s.left and s.left~="none" and CARDS[s.left] then out.left=s.left end
-    if s.right and s.right~="none" and CARDS[s.right] and s.right~=s.left then out.right=s.right end
+    if left and left~="none" and CARDS[left] and not CARDS[left].center then out.left=left end
+    if right and right~="none" and CARDS[right] and not CARDS[right].center and right~=left then out.right=right end
     return out
 end
 -- where the crosses go: (D-pad centre, face buttons centre)
