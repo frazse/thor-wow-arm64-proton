@@ -4,7 +4,8 @@
 --             target), with your class's rez; in a fight only a battle rez.
 --   Dispel:   removes a debuff you can remove from the next player who has
 --             one, with the right spell for its kind.
---   Quest:    uses the quest item in your bags that has a use.
+--   Quest:    uses the quest item of Polestar's current step, else the
+--             first quest item in your bags that has a use.
 -- Out of a fight our code picks the player (or item) a few times a second
 -- and aims a secure button at them. In a fight nothing may be re-aimed from
 -- here, so the button's own secure code picks at the press: the first dead
@@ -115,7 +116,23 @@ local function pickDispel(spells)
         end
     end
 end
+-- Polestar's own quest item button holds the item for the current guide
+-- step ("item:<id>" on it): that one first, so the bind matches the step.
+local function polestarItem()
+    local b=rawget(_G,"PolestarQuestItemButton")
+    if type(b)~="table" or not b.GetAttribute then return end
+    local ok,item=pcall(b.GetAttribute,b,"item")
+    local id=ok and type(item)=="string" and tonumber(item:match("item:(%d+)")) or (ok and tonumber(item))
+    if not id then return end
+    -- (only while it's in your bags)
+    local count=(C_Item and C_Item.GetItemCount and C_Item.GetItemCount(id)) or (GetItemCount and GetItemCount(id)) or 0
+    if (tonumber(count) or 0)<1 then return end
+    local icon=(C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(id)) or nil
+    return id,icon
+end
 local function questItem()
+    local pid,picon=polestarItem()
+    if pid then return pid,picon end
     if not (C_Container and C_Container.GetContainerNumSlots) then return end
     for bag=0,4 do
         for slot=1,C_Container.GetContainerNumSlots(bag) do
