@@ -746,8 +746,12 @@ function home:swingLive(casting)
     setupSwing()
     local mh,oh,rg=gameSwing("mh"),gameSwing("oh"),gameSwing("rg")
     local function on(f) return f and f:IsShown() and true or false end
+    -- (only in a fight or while attacking: otherwise the row is the cast bar)
+    local fighting=(UnitAffectingCombat and UnitAffectingCombat("player")) or false
+    if not fighting then pcall(function() fighting=IsCurrentSpell(6603) or false end) end
     local first,second
-    if on(rg) and not on(mh) then first=rg
+    if not fighting then first=nil
+    elseif on(rg) and not on(mh) then first=rg
     elseif on(mh) then first=mh; second=on(oh) and oh or nil end
     for _,f in ipairs({mh,oh,rg}) do if f then hideGameSwing(f) end end
     local function copy(to,from)
@@ -770,7 +774,11 @@ function home:swingLive(casting)
         local far=false
         pcall(function() far=f.StatusBar:GetAlpha()<.99 end)
         if far then bar:SetStatusBarColor(.8,.25,.22,1) else bar:SetStatusBarColor(r,g,b,1) end
-        bar.text:SetText(name)
+        -- the game's own word for the swing ("Main Hand", "Off Hand",
+        -- "Ranged"...), ours if it has none
+        local tl=f.StatusBar.TypeLabel
+        local okN,word=pcall(tl and tl.GetText or function() end,tl)
+        if not (okN and pcall(bar.text.SetText,bar.text,word or name)) then bar.text:SetText(name) end
         local tl=f.StatusBar.TimeLabel
         if bar.time then
             local okT,t=pcall(tl and tl.GetText or function() end,tl)

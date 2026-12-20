@@ -6,7 +6,7 @@ local _, C = ...
 local view={}
 view.__index=view
 
-local SIZE=46
+local SIZE=40
 local CROSS={Up={0,1},Down={0,-1},Left={-1,0},Right={1,0},Y={0,1},A={0,-1},X={-1,0},B={1,0}}
 local SHOULDERS={"L3","LB","SE","ST","RB","R3"}
 local LABEL={A="A",B="B",X="X",Y="Y",Up="Up",Down="Down",Left="Left",Right="Right",LB="LB",RB="RB",L3="L3",R3="R3",SE="Select",ST="Start"}
@@ -46,14 +46,18 @@ local function slot(parent,size,label)
     if cd.SetDrawEdge then cd:SetDrawEdge(false) end
     if cd.SetSwipeTexture then pcall(cd.SetSwipeTexture,cd,"Interface/CharacterFrame/TempPortraitAlphaMask") end
     if cd.SetUseCircularEdge then pcall(cd.SetUseCircularEdge,cd,true) end
-    local key=C.label(f,12,{.78,.85,.9})
-    key:SetFont(STANDARD_TEXT_FONT,12,"OUTLINE")
-    key:SetPoint("TOPRIGHT",f,"TOPRIGHT",4,4)
+    -- the button's name as a small badge inside the icon's top corner, the
+    -- action's name under it, no wider than the gap to its neighbours
+    local key=C.label(f,10,{.78,.85,.9})
+    key:SetFont(STANDARD_TEXT_FONT,10,"OUTLINE")
+    key:SetPoint("TOPLEFT",f,"TOPLEFT",1,-1)
     key:SetText(label)
-    local name=C.label(f,11,{.92,.94,.82})
-    name:SetFont(STANDARD_TEXT_FONT,11,"OUTLINE")
+    f.keyLabel=key
+    local name=C.label(f,10,{.92,.94,.82})
+    name:SetFont(STANDARD_TEXT_FONT,10,"OUTLINE")
     name:SetPoint("TOP",f,"BOTTOM",0,-1)
-    name:SetWidth(size+30)
+    name:SetWidth(size+8)
+    name:SetJustifyH("CENTER")
     if name.SetMaxLines then name:SetMaxLines(1) end
     local hp=CreateFrame("StatusBar",nil,f)
     hp:SetStatusBarTexture("Interface/Buttons/WHITE8X8")
@@ -88,6 +92,10 @@ local function slot(parent,size,label)
     onRim:SetVertexColor(1,.8,.2)
     onRim:SetBlendMode("ADD")
     onRim:Hide()
+    -- (the badge above the cooldown swipe and glows)
+    local top=CreateFrame("Frame",nil,f)
+    top:SetAllPoints(f); top:SetFrameLevel(cd:GetFrameLevel()+2)
+    key:SetParent(top)
     return {f=f,icon=icon,cd=cd,name=name,hp=hp,flash=flash,on=on,onRim=onRim}
 end
 
@@ -98,11 +106,11 @@ function C.newPadView(dock,row)
     holder:SetAllPoints(dock)
     holder:SetFrameLevel(dock:GetFrameLevel()+3)
     self.holder=holder
-    local step=SIZE+8
+    local step=SIZE+4
     for key,pos in pairs(CROSS) do
         local s=slot(holder,SIZE,LABEL[key])
         local cx=(key=="Up" or key=="Down" or key=="Left" or key=="Right") and 150 or 426
-        s.f:SetPoint("CENTER",holder,"TOPLEFT",cx+pos[1]*step,-72+pos[2]*step)
+        s.f:SetPoint("CENTER",holder,"TOPLEFT",cx+pos[1]*step,-66+pos[2]*step)
         self.slots[key]=s
     end
     self.state=C.label(holder,14,{.62,.78,.9})
