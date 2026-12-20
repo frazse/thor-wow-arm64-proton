@@ -491,6 +491,13 @@ local function compare(o)
     local ilA=C.itemLevel and C.itemLevel(o.link) or 0
     local ilB=C.itemLevel and C.itemLevel(cur) or 0
     lines[#lines+1]="vs "..(cur:match("|h%[(.-)%]|h") or "worn").." (ilvl "..ilB..")"
+    -- Polestar's score for your spec, where it gives one
+    local up,delta,pct
+    if C.gearScore then up,delta,pct=C.gearScore(o.link) end
+    if delta then
+        local col=delta>0 and "|cff4de07a" or delta<0 and "|cfff07070" or "|cffc8ccd0"
+        lines[#lines+1]=col.."Score "..C.gearPointsText(delta,pct).."|r"
+    end
     if stats then
         local okA,a=pcall(stats,o.link)
         local okB,b=pcall(stats,cur)
@@ -510,6 +517,8 @@ local function compare(o)
         end
         if #diffs==0 then lines[#lines+1]="Same stats" end
     end
+    local by=delta and C.gearScoredBy and C.gearScoredBy()
+    if by then lines[#lines+1]="|cff8a96a3"..by.."|r" end
     return table.concat(lines,"\n"),ilA-ilB
 end
 local function getTooltip(o)

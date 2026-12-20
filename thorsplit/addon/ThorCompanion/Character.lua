@@ -198,6 +198,46 @@ function C.equippedFor(equipLoc)
 end
 -- Bag items that are upgrades ("bag:slot" keys), for the Bags tab.
 local upCache,upTime
+-- Polestar's gear advice, where it gives one: its answer (per spec, from
+-- the stat weights it gets from Forever Leveling BiS) decides upgrades;
+-- otherwise item level does. Only Polestar's own functions are called.
+local function polestarGear()
+    local P=_G.Polestar
+    local G=type(P)=="table" and P.Gear
+    if type(G)=="table" and type(G.CanScore)=="function" and type(G.IsUpgrade)=="function" then
+        local ok,can=pcall(G.CanScore)
+        if ok and can then return G end
+    end
+end
+-- true / false, and its gain (points, %); nil when Polestar can't say
+function C.gearScore(link)
+    local G=link and polestarGear()
+    if not G then return nil end
+    local ok,up,delta,pct=pcall(G.IsUpgrade,link)
+    if not ok or up==nil then return nil end
+    if type(delta)~="number" then return nil end
+    return up and true or false,delta,type(pct)=="number" and pct or nil
+end
+-- "Scored by ... (spec)" for the compare panel, nil without Polestar's scoring
+function C.gearScoredBy()
+    local G=polestarGear()
+    if not (G and type(G.ScoredFor)=="function") then return nil end
+    local ok,t=pcall(G.ScoredFor,false)
+    return ok and type(t)=="string" and t or nil
+end
+function C.gearPointsText(delta,pct)
+    local G=polestarGear()
+    if G and type(G.PointsText)=="function" then
+        local ok,t=pcall(G.PointsText,delta,pct)
+        if ok and type(t)=="string" then return t end
+    end
+    return string.format("%+.1f",delta)
+end
+local function better(o,cur)
+    local up=C.gearScore(o.link)
+    if up~=nil then return up end
+    return not cur or o.ilvl>cur.ilvl
+end
 function C.gearUpgrades()
     local now=GetTime()
     if upCache and now-(upTime or 0)<2 then return upCache end
@@ -205,7 +245,7 @@ function C.gearUpgrades()
     for slot,list in pairs(bagCandidates()) do
         local cur=equipped(slot)
         for _,o in ipairs(list) do
-            if o.usable and (not cur or o.ilvl>cur.ilvl) then out[o.bag..":"..o.slot]=true end
+            if o.usable and better(o,cur) then out[o.bag..":"..o.slot]=true end
         end
     end
     upCache,upTime=out,now
@@ -526,21 +566,21 @@ function char:gearItems()
         for _,o in ipairs(cands[self.pick] or {}) do
             if o.usable then items[#items+1]={icon=o.icon,name=o.name,quality=o.quality,
                 value="ilvl "..o.ilvl,
-                up=(not cur or o.ilvl>cur.ilvl) and "+" or nil,equipFrom=o} end
+                up=better(o,cur) and "+" or nil,equipFrom=o} end
         end
         if #items==0 then items[1]={name="No bag items you can use fit this slot.",value=""} end
         return items
     end
     for _,s in ipairs(SLOTS) do
         local o=equipped(s[1])
-        local better
+        local found
         for _,c in ipairs(cands[s[1]] or {}) do
-            if c.usable and (not o or c.ilvl>o.ilvl) then better=c break end
+            if c.usable and better(c,o) then found=c break end
         end
         local value=o and ("ilvl "..o.ilvl) or ""
         if o and o.durability and o.durability<1 then value=string.format("%d%%  ",o.durability*100)..value end
         items[#items+1]={slot=s[1],icon=o and o.icon or nil,name=o and o.name or (s[2].." (empty)"),
-            quality=o and o.quality or nil,empty=not o,value=value,up=better and "+" or nil,
+            quality=o and o.quality or nil,empty=not o,value=value,up=found and "+" or nil,
             low=o and o.durability and o.durability<.25}
     end
     return items
