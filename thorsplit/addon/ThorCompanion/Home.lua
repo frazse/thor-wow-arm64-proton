@@ -510,149 +510,35 @@ local function toggleDock()
     C.db.dockCF=true
     C.refresh()
 end
--- Swing timers: main hand, off hand and ranged (Auto Shot / Shoot),
--- from the combat log and the player's attack speeds.
-local swing={mh={},oh={},rg={}}
-local NEXTSWING={}   -- spells that replace a melee swing (by name)
-for _,id in ipairs({78,845,6807,2973}) do  -- Heroic Strike, Cleave, Maul, Raptor Strike
-    local nm=(C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)) or (GetSpellInfo and GetSpellInfo(id))
-    if nm then NEXTSWING[nm]=true end
+-- Swing timers: the game times swings itself (its own swing bars,
+-- SwingTimerMainHandFrame / OffHand / Ranged, switched on by the
+-- showSwingTimer setting). Its bars are only read and kept see-through;
+-- ours, on Home, show the same value (a number the addon can't read in
+-- combat goes on to our bar as it is: bars take one).
+local GAMESWING={mh="SwingTimerMainHandFrame",oh="SwingTimerOffHandFrame",rg="SwingTimerRangedFrame"}
+local function gameSwing(kind)
+    local f=_G[GAMESWING[kind]]
+    return type(f)=="table" and f.StatusBar and f or nil
 end
-local RANGED={[75]=true,[5019]=true}       -- Auto Shot, Shoot (wands)
--- (in combat the game hands addons attack speeds it won't let them read:
--- the last readable ones, kept from out of combat, are used then)
-local speedCache={}
-local function speeds()
-    local mh,oh=UnitAttackSpeed("player")
-    local rg=UnitRangedDamage and UnitRangedDamage("player")
-    mh,oh,rg=C.number(mh),C.number(oh),C.number(rg)
-    if mh then speedCache.mh,speedCache.oh=mh,oh end
-    if rg then speedCache.rg=rg end
-    return mh or speedCache.mh,(mh and oh) or speedCache.oh,rg or speedCache.rg
+-- the game's bars held see-through while ours show them
+local function hideGameSwing(f)
+    if f.thorAlphaHook then return end
+    f.thorAlphaHook=true
+    pcall(f.SetAlpha,f,0)
+    pcall(hooksecurefunc,f,"SetAlpha",function(self,a)
+        if self.thorBusy or a==0 then return end
+        self.thorBusy=true; pcall(self.SetAlpha,self,0); self.thorBusy=false
+    end)
 end
-local swingLog
-local function slog(text)
-    if swingLog and #swingLog<300 then swingLog[#swingLog+1]=string.format("%.1f %s",GetTime()-swingLog.t0,text) end
+local swingSetup
+local function setupSwing()
+    if swingSetup then return end
+    if InCombatLockdown and InCombatLockdown() then return end
+    swingSetup=true
+    local ok,v=pcall(GetCVar,"showSwingTimer")
+    if ok and v~=nil and v~="1" then pcall(SetCVar,"showSwingTimer","1") end
 end
-function C.swingDebug()
-    ThorCompanionAccountDB=ThorCompanionAccountDB or {}
-    swingLog={t0=GetTime()}
-    ThorCompanionAccountDB.log=swingLog
-    swingLog[1]="swing "..date("%Y-%m-%d %H:%M:%S").." speeds "..tostring(speedCache.mh).."/"..tostring(speedCache.oh).."/"..tostring(speedCache.rg)
-        .." combatlog="..tostring(C.swingCLEU)
-    -- the range answers too, once a second
-    local n=0
-    local function probe()
-        if not swingLog or n>=20 then return end
-        n=n+1
-        if C.padRangeProbe then slog(C.padRangeProbe()) end
-        C_Timer.After(1,probe)
-    end
-    probe()
-    print("|cff66ccffThorCompanion|r: swing log for 20 s: attack something, then /reload and send the file")
-    C_Timer.After(20,function() slog("done"); swingLog=nil end)
-end
-local function startSwing(t,dur)
-    if not dur or dur<=0 then slog("no readable speed") return end
-    t.start,t.dur=GetTime(),dur
-end
-local swingEvents=CreateFrame("Frame")
-local cleuOK=pcall(swingEvents.RegisterEvent,swingEvents,"COMBAT_LOG_EVENT_UNFILTERED")
-C.swingCLEU=cleuOK
--- Without the combat log (addons can't have it here): auto attack's own
--- start, then one swing per attack speed while it stays on, kept in step
--- with your target being hit or missed (UNIT_COMBAT) where it lines up.
-swingEvents:RegisterEvent("PLAYER_ENTER_COMBAT")
-swingEvents:RegisterEvent("PLAYER_LEAVE_COMBAT")
-swingEvents:RegisterUnitEvent("UNIT_COMBAT","target")
-swingEvents:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
-swingEvents:RegisterEvent("UPDATE_SHAPESHIFT_FORM")
-swingEvents:RegisterEvent("PLAYER_ENTERING_WORLD")
-swingEvents:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
-swingEvents:RegisterEvent("UNIT_ATTACK_SPEED")
-swingEvents:RegisterEvent("PLAYER_REGEN_ENABLED")
-swingEvents:SetScript("OnEvent",function(_,event,...)
-    local unit,_,spellID=...
-    if event=="COMBAT_LOG_EVENT_UNFILTERED" then
-        if not CombatLogGetCurrentEventInfo then return end
-        local info={CombatLogGetCurrentEventInfo()}
-        local sub,src=info[2],info[4]
-        if not (C.readable(sub) and C.readable(src)) then slog("unreadable combat log event") return end
-        if src~=UnitGUID("player") then return end
-        C.swingSawLog=true
-        slog(tostring(sub).." 13="..tostring(C.readable(info[13]) and info[13]).." 21="..tostring(C.readable(info[21]) and info[21]))
-        local mh,oh=speeds()
-        if sub=="SWING_DAMAGE" then
-            if info[21] then startSwing(swing.oh,oh) else startSwing(swing.mh,mh) end
-        elseif sub=="SWING_MISSED" then
-            if info[13] then startSwing(swing.oh,oh) else startSwing(swing.mh,mh) end
-        elseif (sub=="SPELL_DAMAGE" or sub=="SPELL_MISSED") and NEXTSWING[info[13] or ""] then
-            startSwing(swing.mh,mh)
-        end
-    elseif event=="PLAYER_ENTER_COMBAT" then
-        slog("auto attack on")
-        swing.auto=true
-        local mh,oh=speeds()
-        startSwing(swing.mh,mh)
-        if oh then startSwing(swing.oh,oh) end
-    elseif event=="PLAYER_LEAVE_COMBAT" then
-        slog("auto attack off")
-        swing.auto=false
-    elseif event=="UNIT_COMBAT" then
-        if cleuOK and C.swingSawLog then return end
-        local a=select(2,...)
-        slog("target "..tostring(C.readable(a) and a or "?"))
-        local t=swing.mh
-        if swing.auto and t.start and t.dur and C.readable(a) and a~="HEAL" then
-            local now=GetTime()
-            local due=t.start+t.dur
-            if math.abs(now-due)<.35 then t.start=now end
-        end
-    elseif event=="PLAYER_EQUIPMENT_CHANGED" or event=="UPDATE_SHAPESHIFT_FORM" or event=="PLAYER_ENTERING_WORLD" then
-        speeds()
-    elseif event=="UNIT_SPELLCAST_SUCCEEDED" then
-        if unit=="player" then slog("cast "..tostring(C.readable(spellID) and spellID)) end
-        if unit=="player" and C.readable(spellID) and RANGED[spellID] then
-            local _,_,rg=speeds()
-            startSwing(swing.rg,rg)
-        end
-    elseif event=="UNIT_ATTACK_SPEED" then
-        -- a haste change: what's left of each swing scales with the speed
-        if unit~="player" then return end
-        local mh,oh=speeds()
-        slog("speed "..tostring(mh).."/"..tostring(oh))
-        for t,new in pairs({[swing.mh]=mh,[swing.oh]=oh}) do
-            if t.start and new and t.dur and t.dur>0 then
-                local done=(GetTime()-t.start)/t.dur
-                if done<1 then t.dur=new; t.start=GetTime()-done*new end
-            end
-        end
-    elseif event=="PLAYER_REGEN_ENABLED" then
-        swing.mh.start,swing.oh.start,swing.rg.start=nil,nil,nil
-    end
-end)
--- 0..1 of a running swing (nil: none to show); 1 = ready
-local function swingAt(t,now)
-    if not t.start then return nil end
-    local f=(now-t.start)/t.dur
-    if f>=1 and swing.auto and not C.swingSawLog and (t==swing.mh or t==swing.oh) then
-        -- (no combat log: the next swing is assumed to follow at once)
-        local n=math.floor(f)
-        t.start=t.start+n*t.dur
-        f=(now-t.start)/t.dur
-    end
-    if f>=1 then
-        -- kept full while still attacking, dropped a moment after otherwise
-        local attacking=false
-        pcall(function()
-            attacking=IsCurrentSpell(6603) or IsCurrentSpell(75) or IsCurrentSpell(5019)
-                or (IsAutoRepeatSpell and (IsAutoRepeatSpell(C_Spell.GetSpellName(75) or "") or IsAutoRepeatSpell(C_Spell.GetSpellName(5019) or "")))
-        end)
-        if not attacking and now-t.start>t.dur+1.5 then t.start=nil return nil end
-        return 1,0
-    end
-    return f,t.dur-(now-t.start)
-end
+C.swingSetup=setupSwing
 function home:build(frame)
     self.health=bar(frame,0,0,285,26)
     self.power=bar(frame,291,0,285,26)
@@ -727,6 +613,8 @@ function home:build(frame)
         f:SetStatusBarColor(r,g,b,1); f:SetMinMaxValues(0,1)
         local t=C.label(f,12); t:SetFont(STANDARD_TEXT_FONT,12,"OUTLINE"); t:SetPoint("LEFT",6,0)
         f.text=t
+        local tm=C.label(f,12); tm:SetFont(STANDARD_TEXT_FONT,12,"OUTLINE"); tm:SetPoint("RIGHT",-6,0)
+        f.time=tm
         return f
     end
     self.swingMH=swingBar(0,13,.80,.78,.70)
@@ -855,38 +743,52 @@ function home:live(dt)
 end
 function home:swingLive(casting)
     if not self.swingRow then return end
-    local now=GetTime()
-    local mf,ml=swingAt(swing.mh,now)
-    local of,ol=swingAt(swing.oh,now)
-    local rf,rl=swingAt(swing.rg,now)
-    -- (a ranged swing more recent than the melee one wins the row)
-    local ranged=rf and (not mf or (swing.rg.start or 0)>(swing.mh.start or 0))
-    local first,firstLeft,second,secondLeft,a,b
-    if ranged then first,firstLeft,a=rf,rl,"Ranged"
-    elseif mf then first,firstLeft,a=mf,ml,"Main hand"; second,secondLeft,b=of,ol,"Off hand" end
+    setupSwing()
+    local mh,oh,rg=gameSwing("mh"),gameSwing("oh"),gameSwing("rg")
+    local function on(f) return f and f:IsShown() and true or false end
+    local first,second
+    if on(rg) and not on(mh) then first=rg
+    elseif on(mh) then first=mh; second=on(oh) and oh or nil end
+    for _,f in ipairs({mh,oh,rg}) do if f then hideGameSwing(f) end end
+    local function copy(to,from)
+        local sb=from.StatusBar
+        local okM,lo,hi=pcall(sb.GetMinMaxValues,sb)
+        if okM and lo~=nil and hi~=nil then pcall(to.SetMinMaxValues,to,lo,hi) end
+        local okV,v=pcall(sb.GetValue,sb)
+        if okV and v~=nil then pcall(to.SetValue,to,v) end
+    end
     if casting or not first then
         self.swingRow:Hide()
-        if casting and first then self.swingStrip:SetValue(first); self.swingStrip:Show() else self.swingStrip:Hide() end
+        if casting and first then copy(self.swingStrip,first); self.swingStrip:Show() else self.swingStrip:Hide() end
         return
     end
     self.swingStrip:Hide()
-    local function fill(bar,f,left,name,y,h)
+    local function fill(bar,f,name,y,h,r,g,b)
         bar:ClearAllPoints(); bar:SetPoint("TOPLEFT",0,y); bar:SetHeight(h)
-        bar:SetValue(f)
-        bar.text:SetText(f>=1 and (name.."  ready") or string.format("%s  %.1fs",name,left))
+        copy(bar,f)
+        -- out of range: the game dims its bar; ours goes red
+        local far=false
+        pcall(function() far=f.StatusBar:GetAlpha()<.99 end)
+        if far then bar:SetStatusBarColor(.8,.25,.22,1) else bar:SetStatusBarColor(r,g,b,1) end
+        bar.text:SetText(name)
+        local tl=f.StatusBar.TimeLabel
+        if bar.time then
+            local okT,t=pcall(tl and tl.GetText or function() end,tl)
+            pcall(bar.time.SetText,bar.time,okT and t or "")
+        end
         bar:Show()
     end
     if second then
-        fill(self.swingMH,first,firstLeft,a,0,13)
-        fill(self.swingOH,second,secondLeft,b,-14,13)
+        fill(self.swingMH,first,"Main hand",0,13,.80,.78,.70)
+        fill(self.swingOH,second,"Off hand",-14,13,.55,.58,.62)
     else
-        fill(self.swingMH,first,firstLeft,a,0,27)
-        self.swingMH:SetStatusBarColor(ranged and .45 or .80,ranged and .78 or .78,ranged and .45 or .70,1)
+        local ranged=first==rg
+        fill(self.swingMH,first,ranged and "Ranged" or "Main hand",0,27,ranged and .45 or .80,.78,ranged and .45 or .70)
         self.swingOH:Hide()
     end
-    if second then self.swingMH:SetStatusBarColor(.80,.78,.70,1) end
     self.swingRow:Show()
 end
+
 -- Minimap on the continent map: centred on the player at the Home zoom
 -- (+/-; first time: twice the zone's own zoom). The view eases along
 -- with the player; redrawn at most 15 times a second.
