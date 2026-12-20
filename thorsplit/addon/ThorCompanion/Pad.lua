@@ -477,6 +477,7 @@ P.natives={}
 local FACEBUTTON={A=8,B=7,X=5,Y=6}
 -- spells that a second press takes off (all ranks of Prowl and Stealth)
 local TOGGLE={[5215]=1,[6783]=1,[9913]=1,[1784]=1,[1785]=1,[1786]=1,[1787]=1}
+C.padToggle=TOGGLE
 local function inputButton(key)
     local name="InputFunctionBindingButton_"..key
     return _G[name] and name or nil
@@ -712,6 +713,12 @@ function P.apply()
                         local nm=(C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(tonumber(v)))
                             or (GetSpellInfo and GetSpellInfo(tonumber(v)))
                         if nm then t,v="macro","#showtooltip "..nm.."\n/cancelaura [stealth] "..nm.."\n/cast [nostealth] "..nm end
+                    elseif t=="spell" then
+                        -- cast by name: an ID from another version or rank of
+                        -- the spell (Feral Charge...) is otherwise not cast
+                        local nm=(C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(tonumber(v) or 0))
+                            or (GetSpellInfo and GetSpellInfo(tonumber(v) or 0))
+                        if nm and nm~="" then v=nm end
                     end
                     b:SetAttribute("k:"..name..":"..layer,t)
                     b:SetAttribute("v:"..name..":"..layer,v)

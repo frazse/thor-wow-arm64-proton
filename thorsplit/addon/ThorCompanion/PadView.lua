@@ -189,6 +189,11 @@ local function setCooldown(s,start,dur)
 end
 local function cooldown(s,a)
     local start,dur
+    -- (Prowl / Stealth while on: the game restarts its cooldown all the
+    -- time; its bar shows none)
+    if a and a.t=="spell" and C.padToggle and C.padToggle[tonumber(a.v) or 0] and IsStealthed and IsStealthed() then
+        s.cd:Clear() return
+    end
     if a and a.t=="spell" then
         if C_Spell and C_Spell.GetSpellCooldown then
             local info=C_Spell.GetSpellCooldown(a.v)
