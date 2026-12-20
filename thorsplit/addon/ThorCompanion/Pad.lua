@@ -231,6 +231,12 @@ if self:GetAttribute("pad-mod")~=held then
 end
 ]]
 local RESOLVE=[[
+-- a game window with its own controller navigation is open (talents,
+-- vendor, quest, popups...): every key is the game's while it's up
+if self:GetAttribute("pad-ui")=="1" then
+    self:ClearBindings()
+    return
+end
 local st=self:GetAttribute("pad-state") or "N:none"
 local form=self:GetAttribute("pad-form") or "none"
 local list="order:"..st
@@ -986,7 +992,7 @@ end
 local function reclaim()
     if not P.applied or combat() then return end
     local h=P.header()
-    if not h then return end
+    if not h or h:GetAttribute("pad-ui")=="1" then return end
     for _,key in ipairs({"LB","RB"}) do
         local b=_G["ThorPad_"..key]
         if b and b:GetAttribute("own") and b:GetAttribute("ours") then
@@ -997,6 +1003,46 @@ local function reclaim()
     end
 end
 P.reclaim=reclaim
+-- The game's windows that the gamepad UI navigates with the D-pad and
+-- A / B / X / Y: while one is open our binds stand aside (checked out of
+-- combat; a window opened in combat waits for its end).
+local UIWINDOWS={"MerchantFrame","GossipFrame","QuestFrame","TaxiFrame","ClassTrainerFrame",
+    "PlayerTalentFrame","ClassTalentFrame","TalentFrame","PlayerSpellsFrame","SpellBookFrame",
+    "CharacterFrame","FriendsFrame","GuildFrame","CommunitiesFrame","PVEFrame","LootFrame",
+    "GameMenuFrame","SettingsPanel","BankFrame","MailFrame","OpenMailFrame","AuctionHouseFrame",
+    "TradeFrame","ProfessionsFrame","TradeSkillFrame","CraftFrame","QuestLogFrame","WorldMapFrame",
+    "ItemTextFrame","PetStableFrame","TabardFrame","GuildRegistrarFrame","PetitionFrame",
+    "StaticPopup1","StaticPopup2","StaticPopup3","StaticPopup4","ContainerFrameCombinedBags",
+    "ContainerFrame1","ContainerFrame2","ContainerFrame3","ContainerFrame4","ContainerFrame5",
+    "MacroFrame","AddonList","KeyBindingFrame","LFGListFrame","DressUpFrame","InspectFrame"}
+local function gameWindowOpen()
+    for _,name in ipairs(UIWINDOWS) do
+        local f=_G[name]
+        if type(f)=="table" and f.IsShown then
+            local ok,shown=pcall(f.IsShown,f)
+            if ok and shown then
+                -- (the docked world map on our second screen isn't a window)
+                if not (name=="WorldMapFrame" and C.nativeWorldMapActive and C.nativeWorldMapActive()) then return name end
+            end
+        end
+    end
+end
+P.gameWindowOpen=gameWindowOpen
+local uiWatch=CreateFrame("Frame")
+local uiWait=0
+uiWatch:SetScript("OnUpdate",function(_,dt)
+    uiWait=uiWait-dt
+    if uiWait>0 then return end
+    uiWait=.15
+    if not P.applied or combat() then return end
+    local h=P.header()
+    if not h then return end
+    local want=gameWindowOpen() and "1" or "0"
+    if (h:GetAttribute("pad-ui") or "0")~=want then
+        h:SetAttribute("pad-ui",want)
+        h:Execute([[self:RunAttribute("resolve")]])
+    end
+end)
 local rec=CreateFrame("Frame")
 rec:RegisterEvent("UPDATE_BINDINGS")
 local recWait=0
