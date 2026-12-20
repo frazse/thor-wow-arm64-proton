@@ -4,7 +4,7 @@
 -- reparented, unregistered or written onto them, so the game's own code
 -- (the controller bar's buttons our binds press, Interact, the window
 -- navigation) runs exactly as before.
--- /thorcompanion hide <pad|player|xp|auras> on|off
+-- /thorcompanion hide <pad|player|xp|auras|swing> on|off
 local _,C=...
 local GROUPS={
     pad={"GamepadMainActionBarFrame"},
@@ -12,9 +12,12 @@ local GROUPS={
     xp={"MainStatusTrackingBarContainer","SecondaryStatusTrackingBarContainer","StatusTrackingBarManager",
         "MainMenuExpBar","ReputationWatchBar"},
     auras={"BuffFrame","DebuffFrame","TemporaryEnchantFrame"},
+    -- (Home draws the swing timers: the game's own are kept see-through on
+    -- every page, not only while Home is up)
+    swing={"SwingTimerMainHandFrame","SwingTimerOffHandFrame","SwingTimerRangedFrame"},
 }
-local ORDER={"pad","player","xp","auras"}
-local NAMES={pad="the game's controller bar",player="the player frame",xp="the XP / reputation bar",auras="buffs and debuffs"}
+local ORDER={"pad","player","xp","auras","swing"}
+local NAMES={pad="the game's controller bar",player="the player frame",xp="the XP / reputation bar",auras="buffs and debuffs",swing="the game's swing timers"}
 
 local function settings()
     C.db.hideGame=C.db.hideGame or {}

@@ -357,7 +357,6 @@ function home:swingLive(casting)
     if not fighting then first=nil
     elseif on(rg) and not on(mh) then first=rg
     elseif on(mh) then first=mh; second=on(oh) and oh or nil end
-    for _,f in ipairs({mh,oh,rg}) do if f then hideGameSwing(f) end end
     local function copy(to,from)
         local sb=from.StatusBar
         local okM,lo,hi=pcall(sb.GetMinMaxValues,sb)

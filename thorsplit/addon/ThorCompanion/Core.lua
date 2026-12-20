@@ -95,7 +95,7 @@ local function selectPage(id,automatic)
     -- Both bodies have fixed geometry; combat only switches ordinary panels.
     local isHome=id=="home"
     heading:SetShown(not isHome)
-    close:SetShown(not isHome)
+    close:Hide()
     nativeButton:SetShown(not isHome and nativeFrame~=nil)
     for name,p in pairs(modules) do
         p.frame:SetShown(name==page)
@@ -151,7 +151,7 @@ local function updateNative()
         nativeFrame,nativeWasShown,nativeWanted=f,f:IsShown(),false
     end
     if nativeFrame==f and canChange(f) and not nativeWanted and f:IsShown() then f:Hide() end
-    nativeLabel:SetText(nativeWanted and "Hide PS" or "Show PS")
+    nativeLabel(nativeWanted)
 end
 -- Map pages put their buttons in the title row: left of "Show PS" when
 -- it shows, else left of "Hide". Pages may also use the space down to
@@ -171,19 +171,33 @@ local function build()
     C.fill(root,.035,.04,.05)
     heading=C.label(root,26,{.49,.84,.96})
     heading:SetPoint("TOPLEFT",16,-10)
-    heading:SetWidth(W-218)
+    heading:SetWidth(W-290)
     if heading.SetWordWrap then heading:SetWordWrap(true) end
     if heading.SetMaxLines then heading:SetMaxLines(2) end
+    -- (no Hide button any more: /thorcompanion hides and shows the panel)
     close=button(root,"Hide",80,36,function() db.enabled=false; root:Hide(); releaseNative() end)
     close:SetPoint("TOPRIGHT",-12,-9)
-    local nativeBg
-    nativeButton,nativeBg,nativeLabel=button(root,"Show PS",100,36,function()
+    close:Hide()
+    -- Polestar's own window: its logo in the top-right corner, a tap shows
+    -- or hides it (the logo is the installed Polestar's own texture)
+    nativeButton=CreateFrame("Button",nil,root)
+    nativeButton:SetSize(40,40)
+    nativeButton:SetPoint("TOPRIGHT",-10,-7)
+    nativeButton:RegisterForClicks("AnyUp")
+    local logo=nativeButton:CreateTexture(nil,"ARTWORK")
+    logo:SetAllPoints(nativeButton)
+    logo:SetTexture("Interface\\AddOns\\Polestar\\Media\\UI\\logo")
+    nativeLabel=function(on)
+        logo:SetDesaturated(not on)
+        logo:SetAlpha(on and 1 or .55)
+    end
+    nativeLabel(false)
+    nativeButton:SetScript("OnClick",function()
         if not canChange(nativeFrame) then return end
         nativeWanted=not nativeWanted
         nativeFrame:SetShown(nativeWanted)
-        nativeLabel:SetText(nativeWanted and "Hide PS" or "Show PS")
+        nativeLabel(nativeWanted)
     end)
-    nativeButton:SetPoint("TOPRIGHT",close,"TOPLEFT",-6,0)
     nativeButton:Hide()
     body=CreateFrame("Frame",nil,root)
     body:SetPoint("TOPLEFT",12,-58)

@@ -40,7 +40,8 @@ function settings:build(frame)
     for i,v in ipairs({{"general","General"},{"binds","Binds"}}) do
         local b,bg,lab=C.button(frame,v[2],100,26,function() self.view=v[1]; C.refresh() end)
         -- (up in the page's header, left of Hide)
-        b:SetPoint("BOTTOMRIGHT",frame,"TOPRIGHT",-(2-i)*104-110,14)
+        -- (left of Polestar's logo in the corner)
+        b:SetPoint("BOTTOMRIGHT",frame,"TOPRIGHT",-(2-i)*104-50,14)
         lab:SetFont(STANDARD_TEXT_FONT,13,"")
         self.tabs[v[1]]=bg
     end
