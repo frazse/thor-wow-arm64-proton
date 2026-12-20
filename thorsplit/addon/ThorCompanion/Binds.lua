@@ -345,6 +345,18 @@ function binds:undoLast()
     C.refresh()
 end
 function binds:tapKey(key)
+    -- a spell sent here from the Spellbook page: it goes on this button
+    if self.pending then
+        local a=self.pending
+        self.pending=nil
+        if combat() then notice("Leave combat to change binds.") C.refresh() return end
+        local layer=self:shownLayer()
+        self:put(self.set,key,layer,{t=a.t,v=a.v,pin=a.pin or nil})
+        self.key=key
+        notice(keyName(key).." · "..layerName(layer)..": "..titleOf(a))
+        C.refresh()
+        return
+    end
     if self.moving then
         local from=self.moving
         self.moving=nil
@@ -471,7 +483,7 @@ function binds:refresh()
         end
         self.cAlso:SetText(#also>0 and ("Also on "..keyName(key)..": "..table.concat(also,"  ·  ")) or "")
     end
-    self.cMsg:SetText(self.msg or (combat() and "In combat: binds can't change." or ""))
+    self.cMsg:SetText(self.msg or (self.pending and ("Tap the button to put "..titleOf(self.pending).." on.")) or (combat() and "In combat: binds can't change." or ""))
     self.msg=nil
 end
 function binds:refreshPicker()
@@ -583,3 +595,12 @@ learn:SetScript("OnEvent",function(_,event,id)
 end)
 -- (shown inside the Settings tab)
 C.bindsPanel=binds
+C.bindsSpells=spells
+-- the Spellbook page hands a spell over: Settings > Binds, then a tap on
+-- a button puts it there
+function C.bindSpell(a)
+    binds.pending=a
+    binds.picking=false
+    if C.settingsPanel then C.settingsPanel.view="binds" end
+    if C.selectPage then C.selectPage("settings") end
+end

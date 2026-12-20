@@ -781,8 +781,9 @@ function inv:sellJunk()
 end
 C.register("bags","Bags",inv)
 local opener=CreateFrame("Frame")
--- (a vendor opens the Vendor page instead: Shop.lua)
-for _,e in ipairs({"BANKFRAME_OPENED","MAIL_SHOW","TRADE_SHOW","AUCTION_HOUSE_SHOW"}) do pcall(opener.RegisterEvent,opener,e) end
+-- (a vendor, the mailbox and a trade open their own pages: Shop.lua,
+-- Windows.lua)
+for _,e in ipairs({"BANKFRAME_OPENED","AUCTION_HOUSE_SHOW"}) do pcall(opener.RegisterEvent,opener,e) end
 opener:SetScript("OnEvent",function()
     if C.db and C.db.gameBags=="show" then return end
     -- (the game's bags are left as they are: closing them from here ran

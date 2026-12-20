@@ -101,4 +101,5 @@ function settings:refresh()
     end
     self.status:SetText(self.msg or "Cards show only while they have something to show. The middle card sets the side cards aside. Raid fits only in the middle.")
 end
+C.settingsPanel=settings
 C.register("settings","Settings",settings)
