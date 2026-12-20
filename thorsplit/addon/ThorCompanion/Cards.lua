@@ -394,6 +394,242 @@ register("cooldowns",{title="Cooldowns",
     end,
 })
 
+
+---------------------------------------------------------------------------
+-- Status: free bag slots, lowest durability, ammo / soul shards, gold.
+---------------------------------------------------------------------------
+local function rowPair(f,y,w)
+    local l=text(f,11,{.62,.69,.75}); l:SetPoint("TOPLEFT",8,y); l:SetWidth(w*.5)
+    local r=text(f,12,{.92,.95,.98}); r:SetPoint("TOPLEFT",w*.55,y-1); r:SetWidth(w*.45-6)
+    return l,r
+end
+register("status",{title="Status",
+    active=function() return true end,
+    build=function(parent,w,h)
+        local f=CreateFrame("Frame",nil,parent); f:SetSize(w,h); C.fill(f,.085,.115,.15)
+        local o={frame=f,rows={}}
+        local head=text(f,13,{.92,.95,.98}); head:SetPoint("TOPLEFT",8,-6); head:SetText("Status")
+        for i=1,4 do local l,r=rowPair(f,-28-(i-1)*22,w); o.rows[i]={l,r} end
+        o.note=text(f,11,{.88,.75,.25}); o.note:SetPoint("TOPLEFT",8,-122); o.note:SetWidth(w-16)
+        return o
+    end,
+    update=function(o)
+        local free=0
+        if C_Container and C_Container.GetContainerNumFreeSlots then
+            for bag=0,4 do local ok,n=pcall(C_Container.GetContainerNumFreeSlots,bag); free=free+((ok and C.number(n)) or 0) end
+        end
+        local low
+        for slot=1,18 do
+            local cur,max=GetInventoryItemDurability(slot)
+            cur,max=C.number(cur),C.number(max)
+            if cur and max and max>0 then low=math.min(low or 1,cur/max) end
+        end
+        local _,class=UnitClass("player")
+        local extraName,extra
+        if class=="WARLOCK" then
+            extraName="Soul shards"; extra=(C_Item and C_Item.GetItemCount and C_Item.GetItemCount(6265)) or (GetItemCount and GetItemCount(6265)) or 0
+        elseif class=="HUNTER" or class=="ROGUE" or class=="WARRIOR" then
+            local n=GetInventoryItemCount and GetInventoryItemCount("player",0)
+            if C.number(n) and n>0 then extraName="Ammo"; extra=n end
+        end
+        local money=GetMoney and GetMoney() or 0
+        local g,sv=math.floor(money/10000),math.floor(money/100)%100
+        local data={{"Bags",free.." free"},{"Durability",low and (math.floor(low*100+.5).."%") or "-"}}
+        if extraName then data[#data+1]={extraName,tostring(extra)} end
+        data[#data+1]={"Gold",g.."g "..sv.."s"}
+        for i,r in ipairs(o.rows) do
+            local d=data[i]
+            r[1]:SetText(d and d[1] or ""); r[2]:SetText(d and d[2] or "")
+            r[2]:SetTextColor(.92,.95,.98)
+            if d and d[1]=="Durability" and low then
+                if low<.25 then r[2]:SetTextColor(1,.35,.3) elseif low<.5 then r[2]:SetTextColor(.95,.8,.3) end
+            end
+            if d and d[1]=="Bags" and free<=2 then r[2]:SetTextColor(1,.35,.3) end
+        end
+        local notes={}
+        if low and low<.5 then notes[#notes+1]="Repair soon" end
+        if free<=2 then notes[#notes+1]="Bags full" end
+        o.note:SetText(table.concat(notes," · "))
+    end,
+})
+
+---------------------------------------------------------------------------
+-- Buffs: procs (short) first, then your long buffs, and your own class
+-- buffs that have run out.
+---------------------------------------------------------------------------
+local OWNBUFFS={DRUID={1126,467},PRIEST={1243,588},MAGE={1459,168},WARLOCK={687,706},WARRIOR={6673},SHAMAN={324}}
+local function spellName(id) return (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)) or (GetSpellInfo and GetSpellInfo(id)) end
+register("buffs",{title="Buffs",
+    active=function() return true end,
+    build=function(parent,w,h)
+        local f=CreateFrame("Frame",nil,parent); f:SetSize(w,h); C.fill(f,.085,.115,.15)
+        local o={frame=f,rows={}}
+        for i=1,4 do
+            local r=CreateFrame("Frame",nil,f); r:SetSize(w-12,30); r:SetPoint("TOPLEFT",6,-6-(i-1)*34)
+            r.icon=r:CreateTexture(nil,"ARTWORK"); r.icon:SetSize(28,28); r.icon:SetPoint("LEFT")
+            r.icon:SetTexCoord(.08,.92,.08,.92)
+            r.cd=CreateFrame("Cooldown",nil,r,"CooldownFrameTemplate"); r.cd:SetAllPoints(r.icon)
+            if r.cd.SetHideCountdownNumbers then r.cd:SetHideCountdownNumbers(true) end
+            r.text=text(r,11,{.86,.9,.93}); r.text:SetPoint("LEFT",r.icon,"RIGHT",6,0); r.text:SetWidth(w-52)
+            r.rim=r:CreateTexture(nil,"OVERLAY"); r.rim:SetPoint("TOPLEFT",r.icon,-2,2); r.rim:SetPoint("BOTTOMRIGHT",r.icon,2,-2)
+            r.rim:SetColorTexture(.91,.76,.29,.45); r.rim:Hide()
+            r:Hide()
+            o.rows[i]=r
+        end
+        return o
+    end,
+    update=function(o)
+        local list={}
+        local get=C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
+        local now=GetTime()
+        for i=1,40 do
+            if not get then break end
+            local ok,a=pcall(get,"player",i,"HELPFUL")
+            if not ok or not a then break end
+            local dur=C.number(a.duration)
+            local left=dur and dur>0 and C.number(a.expirationTime) and (a.expirationTime-now) or nil
+            list[#list+1]={icon=a.icon,name=C.text(a.name),dur=dur,start=dur and C.number(a.expirationTime) and a.expirationTime-dur,
+                left=left,proc=dur and dur>0 and dur<=60}
+        end
+        -- procs first, then the rest by time left (longest last)
+        table.sort(list,function(x,y)
+            if x.proc~=y.proc then return x.proc and true or false end
+            return (x.left or 1e9)<(y.left or 1e9)
+        end)
+        local rows={}
+        local _,class=UnitClass("player")
+        -- your class buffs that are missing
+        for _,id in ipairs(OWNBUFFS[class] or {}) do
+            local known=(IsPlayerSpell and IsPlayerSpell(id)) or (IsSpellKnown and IsSpellKnown(id))
+            local name=spellName(id)
+            if known and name then
+                local have=false
+                for _,a in ipairs(list) do if a.name==name then have=true end end
+                if not have then
+                    local tex=(C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(id)) or (GetSpellTexture and GetSpellTexture(id))
+                    rows[#rows+1]={icon=tex,name=name,missing=true}
+                end
+            end
+        end
+        for _,a in ipairs(list) do if #rows<4 then rows[#rows+1]=a end end
+        for i,r in ipairs(o.rows) do
+            local a=rows[i]
+            if a then
+                r.icon:SetTexture(a.icon); r.icon:SetDesaturated(a.missing and true or false)
+                local t=a.name
+                if a.missing then t="|cffe07060"..t.." missing|r"
+                elseif a.left then
+                    local l=a.left
+                    t=t.."  "..(l>=60 and (math.floor(l/60).."m") or (math.floor(l).."s"))
+                end
+                r.text:SetText(t)
+                r.rim:SetShown(a.proc and true or false)
+                if a.start and a.dur then pcall(r.cd.SetCooldown,r.cd,a.start,a.dur) else r.cd:Clear() end
+                r:Show()
+            else r:Hide() end
+        end
+    end,
+})
+
+---------------------------------------------------------------------------
+-- Tick: the 2 s energy tick (rogue, cat) or the 5 s mana rule (casters).
+---------------------------------------------------------------------------
+local tick={energyAt=nil,energy=nil,manaSpent=nil,mana=nil}
+local tickEvents=CreateFrame("Frame")
+tickEvents:RegisterUnitEvent("UNIT_POWER_UPDATE","player")
+tickEvents:SetScript("OnEvent",function(_,_,_,kind)
+    local now=GetTime()
+    if kind=="ENERGY" then
+        local e=C.number(UnitPower("player",3))
+        if e and tick.energy and e>tick.energy then tick.energyAt=now end
+        tick.energy=e
+    elseif kind=="MANA" then
+        local m=C.number(UnitPower("player",0))
+        if m and tick.mana and m<tick.mana then tick.manaSpent=now end
+        tick.mana=m
+    end
+end)
+local function usesEnergy()
+    local _,class=UnitClass("player")
+    if class=="ROGUE" then return true end
+    return C.pad and C.pad.currentForm and C.pad.currentForm()=="cat"
+end
+local function usesMana()
+    local _,class=UnitClass("player")
+    if class=="WARRIOR" or class=="ROGUE" then return false end
+    return (C.number(UnitPowerMax("player",0)) or 0)>0
+end
+register("tick",{title="Tick",
+    active=function() return usesEnergy() or usesMana() end,
+    build=function(parent,w,h)
+        local f=CreateFrame("Frame",nil,parent); f:SetSize(w,h); C.fill(f,.085,.115,.15)
+        local o={frame=f}
+        o.head=text(f,13,{.92,.95,.98}); o.head:SetPoint("TOPLEFT",8,-8)
+        o.bar=statusBar(f,.89,.76,.29); o.bar:SetPoint("TOPLEFT",8,-30); o.bar:SetSize(w-16,12)
+        o.sub=text(f,11,{.62,.69,.75}); o.sub:SetPoint("TOPLEFT",8,-46); o.sub:SetWidth(w-16)
+        o.head2=text(f,13,{.92,.95,.98}); o.head2:SetPoint("TOPLEFT",8,-72)
+        o.bar2=statusBar(f,.37,.56,.82); o.bar2:SetPoint("TOPLEFT",8,-94); o.bar2:SetSize(w-16,12)
+        o.sub2=text(f,11,{.62,.69,.75}); o.sub2:SetPoint("TOPLEFT",8,-110); o.sub2:SetWidth(w-16)
+        return o
+    end,
+    update=function(o)
+        local now=GetTime()
+        local e,m=usesEnergy(),usesMana()
+        local function show(head,bar,sub,on) head:SetShown(on); bar:SetShown(on); sub:SetShown(on) end
+        show(o.head,o.bar,o.sub,e)
+        if e then
+            o.head:SetText("Energy tick")
+            local t=tick.energyAt and ((now-tick.energyAt)%2)/2 or 0
+            o.bar:SetValue(t)
+            o.sub:SetText(tick.energyAt and string.format("next in %.1fs",2-t*2) or "waiting for a tick")
+        end
+        show(o.head2,o.bar2,o.sub2,m)
+        if m then
+            o.head2:SetText("Mana (5 s rule)")
+            local since=tick.manaSpent and now-tick.manaSpent
+            if since and since<5 then
+                o.bar2:SetValue(since/5); o.sub2:SetText(string.format("regen in %.1fs",5-since))
+            else o.bar2:SetValue(1); o.sub2:SetText("regenerating") end
+        end
+    end,
+})
+
+---------------------------------------------------------------------------
+-- Totems (shaman): each element's totem with time left.
+---------------------------------------------------------------------------
+local ELEMENT={"Fire","Earth","Water","Air"}
+register("totems",{title="Totems",
+    active=function() local _,c=UnitClass("player"); return c=="SHAMAN" end,
+    build=function(parent,w,h)
+        local f=CreateFrame("Frame",nil,parent); f:SetSize(w,h); C.fill(f,.085,.115,.15)
+        local o={frame=f,rows={}}
+        for i=1,4 do
+            local r=CreateFrame("Frame",nil,f); r:SetSize(w-12,30); r:SetPoint("TOPLEFT",6,-6-(i-1)*34)
+            r.icon=r:CreateTexture(nil,"ARTWORK"); r.icon:SetSize(28,28); r.icon:SetPoint("LEFT"); r.icon:SetTexCoord(.08,.92,.08,.92)
+            r.cd=CreateFrame("Cooldown",nil,r,"CooldownFrameTemplate"); r.cd:SetAllPoints(r.icon)
+            if r.cd.SetReverse then r.cd:SetReverse(true) end
+            r.text=text(r,11,{.86,.9,.93}); r.text:SetPoint("LEFT",r.icon,"RIGHT",6,0); r.text:SetWidth(w-52)
+            o.rows[i]=r
+        end
+        return o
+    end,
+    update=function(o)
+        local now=GetTime()
+        for i,r in ipairs(o.rows) do
+            local ok,have,name,start,dur,icon=pcall(GetTotemInfo,i)
+            if ok and have and C.text(name)~="" then
+                r.icon:SetTexture(icon); r.icon:SetAlpha(1)
+                local left=C.number(start) and C.number(dur) and (start+dur-now)
+                r.text:SetText(C.text(name)..(left and left>0 and (left>=60 and string.format("  %d:%02d",left/60,left%60) or string.format("  %ds",left)) or ""))
+                pcall(r.cd.SetCooldown,r.cd,start,dur)
+            else
+                r.icon:SetTexture("Interface/Buttons/UI-EmptySlot-Disabled"); r.icon:SetAlpha(.4)
+                r.text:SetText("|cff6a7680"..ELEMENT[i]..": none|r"); r.cd:Clear()
+            end
+        end
+    end,
+})
+
 ---------------------------------------------------------------------------
 -- Slots
 ---------------------------------------------------------------------------

@@ -3,12 +3,15 @@
 -- and which cast bar to use. (Binds keep their own tab for now.)
 local _,C=...
 local settings={}
-local LABELW,PILLW,ROWH=118,72,30
+local LABELW,PILLW,ROWH=104,66,24
 
 local function combat() return InCombatLockdown and InCombatLockdown() end
-local CARDS={{"none","None"},{"pet","Pet"},{"party","Party"},{"target","Target"},{"cooldowns","Cooldowns"}}
-local GROUPCARDS={{"same","Same"},{"none","None"},{"pet","Pet"},{"party","Party"},{"target","Target"},{"cooldowns","Cooldowns"}}
-local MIDDLE={{"none","None"},{"target","Target"},{"cooldowns","Cooldowns"},{"raid","Raid"}}
+local SIDE={{"none","None"},{"pet","Pet"},{"party","Party"},{"target","Target"},{"cooldowns","Cooldowns"},
+    {"status","Status"},{"buffs","Buffs"},{"tick","Tick"},{"totems","Totems"}}
+local CARDS=SIDE
+local GROUPCARDS={{"same","Same"}}
+for _,c in ipairs(SIDE) do GROUPCARDS[#GROUPCARDS+1]=c end
+local MIDDLE={{"none","None"},{"target","Target"},{"cooldowns","Cooldowns"},{"raid","Raid"},{"status","Status"},{"buffs","Buffs"}}
 local HIDES={{"pad","Controller bar"},{"player","Player frame"},{"xp","XP bar"},{"auras","Buffs"}}
 
 local function cardsDb()
@@ -26,8 +29,7 @@ local ROWS={
     {head="Hide on the main screen"},
     {label="Hide",toggles=HIDES,get=function(k) return C.db.hideGame and C.db.hideGame[k]~=false end,
         set=function(k) C.db.hideGame=C.db.hideGame or {}; C.db.hideGame[k]=not (C.db.hideGame[k]~=false); if C.hideGameFrames then C.hideGameFrames() end end},
-    {head="Cast bar"},
-    {label="Use",choices={{"ours","Home's"},{"game","The game's"}},get=function() return C.db.gameCastbar=="show" and "game" or "ours" end,
+    {label="Cast bar",choices={{"ours","Home's"},{"game","The game's"}},get=function() return C.db.gameCastbar=="show" and "game" or "ours" end,
         set=function(v) C.db.gameCastbar=v=="game" and "show" or nil; if C.syncGameCastbar then C.syncGameCastbar() end end},
 }
 
@@ -53,24 +55,27 @@ function settings:build(frame)
             local t=C.label(frame,14,{.85,.71,.35})
             t:SetPoint("TOPLEFT",2,-y-6)
             t:SetText(r.head)
-            y=y+26
+            y=y+22
         else
             local t=C.label(frame,13,{.78,.83,.88})
             t:SetPoint("TOPLEFT",4,-y-8); t:SetWidth(LABELW-8); t:SetJustifyH("LEFT")
             t:SetText(r.label)
             local items=r.choices or r.toggles
             local w=r.toggles and 108 or PILLW
+            -- (as many pills as fit on a line; the rest on the next)
+            local perLine=math.max(1,math.floor((576-LABELW)/w))
             r.pills={}
             for i,c in ipairs(items) do
-                local b,bg,lab=C.button(frame,c[2],w-4,ROWH-4,function()
+                local b,bg,lab=C.button(frame,c[2],w-4,ROWH-6,function()
                     if combat() and r.choices then self.msg="Leave combat to move cards." C.refresh() return end
                     r.set(c[1]); self.msg=nil; C.refresh()
                 end)
-                b:SetPoint("TOPLEFT",LABELW+(i-1)*w,-y-2)
-                lab:SetFont(STANDARD_TEXT_FONT,12,"")
+                local line=math.floor((i-1)/perLine)
+                b:SetPoint("TOPLEFT",LABELW+((i-1)%perLine)*w,-y-2-line*(ROWH-2))
+                lab:SetFont(STANDARD_TEXT_FONT,11,"")
                 r.pills[i]={bg=bg,key=c[1]}
             end
-            y=y+ROWH+2
+            y=y+(ROWH-2)*math.ceil(#items/perLine)+4
             self.rows[#self.rows+1]=r
         end
     end
