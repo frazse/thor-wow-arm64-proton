@@ -1006,7 +1006,7 @@ P.reclaim=reclaim
 -- The game's windows that the gamepad UI navigates with the D-pad and
 -- A / B / X / Y: while one is open our binds stand aside (checked out of
 -- combat; a window opened in combat waits for its end).
-local UIWINDOWS={"MerchantFrame","GossipFrame","QuestFrame","TaxiFrame","ClassTrainerFrame",
+local UIWINDOWS={"GamepadRadial","MerchantFrame","GossipFrame","QuestFrame","TaxiFrame","ClassTrainerFrame",
     "PlayerTalentFrame","ClassTalentFrame","TalentFrame","PlayerSpellsFrame","SpellBookFrame",
     "CharacterFrame","FriendsFrame","GuildFrame","CommunitiesFrame","PVEFrame","LootFrame",
     "GameMenuFrame","SettingsPanel","BankFrame","MailFrame","OpenMailFrame","AuctionHouseFrame",
@@ -1027,7 +1027,9 @@ local function gameWindowOpen()
     for _,name in ipairs(windowNames()) do
         local f=_G[name]
         if type(f)=="table" and f.IsShown then
-            local ok,shown=pcall(f.IsShown,f)
+            -- (visible and not see-through: the Start wheel's frame may stay
+            -- shown at alpha 0 while closed)
+            local ok,shown=pcall(function() return f:IsVisible() and (f:GetAlpha() or 0)>0 end)
             if ok and shown then
                 -- (the docked world map on our second screen isn't a window)
                 if not (name=="WorldMapFrame" and C.nativeWorldMapActive and C.nativeWorldMapActive()) then return name end
