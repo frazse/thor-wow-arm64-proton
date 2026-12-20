@@ -510,6 +510,78 @@ local function toggleDock()
     C.db.dockCF=true
     C.refresh()
 end
+-- Swing timers: main hand, off hand and ranged (Auto Shot / Shoot),
+-- from the combat log and the player's attack speeds.
+local swing={mh={},oh={},rg={}}
+local NEXTSWING={}   -- spells that replace a melee swing (by name)
+for _,id in ipairs({78,845,6807,2973}) do  -- Heroic Strike, Cleave, Maul, Raptor Strike
+    local nm=(C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)) or (GetSpellInfo and GetSpellInfo(id))
+    if nm then NEXTSWING[nm]=true end
+end
+local RANGED={[75]=true,[5019]=true}       -- Auto Shot, Shoot (wands)
+local function speeds()
+    local mh,oh=UnitAttackSpeed("player")
+    local rg=UnitRangedDamage and UnitRangedDamage("player")
+    return C.number(mh),C.number(oh),C.number(rg)
+end
+local function startSwing(t,dur)
+    if not dur or dur<=0 then return end
+    t.start,t.dur=GetTime(),dur
+end
+local swingEvents=CreateFrame("Frame")
+swingEvents:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+swingEvents:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
+swingEvents:RegisterEvent("UNIT_ATTACK_SPEED")
+swingEvents:RegisterEvent("PLAYER_REGEN_ENABLED")
+swingEvents:SetScript("OnEvent",function(_,event,unit,_,spellID)
+    if event=="COMBAT_LOG_EVENT_UNFILTERED" then
+        if not CombatLogGetCurrentEventInfo then return end
+        local info={CombatLogGetCurrentEventInfo()}
+        local sub,src=info[2],info[4]
+        if src~=UnitGUID("player") then return end
+        local mh,oh=speeds()
+        if sub=="SWING_DAMAGE" then
+            if info[21] then startSwing(swing.oh,oh) else startSwing(swing.mh,mh) end
+        elseif sub=="SWING_MISSED" then
+            if info[13] then startSwing(swing.oh,oh) else startSwing(swing.mh,mh) end
+        elseif (sub=="SPELL_DAMAGE" or sub=="SPELL_MISSED") and NEXTSWING[info[13] or ""] then
+            startSwing(swing.mh,mh)
+        end
+    elseif event=="UNIT_SPELLCAST_SUCCEEDED" then
+        if unit=="player" and RANGED[spellID] then
+            local _,_,rg=speeds()
+            startSwing(swing.rg,rg)
+        end
+    elseif event=="UNIT_ATTACK_SPEED" then
+        -- a haste change: what's left of each swing scales with the speed
+        if unit~="player" then return end
+        local mh,oh=speeds()
+        for t,new in pairs({[swing.mh]=mh,[swing.oh]=oh}) do
+            if t.start and new and t.dur and t.dur>0 then
+                local done=(GetTime()-t.start)/t.dur
+                if done<1 then t.dur=new; t.start=GetTime()-done*new end
+            end
+        end
+    elseif event=="PLAYER_REGEN_ENABLED" then
+        swing.mh.start,swing.oh.start,swing.rg.start=nil,nil,nil
+    end
+end)
+-- 0..1 of a running swing (nil: none to show); 1 = ready
+local function swingAt(t,now)
+    if not t.start then return nil end
+    local f=(now-t.start)/t.dur
+    if f>=1 then
+        -- kept full while still attacking, dropped a moment after otherwise
+        local attacking=false
+        pcall(function()
+            attacking=IsCurrentSpell(6603) or IsCurrentSpell(75) or IsCurrentSpell(5019)
+                or (IsAutoRepeatSpell and (IsAutoRepeatSpell(C_Spell.GetSpellName(75) or "") or IsAutoRepeatSpell(C_Spell.GetSpellName(5019) or "")))
+        end)
+        if not attacking and now-t.start>t.dur+1.5 then t.start=nil return nil end
+        return 1,0
+    end
+    return f,t.dur-(now-t.start)
+end
 function home:build(frame)
     self.health=bar(frame,0,0,285,26)
     self.power=bar(frame,291,0,285,26)
@@ -571,6 +643,28 @@ function home:build(frame)
     self.castDelay:SetFont(STANDARD_TEXT_FONT,15,"OUTLINE")
     self.castDelay:SetPoint("RIGHT",-8,0)
     self.castDelay:SetTextColor(1,.35,.3)
+    -- swing timers: in the cast row when nothing is being cast (main hand
+    -- / off hand, or ranged), and a thin main-hand strip under a cast
+    local row=CreateFrame("Frame",nil,frame)
+    row:SetPoint("TOPLEFT",0,-236); row:SetSize(576,27); row:Hide()
+    self.swingRow=row
+    local function swingBar(y,h,r,g,b)
+        local f=CreateFrame("StatusBar",nil,row)
+        f:SetPoint("TOPLEFT",0,y); f:SetSize(576,h)
+        C.fill(f,.12,.15,.18)
+        f:SetStatusBarTexture("Interface/Buttons/WHITE8X8")
+        f:SetStatusBarColor(r,g,b,1); f:SetMinMaxValues(0,1)
+        local t=C.label(f,12); t:SetFont(STANDARD_TEXT_FONT,12,"OUTLINE"); t:SetPoint("LEFT",6,0)
+        f.text=t
+        return f
+    end
+    self.swingMH=swingBar(0,13,.80,.78,.70)
+    self.swingOH=swingBar(-14,13,.55,.58,.62)
+    local strip=CreateFrame("StatusBar",nil,self.cast.f)
+    strip:SetPoint("BOTTOMLEFT"); strip:SetPoint("BOTTOMRIGHT"); strip:SetHeight(3)
+    strip:SetStatusBarTexture("Interface/Buttons/WHITE8X8")
+    strip:SetStatusBarColor(.95,.92,.8,.9); strip:SetMinMaxValues(0,1); strip:Hide()
+    self.swingStrip=strip
     -- The current Polestar step in the Guide tab's style: gold step title,
     -- then goal rows from the current one on (current row highlighted,
     -- finished ones dimmed), as many as fit.
@@ -684,8 +778,43 @@ function home:live(dt)
         self.castDelay:SetText("")
         self.castIcon:SetTexture(nil); self.castIcon:Hide()
     end
+    self:swingLive(self.castKey~=nil)
     if self.worldOn then self:followWorld(dt)
     elseif not C.nativeMinimapActive() then self.map:live(dt,true) end
+end
+function home:swingLive(casting)
+    if not self.swingRow then return end
+    local now=GetTime()
+    local mf,ml=swingAt(swing.mh,now)
+    local of,ol=swingAt(swing.oh,now)
+    local rf,rl=swingAt(swing.rg,now)
+    -- (a ranged swing more recent than the melee one wins the row)
+    local ranged=rf and (not mf or (swing.rg.start or 0)>(swing.mh.start or 0))
+    local first,firstLeft,second,secondLeft,a,b
+    if ranged then first,firstLeft,a=rf,rl,"Ranged"
+    elseif mf then first,firstLeft,a=mf,ml,"Main hand"; second,secondLeft,b=of,ol,"Off hand" end
+    if casting or not first then
+        self.swingRow:Hide()
+        if casting and first then self.swingStrip:SetValue(first); self.swingStrip:Show() else self.swingStrip:Hide() end
+        return
+    end
+    self.swingStrip:Hide()
+    local function fill(bar,f,left,name,y,h)
+        bar:ClearAllPoints(); bar:SetPoint("TOPLEFT",0,y); bar:SetHeight(h)
+        bar:SetValue(f)
+        bar.text:SetText(f>=1 and (name.."  ready") or string.format("%s  %.1fs",name,left))
+        bar:Show()
+    end
+    if second then
+        fill(self.swingMH,first,firstLeft,a,0,13)
+        fill(self.swingOH,second,secondLeft,b,-14,13)
+    else
+        fill(self.swingMH,first,firstLeft,a,0,27)
+        self.swingMH:SetStatusBarColor(ranged and .45 or .80,ranged and .78 or .78,ranged and .45 or .70,1)
+        self.swingOH:Hide()
+    end
+    if second then self.swingMH:SetStatusBarColor(.80,.78,.70,1) end
+    self.swingRow:Show()
 end
 -- Minimap on the continent map: centred on the player at the Home zoom
 -- (+/-; first time: twice the zone's own zoom). The view eases along
