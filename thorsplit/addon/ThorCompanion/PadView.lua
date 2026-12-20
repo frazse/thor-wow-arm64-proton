@@ -318,6 +318,36 @@ function C.padRangeProbe()
     end
     return table.concat(out," ")
 end
+-- auto attack or a repeating ranged attack (wand, Auto Shot...) running
+local REPEAT={5019,75,2480,7918,7919}
+local attackOn,attacks
+function attackOn()
+    local on=false
+    pcall(function()
+        if IsCurrentSpell and IsCurrentSpell(6603) then on=true return end
+        if IsAutoRepeatSpell then
+            for _,id in ipairs(REPEAT) do
+                local n=C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)
+                if n and IsAutoRepeatSpell(n) then on=true return end
+            end
+        end
+    end)
+    return on
+end
+-- a bind of ours that attacks
+function attacks(a)
+    if type(a)~="table" then return false end
+    if a.t=="macro" then
+        local v=tostring(a.v or "")
+        return a.name=="Smart attack" or v:find("/startattack") or v:find("!Shoot") or v:find("Auto Shot") and true or false
+    end
+    if a.t=="spell" then
+        local id=tonumber(a.v)
+        if id==6603 then return true end
+        for _,r in ipairs(REPEAT) do if r==id then return true end end
+    end
+    return false
+end
 local function spellOn(id)
     id=tonumber(id)
     if not id then return false end
@@ -528,12 +558,18 @@ function view:update(force)
         local art=bars and bars[layer] and i and mirror(bars[layer][i])
         sig=sig..(art and tostring(art.atlas or art.file) or "-")
     end
-    -- the game's own button flashing: copied every tick
+    -- the game's own button flashing: copied every tick; a bind of ours
+    -- that attacks (Smart attack, /startattack, Shoot / Auto Shot) flashes
+    -- the same way while auto attack or the ranged attack is on
+    local attacking=attackOn()
     for key,sl in pairs(self.slots) do
         local i=P.keyIndex()[key]
         local gb=bars and bars[layer] and i and bars[layer][i]
         local fl=gb and gb.GetName and _G[(gb:GetName() or "").."Flash"]
-        local on=hold=="" and fl and fl.IsShown and fl:IsShown() and not P.resolve(P.profile(),key,layer,P.condition(P.profile()),P.currentForm())
+        local mine=P.resolve(P.profile(),key,layer,P.condition(P.profile()),P.currentForm())
+        local on
+        if mine then on=hold=="" and attacking and attacks(mine)
+        else on=hold=="" and fl and fl.IsShown and fl:IsShown() end
         if sl.flash then sl.flash:SetShown(on and true or false) end
     end
     -- range / power tints and the "on" glow, five times a second

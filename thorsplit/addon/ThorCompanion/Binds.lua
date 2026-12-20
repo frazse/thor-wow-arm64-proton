@@ -143,10 +143,23 @@ end
 -- too close, so melee carries on there). Built from what this character
 -- knows and the game's own names for the weapon types.
 local function smartAttack()
-    local function known(id) return (IsPlayerSpell and IsPlayerSpell(id)) or (IsSpellKnown and IsSpellKnown(id)) end
+    -- (known by this ID, or by its name in the spellbook: some ranks and
+    -- versions of these spells have other IDs here)
+    local function known(id)
+        if (IsPlayerSpell and IsPlayerSpell(id)) or (IsSpellKnown and IsSpellKnown(id)) then return true end
+        local n=spellName(id)
+        if n and C_Spell and C_Spell.GetSpellInfo then
+            local ok,info=pcall(C_Spell.GetSpellInfo,n)
+            if ok and info then return true end
+        end
+        return false
+    end
     local function weapon(sub) return (GetItemSubClassInfo and GetItemSubClassInfo(2,sub)) or nil end
     local lines={"#showtooltip"}
-    local wands,shoot=weapon(19),known(5019) and spellName(5019)
+    -- (a wand's Shoot: any class that can use wands has it)
+    local _,class=UnitClass("player")
+    local wandClass=class=="MAGE" or class=="PRIEST" or class=="WARLOCK"
+    local wands,shoot=weapon(19),(wandClass or known(5019)) and spellName(5019)
     if wands and shoot then
         lines[#lines+1]="/cast [equipped:"..wands..",harm,nodead] !"..shoot
         lines[#lines+1]="/stopmacro [equipped:"..wands.."]"
