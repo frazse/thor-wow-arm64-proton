@@ -161,6 +161,74 @@ register("pet",{title="Pet",secure=true,visibility="[@pet,exists] show; hide",
 -- Target card: name and level, health, its cast, your debuffs on it with
 -- their time, and combo points (rogue, cat form).
 ---------------------------------------------------------------------------
+-- Your debuffs on the target. The "HARMFUL|PLAYER" filter first; if it
+-- finds nothing, every debuff checked for its caster; the old UnitAura
+-- last. (Logged by /thorcompanion targetauras.)
+local function auraAt(unit,i,filter)
+    local get=C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
+    if get then
+        local ok,a=pcall(get,unit,i,filter)
+        if ok and type(a)=="table" then return a end
+        if ok then return nil end
+    end
+    local ua=UnitAura or UnitDebuff
+    if ua then
+        local ok,name,icon,count,_,duration,expires,source=pcall(ua,unit,i,filter)
+        if ok and name then return {name=name,icon=icon,applications=count,duration=duration,expirationTime=expires,sourceUnit=source} end
+    end
+end
+local function mine(a)
+    local ok,yes=pcall(function()
+        return a.isFromPlayerOrPlayerPet==true or a.sourceUnit=="player" or a.sourceUnit=="pet"
+    end)
+    return ok and yes
+end
+function C.targetDebuffs(max)
+    local out={}
+    for i=1,40 do
+        if #out>=max then break end
+        local a=auraAt("target",i,"HARMFUL|PLAYER")
+        if not a then break end
+        out[#out+1]=a
+    end
+    if #out==0 then
+        for i=1,40 do
+            if #out>=max then break end
+            local a=auraAt("target",i,"HARMFUL")
+            if not a then break end
+            if mine(a) then out[#out+1]=a end
+        end
+    end
+    return out
+end
+function C.targetAurasLog()
+    ThorCompanionAccountDB=ThorCompanionAccountDB or {}
+    local log={}; ThorCompanionAccountDB.log=log
+    local function say(t)
+        log[#log+1]=t
+        if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff7fd4f5ThorCompanion|r "..t) end
+    end
+    say("targetauras "..date("%Y-%m-%d %H:%M:%S").." "..tostring(UnitName("target")).." combat="..tostring(InCombatLockdown()))
+    say("C_UnitAuras="..tostring(C_UnitAuras~=nil).." byIndex="..tostring(C_UnitAuras and C_UnitAuras.GetAuraDataByIndex~=nil)
+        .." UnitAura="..tostring(UnitAura~=nil).." UnitDebuff="..tostring(UnitDebuff~=nil))
+    for _,filter in ipairs({"HARMFUL|PLAYER","HARMFUL"}) do
+        for i=1,8 do
+            local get=C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
+            local ok,a=true,nil
+            if get then ok,a=pcall(get,"target",i,filter) end
+            if not ok then say(filter.." "..i.." error "..tostring(a)) break end
+            if not a then say(filter.." "..i.." none") break end
+            local fields={}
+            for _,k in ipairs({"name","spellId","icon","duration","expirationTime","sourceUnit","isFromPlayerOrPlayerPet"}) do
+                local okv,v=pcall(function() return tostring(a[k]) end)
+                fields[#fields+1]=k.."="..(okv and v or "secret")
+            end
+            say(filter.." "..i.." "..table.concat(fields," "))
+        end
+    end
+    local n=#C.targetDebuffs(8)
+    say("card would show "..n)
+end
 register("target",{title="Target",
     active=function() return UnitExists("target") and true or false end,
     build=function(parent,w,h)
@@ -212,16 +280,15 @@ register("target",{title="Target",
             o.castText:SetText(C.text(name)); o.cast:Show()
         else o.cast:Hide(); o.castText:SetText("") end
         -- your debuffs on it
-        local get=C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
-        local shown=0
-        for i=1,40 do
-            if shown>=#o.auras or not get then break end
-            local ok,a=pcall(get,"target",i,"HARMFUL|PLAYER")
-            if not ok or not a then break end
-            shown=shown+1
-            local f=o.auras[shown]
+        local list=C.targetDebuffs(#o.auras)
+        local shown=#list
+        for i,a in ipairs(list) do
+            local f=o.auras[i]
             pcall(f.icon.SetTexture,f.icon,a.icon)
-            pcall(f.cd.SetCooldown,f.cd,(a.expirationTime or 0)-(a.duration or 0),a.duration or 0)
+            local okS=pcall(function()
+                f.cd:SetCooldown(a.expirationTime-a.duration,a.duration)
+            end)
+            if not okS then f.cd:Clear() end
             f:Show()
         end
         for i=shown+1,#o.auras do o.auras[i]:Hide() end
