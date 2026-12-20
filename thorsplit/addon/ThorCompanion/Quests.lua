@@ -57,11 +57,31 @@ local function progress(objs)
     end
     return need>0 and have/need or nil
 end
+-- The zone you're in, as the quest log names it: the zone map you're on
+-- (from a building, cave or sub-area its parent zone), not the area text,
+-- which inside an inn is the inn.
+local function currentZone()
+    local M=C_Map
+    if M and M.GetBestMapForUnit and M.GetMapInfo then
+        local ok,name=pcall(function()
+            local id=M.GetBestMapForUnit("player")
+            local zoneType=(Enum and Enum.UIMapType and Enum.UIMapType.Zone) or 3
+            for _=1,6 do
+                local info=id and M.GetMapInfo(id)
+                if not info then return end
+                if (info.mapType or 0)<=zoneType then return info.name end
+                id=info.parentMapID
+            end
+        end)
+        if ok and type(name)=="string" and name~="" then return name end
+    end
+    return txt((GetRealZoneText and GetRealZoneText()) or (GetZoneText and GetZoneText()))
+end
 local function readLog()
     local list,zone={},nil
     if not (QL and QL.GetNumQuestLogEntries and QL.GetInfo) then return list end
     local step=polestarQuests()
-    local here=txt(GetZoneText and GetZoneText())
+    local here=currentZone()
     local n=num(QL.GetNumQuestLogEntries()) or 0
     for i=1,math.min(n,200) do
         local q=QL.GetInfo(i)
