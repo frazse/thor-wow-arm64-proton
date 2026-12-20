@@ -1023,7 +1023,51 @@ local function windowNames()
     for n in pairs(extra) do all[#all+1]=n end
     return all
 end
+-- The game's own answer, from its controller input stack
+-- (GamepadSharedUtility.InputBindingManager): while only its "core" set is
+-- up the player has the controller; a window, the Start wheel or a popup
+-- pushes a set of its own. Sets the game can leave behind after a window
+-- has gone (its window-focus and cursor sets) don't count by themselves.
+local function bindingManager()
+    local shared=rawget(_G,"GamepadSharedUtility")
+    local m=type(shared)=="table" and shared.InputBindingManager
+    return type(m)=="table" and m or nil
+end
+local LEFTBEHIND={"^FrameControlsManager","^SmartNavigation"}
+local function setName(set)
+    local n=type(set)=="table" and (set.name or (set.GetName and set:GetName())) or nil
+    return type(n)=="string" and n or "?"
+end
+local function stackWindow()
+    local m=bindingManager()
+    if not (m and type(m.IsOnlyCoreBindingSetActive)=="function") then return nil end
+    local ok,onlyCore=pcall(m.IsOnlyCoreBindingSetActive,m)
+    if not ok or onlyCore then return nil end
+    local stack=rawget(m,"bindingSetStack")
+    if type(stack)~="table" then return "binding stack" end
+    for _,set in ipairs(stack) do
+        if type(set)=="table" and not rawget(set,"treatBindsAsCore") then
+            local name=setName(set)
+            local behind=false
+            for _,pat in ipairs(LEFTBEHIND) do if name:find(pat) then behind=true end end
+            if not behind then return name end
+        end
+    end
+end
+P.bindingSets=function()
+    local m=bindingManager()
+    local stack=m and rawget(m,"bindingSetStack")
+    local out={}
+    if type(stack)=="table" then
+        for _,set in ipairs(stack) do out[#out+1]=setName(set)..(type(set)=="table" and rawget(set,"treatBindsAsCore") and "(core)" or "") end
+    end
+    local okC,onlyCore=false,nil
+    if m and type(m.IsOnlyCoreBindingSetActive)=="function" then okC,onlyCore=pcall(m.IsOnlyCoreBindingSetActive,m) end
+    return "onlyCore="..tostring(okC and onlyCore).." stack: "..table.concat(out,", ")
+end
 local function gameWindowOpen()
+    local byStack=stackWindow()
+    if byStack then return byStack end
     for _,name in ipairs(windowNames()) do
         local f=_G[name]
         if type(f)=="table" and f.IsShown then
@@ -1356,7 +1400,11 @@ function P.command(rest)
                 if ok and name and f:IsVisible() and (f:GetAlpha() or 0)>0 then out[#out+1]=name end
             end
             table.sort(out)
-            if logLines then logLines[#logLines+1]="shown: "..table.concat(out,", ") end
+            if logLines then
+                logLines[#logLines+1]="shown: "..table.concat(out,", ")
+                logLines[#logLines+1]="input stack: "..P.bindingSets()
+                logLines[#logLines+1]="stand aside for: "..tostring(P.gameWindowOpen())
+            end
             say(#out.." shown frames saved to the log: /reload, then send the file")
         end)
     elseif cmd=="window" then
