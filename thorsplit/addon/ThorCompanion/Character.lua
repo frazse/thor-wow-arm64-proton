@@ -434,6 +434,11 @@ function C.bagCheck()
     if ok and set then for k in pairs(set) do if k~="_has" then names[#names+1]=k end end end
     table.sort(names)
     log[#log+1]="skills: "..table.concat(names,", ")
+    local F=_G.ForeverLevelingBiS_API
+    local spec="-"
+    if type(F)=="table" and type(F.GetSpec)=="function" then local ok,sp,setup=pcall(F.GetSpec); spec=tostring(ok and sp).."/"..tostring(ok and setup) end
+    log[#log+1]="flb: "..(type(F)=="table" and ("version "..tostring(F.version).." gain-min "..tostring(F.UPGRADE_GAIN).." spec "..spec) or "not loaded")
+        .." | polestar: "..tostring(type(_G.Polestar)=="table")
     for bag=0,4 do
         for slot=1,(C_Container.GetContainerNumSlots(bag) or 0) do
             local info=C_Container.GetContainerItemInfo(bag,slot)
@@ -451,7 +456,16 @@ function C.bagCheck()
                         if isRed(l.c) then red[#red+1]=l.text end
                     end
                     local u,t=C.bagItemUsable(bag,slot,subName)
+                    -- Forever Leveling BiS / Polestar answers
+                    local F=_G.ForeverLevelingBiS_API
+                    local fg="none"
+                    if type(F)=="table" and type(F.GetGain)=="function" then
+                        local okG,g,loading=pcall(F.GetGain,info.hyperlink,nil,{carried=true})
+                        fg=okG and (tostring(g)..(loading and " loading" or "")) or ("error "..tostring(g))
+                    end
+                    local up,d=C.gearScore(info.hyperlink)
                     log[#log+1]=line.." | red: "..table.concat(red," / ").." | result usable="..tostring(u).." typeRed="..tostring(t)
+                        .." | flb gain="..fg.." | score up="..tostring(up).." delta="..tostring(d)
                 end
             end
         end

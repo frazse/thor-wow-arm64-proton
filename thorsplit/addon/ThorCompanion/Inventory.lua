@@ -485,7 +485,14 @@ end
 local function compare(o)
     if not (o and o.link and o.link~="" and C.equippedFor) then return end
     local cur=C.equippedFor(o.equip)
-    if not cur then return end
+    if not cur then
+        -- nothing worn there: only the score, if there is one
+        local up,delta,pct
+        if C.gearScore then up,delta,pct=C.gearScore(o.link) end
+        if not delta then return end
+        local by=C.gearScoredBy and C.gearScoredBy()
+        return "Nothing worn there\n|cff4de07aScore "..C.gearPointsText(delta,pct).."|r"..(by and ("\n|cff8a96a3"..by.."|r") or ""),0
+    end
     local stats=(C_Item and C_Item.GetItemStats) or GetItemStats
     local lines={}
     local ilA=C.itemLevel and C.itemLevel(o.link) or 0
