@@ -555,3 +555,6 @@ function view:update(force)
     self.state:SetText(table.concat(parts," • "))
     self.layer:SetText(hold=="lb|" and "Hold LB" or hold=="rb|" and "Hold RB" or hold=="lbrb|" and "LB + RB" or LAYERNAME[layer])
 end
+-- (for the Binds tab)
+C.padTitle=titleOf
+C.padIcon=iconOf
