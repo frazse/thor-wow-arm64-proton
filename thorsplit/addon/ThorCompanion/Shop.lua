@@ -1,0 +1,269 @@
+-- Vendor and class trainer on the second screen. Each opens by itself
+-- with the game's own window (talking to the NPC) and goes back to the
+-- page you were on when it closes. They have no tab of their own.
+--   Shop:    what's for sale (Buy / Buy back), Repair all, your bags.
+--   Trainer: what you can learn (cost, level), Train.
+local _,C=...
+local function txt(v,f) return C.text(v,f) end
+local function num(v) return C.number(v) end
+local function money(c)
+    c=num(c) or 0
+    local g,s,k=math.floor(c/10000),math.floor(c/100)%100,c%100
+    local parts={}
+    if g>0 then parts[#parts+1]="|cffe8c34a"..g.."g|r" end
+    if s>0 then parts[#parts+1]="|cffc8ccd0"..s.."s|r" end
+    if k>0 or #parts==0 then parts[#parts+1]="|cffd08850"..k.."c|r" end
+    return table.concat(parts," ")
+end
+local function call(fn,...)
+    if type(fn)~="function" then return end
+    local r={pcall(fn,...)}
+    if r[1] then return unpack(r,2,table.maxn(r)) end
+end
+local QUALITY={[0]={.62,.62,.62},{1,1,1},{.12,1,0},{0,.44,.87},{.64,.21,.93},{1,.5,0}}
+
+-- A list of rows (two columns) on the left, a detail panel on the right.
+local LISTW,DETX,DETW,ROWH=372,380,196,44
+local function listPage(spec)
+    local page={offset=0,sel=nil,mode=spec.modes and spec.modes[1][1] or nil}
+    function page:build(frame)
+        self.modeBtns={}
+        local x=0
+        for _,m in ipairs(spec.modes or {}) do
+            local b,bg,l=C.button(frame,m[2],96,26,function() self.mode=m[1]; self.offset=0; self.sel=nil; C.refresh() end)
+            b:SetPoint("TOPLEFT",x,0); x=x+100
+            l:SetFont(STANDARD_TEXT_FONT,13,"")
+            self.modeBtns[m[1]]=bg
+        end
+        for _,a in ipairs(spec.top or {}) do
+            local b,bg,l=C.button(frame,a.label,a.w or 110,26,function() a.fn(self) C.refresh() end)
+            b:SetPoint("TOPLEFT",x,0); x=x+(a.w or 110)+4
+            l:SetFont(STANDARD_TEXT_FONT,12,"")
+            a.labelFS=l
+        end
+        self.prev=C.button(frame,"Prev",54,26,function() self.offset=math.max(0,self.offset-12); C.refresh() end)
+        self.prev:SetPoint("TOPRIGHT",-58,0)
+        self.next=C.button(frame,"Next",54,26,function() self.offset=self.offset+12; C.refresh() end)
+        self.next:SetPoint("TOPRIGHT",0,0)
+        self.rows={}
+        local cw=math.floor((LISTW-6)/2)
+        for i=1,12 do
+            local col,row=(i-1)%2,math.floor((i-1)/2)
+            local r=CreateFrame("Button",nil,frame)
+            r:SetSize(cw,ROWH); r:SetPoint("TOPLEFT",col*(cw+6),-32-row*(ROWH+4))
+            r:RegisterForClicks("AnyUp")
+            r.bg=C.fill(r,.08,.11,.14)
+            r.icon=r:CreateTexture(nil,"ARTWORK"); r.icon:SetSize(36,36); r.icon:SetPoint("LEFT",4,0)
+            r.icon:SetTexCoord(.08,.92,.08,.92)
+            r.name=C.label(r,12,{.92,.95,.98}); r.name:SetPoint("TOPLEFT",46,-5); r.name:SetWidth(cw-50); r.name:SetJustifyH("LEFT")
+            if r.name.SetWordWrap then r.name:SetWordWrap(false) end
+            r.sub=C.label(r,11,{.62,.69,.75}); r.sub:SetPoint("TOPLEFT",46,-24); r.sub:SetWidth(cw-50); r.sub:SetJustifyH("LEFT")
+            if r.sub.SetWordWrap then r.sub:SetWordWrap(false) end
+            r.count=C.label(r,10,{1,1,1}); r.count:SetPoint("BOTTOMRIGHT",r.icon,"BOTTOMRIGHT",-1,1)
+            local index=i
+            r:SetScript("OnClick",function() local e=self.entries and self.entries[self.offset+index]; if e then self.sel=e.key; C.refresh() end end)
+            self.rows[i]=r
+        end
+        local d=CreateFrame("Frame",nil,frame)
+        d:SetPoint("TOPLEFT",DETX,-32); d:SetSize(DETW,288)
+        C.fill(d,.07,.1,.125)
+        self.dIcon=d:CreateTexture(nil,"ARTWORK"); self.dIcon:SetSize(40,40); self.dIcon:SetPoint("TOPLEFT",8,-8)
+        self.dIcon:SetTexCoord(.08,.92,.08,.92)
+        self.dName=C.label(d,13,{.92,.95,.98}); self.dName:SetPoint("TOPLEFT",54,-8); self.dName:SetWidth(DETW-62); self.dName:SetJustifyH("LEFT")
+        if self.dName.SetMaxLines then self.dName:SetMaxLines(2) end
+        self.dInfo=C.label(d,11,{.75,.8,.84}); self.dInfo:SetPoint("TOPLEFT",8,-56); self.dInfo:SetWidth(DETW-16); self.dInfo:SetJustifyH("LEFT")
+        if self.dInfo.SetWordWrap then self.dInfo:SetWordWrap(true) end
+        self.dActs={}
+        for i,a in ipairs(spec.actions) do
+            local b,bg,l=C.button(d,a.label,DETW-16,30,function()
+                local e=self:current()
+                if e then self.msg=a.fn(e,self) end
+                C.refresh()
+            end)
+            b:SetPoint("BOTTOMLEFT",8,8+(#spec.actions-i)*36)
+            l:SetFont(STANDARD_TEXT_FONT,13,"")
+            if a.color then bg:SetColorTexture(a.color[1],a.color[2],a.color[3],1) end
+            self.dActs[i]={b=b,bg=bg,l=l,a=a}
+        end
+        self.status=C.label(frame,12,{.75,.8,.84}); self.status:SetPoint("BOTTOMLEFT",2,2); self.status:SetWidth(LISTW); self.status:SetJustifyH("LEFT")
+        -- drag the list up / down to scroll
+        frame:EnableMouse(true)
+        frame:SetScript("OnMouseWheel",function(_,delta) self.offset=math.max(0,self.offset-delta*2); C.refresh() end)
+        if frame.EnableMouseWheel then frame:EnableMouseWheel(true) end
+    end
+    function page:current()
+        for _,e in ipairs(self.entries or {}) do if e.key==self.sel then return e end end
+    end
+    function page:refresh()
+        for m,bg in pairs(self.modeBtns) do
+            if m==self.mode then bg:SetColorTexture(.13,.27,.35,1) else bg:SetColorTexture(.105,.13,.16,1) end
+        end
+        for _,a in ipairs(spec.top or {}) do if a.text and a.labelFS then a.labelFS:SetText(a.text()) end end
+        local entries=spec.read(self.mode) or {}
+        self.entries=entries
+        if self.offset>=#entries then self.offset=math.max(0,#entries-(#entries%12==0 and 12 or #entries%12)) end
+        if self.offset<0 then self.offset=0 end
+        if not self:current() then self.sel=entries[1] and entries[1].key or nil end
+        for i,r in ipairs(self.rows) do
+            local e=entries[self.offset+i]
+            if e then
+                r.icon:SetTexture(e.icon); r.icon:SetDesaturated(e.dim and true or false)
+                local q=QUALITY[e.quality or 1] or QUALITY[1]
+                r.name:SetText(e.name); r.name:SetTextColor(q[1],q[2],q[3])
+                if e.dim then r.name:SetTextColor(.6,.6,.6) end
+                r.sub:SetText(e.sub or "")
+                r.count:SetText((e.count or 0)>1 and e.count or "")
+                local s=e.key==self.sel
+                r.bg:SetColorTexture(s and .12 or .08,s and .21 or .11,s and .27 or .14,1)
+                r:Show()
+            else r:Hide() end
+        end
+        self.prev:SetShown(self.offset>0)
+        self.next:SetShown(self.offset+12<#entries)
+        local e=self:current()
+        self.dIcon:SetTexture(e and e.icon or nil)
+        self.dName:SetText(e and e.name or (spec.empty or "Nothing here"))
+        self.dInfo:SetText(e and e.info or "")
+        for _,x in ipairs(self.dActs) do
+            local show=e and (not x.a.show or x.a.show(e,self))
+            x.b:SetShown(show and true or false)
+            if show and x.a.label2 then x.l:SetText(x.a.label2(e)) end
+        end
+        self.status:SetText(self.msg or (spec.status and spec.status(self) or ""))
+        self.msg=nil
+    end
+    return page
+end
+
+---------------------------------------------------------------------------
+-- Vendor
+---------------------------------------------------------------------------
+local function merchantRead(mode)
+    local out={}
+    if mode=="buyback" then
+        for i=1,(num(call(GetNumBuybackItems)) or 0) do
+            local name,icon,price,qty=call(GetBuybackItemInfo,i)
+            if name then
+                out[#out+1]={key="b"..i,index=i,name=txt(name),icon=icon,count=num(qty),sub=money(price),
+                    info="Buy it back for "..money(price),price=num(price)}
+            end
+        end
+        return out
+    end
+    for i=1,(num(call(GetMerchantNumItems)) or 0) do
+        local name,icon,price,stack,avail,purchasable,usable=call(GetMerchantItemInfo,i)
+        if name then
+            local link=call(GetMerchantItemLink,i)
+            local quality=link and select(3,call(C_Item and C_Item.GetItemInfo or GetItemInfo,link))
+            local per=(num(stack) or 1)>1 and (" for "..stack) or ""
+            local left=(num(avail) or -1)>=0 and ("  ·  "..avail.." left") or ""
+            out[#out+1]={key="m"..i,index=i,name=txt(name),icon=icon,count=num(stack),quality=num(quality),
+                sub=money(price)..per..left,price=num(price),stack=num(stack) or 1,
+                dim=(usable==false) or (purchasable==false),
+                info=money(price)..per..((usable==false) and "\n|cffff5050You can't use this.|r" or "")..left,link=link}
+        end
+    end
+    return out
+end
+local function buy(e,n)
+    if e.price and GetMoney and e.price*(n or 1)>GetMoney() then return "Not enough money." end
+    call(BuyMerchantItem,e.index,n)
+    return "Bought "..e.name..((n or 1)>1 and (" x"..n) or "")
+end
+local shop=listPage({
+    modes={{"buy","For sale"},{"buyback","Buy back"}},
+    top={
+        {label="Repair all",w=120,fn=function(p)
+            local cost,can=call(GetRepairAllCost)
+            if not call(CanMerchantRepair) then p.msg="This vendor can't repair." return end
+            if not (num(cost) and cost>0) then p.msg="Nothing to repair." return end
+            call(RepairAllItems); p.msg="Repaired for "..money(cost)
+        end,text=function()
+            local cost=num(call(GetRepairAllCost)) or 0
+            return (call(CanMerchantRepair) and cost>0) and ("Repair "..money(cost)) or "Repair all"
+        end},
+        {label="Your bags",w=96,fn=function() if C.selectPage then C.selectPage("bags",true) end end},
+    },
+    read=merchantRead,
+    empty="This vendor sells nothing",
+    actions={
+        {label="Buy",label2=function(e) return e.index and e.key:sub(1,1)=="b" and "Buy back" or ("Buy  ·  "..money(e.price)) end,
+            fn=function(e,p) if p.mode=="buyback" then call(BuybackItem,e.index) return "Bought back "..e.name end return buy(e,1) end},
+        {label="Buy 5",show=function(e,p) return p.mode=="buy" and (e.stack or 1)==1 end,fn=function(e) return buy(e,5) end},
+        {label="Buy a stack",show=function(e,p) return p.mode=="buy" and (e.stack or 1)==1 end,fn=function(e)
+            local max=e.link and select(8,call(C_Item and C_Item.GetItemInfo or GetItemInfo,e.link))
+            return buy(e,num(max) or 20)
+        end},
+    },
+    status=function() return "Your gold: "..money(GetMoney and GetMoney() or 0) end,
+})
+C.register("shop","Vendor",shop,true)
+
+---------------------------------------------------------------------------
+-- Class trainer
+---------------------------------------------------------------------------
+local function trainerRead(mode)
+    local out={}
+    local level=UnitLevel("player") or 1
+    for i=1,(num(call(GetNumTrainerServices)) or 0) do
+        local name,rank,kind=call(GetTrainerServiceInfo,i)
+        if name and kind~="header" and (mode=="all" or kind=="available") then
+            local cost=num(call(GetTrainerServiceCost,i)) or 0
+            local req=num(call(GetTrainerServiceLevelReq,i)) or 0
+            local icon=call(GetTrainerServiceIcon,i)
+            local subName=txt(rank)
+            local line=money(cost)..(req>level and ("  ·  |cffff5050level "..req.."|r") or (req>0 and ("  ·  level "..req) or ""))
+            out[#out+1]={key="t"..i,index=i,name=txt(name)..(subName~="" and (" ("..subName..")") or ""),icon=icon,
+                sub=line,price=cost,dim=kind~="available",
+                info=(kind=="available" and "You can learn this." or kind=="used" and "Already known." or "Not yet: "..(req>level and ("needs level "..req) or "needs an earlier rank or skill"))
+                    .."\n"..money(cost)}
+        end
+    end
+    return out
+end
+local trainer=listPage({
+    modes={{"available","Can learn"},{"all","All"}},
+    top={
+        {label="Train all",w=110,fn=function(p)
+            local n,spent=0,0
+            for _,e in ipairs(trainerRead("available")) do
+                if GetMoney() >= spent+(e.price or 0) then call(BuyTrainerService,e.index); n=n+1; spent=spent+(e.price or 0) end
+            end
+            p.msg=n>0 and ("Learned "..n.." for "..money(spent)) or "Nothing you can afford."
+        end},
+    },
+    read=trainerRead,
+    empty="Nothing to learn here right now",
+    actions={
+        {label="Train",label2=function(e) return "Train  ·  "..money(e.price) end,show=function(e) return not e.dim end,
+            fn=function(e)
+                if e.price and GetMoney() < e.price then return "Not enough money." end
+                call(BuyTrainerService,e.index); return "Learned "..e.name
+            end},
+    },
+    status=function() return "Your gold: "..money(GetMoney and GetMoney() or 0) end,
+})
+C.register("trainer","Trainer",trainer,true)
+
+---------------------------------------------------------------------------
+-- Open with the game's windows, back to where you were when they close
+---------------------------------------------------------------------------
+local back
+local ev=CreateFrame("Frame")
+for _,e in ipairs({"MERCHANT_SHOW","MERCHANT_CLOSED","MERCHANT_UPDATE","TRAINER_SHOW","TRAINER_CLOSED","TRAINER_UPDATE","PLAYER_MONEY","BAG_UPDATE_DELAYED"}) do pcall(ev.RegisterEvent,ev,e) end
+ev:SetScript("OnEvent",function(_,event)
+    if event=="MERCHANT_SHOW" or event=="TRAINER_SHOW" then
+        local id=event=="MERCHANT_SHOW" and "shop" or "trainer"
+        local cur=C.currentPage and C.currentPage()
+        if cur~="shop" and cur~="trainer" then back=cur end
+        local p=id=="shop" and shop or trainer
+        p.offset=0; p.sel=nil; p.mode=id=="shop" and "buy" or "available"
+        C_Timer.After(0,function() if C.selectPage then C.selectPage(id,true) end end)
+    elseif event=="MERCHANT_CLOSED" or event=="TRAINER_CLOSED" then
+        local cur=C.currentPage and C.currentPage()
+        if (cur=="shop" or cur=="trainer" or cur=="bags") and back and C.selectPage then C.selectPage(back,true) end
+        back=nil
+    else
+        if C.refresh then C.refresh() end
+    end
+end)

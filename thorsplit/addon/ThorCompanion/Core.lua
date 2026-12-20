@@ -45,11 +45,15 @@ local function button(parent,title,w,h,callback)
     return b,bg,label
 end
 C.button=button
-function C.register(id,title,panel)
+-- hidden: a page with no tab of its own, opened by the game's windows
+-- (the vendor, the trainer)
+local extra={}
+function C.register(id,title,panel,hidden)
     assert(not modules[id], "duplicate panel")
     modules[id]=panel
     assert(type(title)=="string", "panel title must be text")
     panel.tabTitle=title
+    if hidden then extra[#extra+1]=id; return end
     if id=="home" then table.insert(order,1,id)
     elseif id=="guide" then table.insert(order,2,id)
     elseif id=="bags" then
@@ -95,7 +99,7 @@ local function selectPage(id,automatic)
     nativeButton:SetShown(not isHome and nativeFrame~=nil)
     for name,p in pairs(modules) do
         p.frame:SetShown(name==page)
-        buttons[name][3]:SetTextColor(name==page and .49 or .89,name==page and .84 or .93,.96)
+        if buttons[name] then buttons[name][3]:SetTextColor(name==page and .49 or .89,name==page and .84 or .93,.96) end
     end
     if id=="home" then
         if C.syncMinimapDock then C.syncMinimapDock(true) end
@@ -200,6 +204,14 @@ local function build()
         b:SetPoint("BOTTOMLEFT",12+(i-1)*(w+6),10)
         buttons[id]={b,bg,l}
     end
+    for _,id in ipairs(extra) do
+        local p=modules[id]
+        p.frame=CreateFrame("Frame",nil,body)
+        p.frame:SetAllPoints(body)
+        p:build(p.frame)
+        p.frame:Hide()
+    end
+    C.currentPage=function() return page end
     local function step(delta)
         local p=modules[page]
         p.index=math.max(1,math.min(p.pages or 1,(p.index or 1)+delta))
