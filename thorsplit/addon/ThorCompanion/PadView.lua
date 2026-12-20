@@ -69,7 +69,26 @@ local function slot(parent,size,label)
         m:SetAllPoints(icon); flash:AddMaskTexture(m)
     end
     flash:Hide()
-    return {f=f,icon=icon,cd=cd,name=name,hp=hp,flash=flash}
+    -- gold "on" look, as the game's bar marks a running ability (Prowl,
+    -- Stealth, a form, a queued attack): its checked glow and a gold rim
+    local on=f:CreateTexture(nil,"OVERLAY",nil,2)
+    on:SetAllPoints(icon)
+    on:SetTexture("Interface/Buttons/CheckButtonHilight")
+    on:SetBlendMode("ADD")
+    if f.CreateMaskTexture and on.AddMaskTexture then
+        local m=f:CreateMaskTexture()
+        m:SetTexture("Interface/CharacterFrame/TempPortraitAlphaMask","CLAMPTOBLACKADDITIVE","CLAMPTOBLACKADDITIVE")
+        m:SetAllPoints(icon); on:AddMaskTexture(m)
+    end
+    on:Hide()
+    local onRim=f:CreateTexture(nil,"OVERLAY",nil,3)
+    onRim:SetPoint("TOPLEFT",-3,3); onRim:SetPoint("BOTTOMRIGHT",3,-3)
+    onRim:SetTexture("Interface/Buttons/UI-Quickslot2")
+    onRim:SetTexCoord(.2,.8,.2,.8)
+    onRim:SetVertexColor(1,.8,.2)
+    onRim:SetBlendMode("ADD")
+    onRim:Hide()
+    return {f=f,icon=icon,cd=cd,name=name,hp=hp,flash=flash,on=on,onRim=onRim}
 end
 
 function C.newPadView(dock,row)
@@ -187,7 +206,26 @@ local function setCooldown(s,start,dur)
     if ok and not long then s.cd:Clear() return end
     if not pcall(s.cd.SetCooldown,s.cd,start,dur) then s.cd:Clear() end
 end
+local function spellOn(id)
+    id=tonumber(id)
+    if not id then return false end
+    if C.padToggle and C.padToggle[id] then return (IsStealthed and IsStealthed()) and true or false end
+    local cur=(C_Spell and C_Spell.IsCurrentSpell) or IsCurrentSpell
+    if cur then local ok,v=pcall(cur,id); if ok and v then return true end end
+    if GetNumShapeshiftForms and GetShapeshiftFormInfo then
+        for i=1,(GetNumShapeshiftForms() or 0) do
+            local _,active,_,sid=GetShapeshiftFormInfo(i)
+            if active and sid==id then return true end
+        end
+    end
+    return false
+end
+local function setOn(s,on)
+    if not s.on then return end
+    s.on:SetShown(on and true or false); s.onRim:SetShown(on and true or false)
+end
 local function cooldown(s,a)
+    setOn(s,a and a.t=="spell" and spellOn(a.v))
     local start,dur
     -- (Prowl / Stealth while on: the game restarts its cooldown all the
     -- time; its bar shows none)
@@ -312,12 +350,13 @@ local function fill(s,a,combo,key,layer)
         s.f:SetAlpha(.75)
         if a.slot and GetActionCooldown then setCooldown(s,GetActionCooldown(a.slot))
         else s.cd:Clear() end
+        setOn(s,a.slot and IsCurrentAction and IsCurrentAction(a.slot))
         return
     end
     if not a then
         s.icon:SetTexture(nil); s.icon:SetColorTexture(.12,.14,.17,1)
         s.name:SetText(""); if s.text then s.text:SetText("") end
-        s.cd:Clear()
+        s.cd:Clear(); setOn(s,false)
         return
     end
     local unit=partyUnit(a)
@@ -341,7 +380,7 @@ local function fill(s,a,combo,key,layer)
             s.name:SetText(""); s.icon:SetDesaturated(false)
         end
         if s.text then s.text:SetText(UnitName(unit) or "") end
-        s.cd:Clear()
+        s.cd:Clear(); setOn(s,false)
         return
     end
     s.icon:SetDesaturated(false)
