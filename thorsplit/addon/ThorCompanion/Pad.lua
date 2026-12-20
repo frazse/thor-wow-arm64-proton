@@ -1006,7 +1006,7 @@ P.reclaim=reclaim
 -- The game's windows that the gamepad UI navigates with the D-pad and
 -- A / B / X / Y: while one is open our binds stand aside (checked out of
 -- combat; a window opened in combat waits for its end).
-local UIWINDOWS={"GamepadRadial","MerchantFrame","GossipFrame","QuestFrame","TaxiFrame","ClassTrainerFrame",
+local UIWINDOWS={"GamepadRadial","SocialUIFrame","MerchantFrame","GossipFrame","QuestFrame","TaxiFrame","ClassTrainerFrame",
     "PlayerTalentFrame","ClassTalentFrame","TalentFrame","PlayerSpellsFrame","SpellBookFrame",
     "CharacterFrame","FriendsFrame","GuildFrame","CommunitiesFrame","PVEFrame","LootFrame",
     "GameMenuFrame","SettingsPanel","BankFrame","MailFrame","OpenMailFrame","AuctionHouseFrame",
@@ -1045,12 +1045,20 @@ local function stackWindow()
     if not ok or onlyCore then return nil end
     local stack=rawget(m,"bindingSetStack")
     if type(stack)~="table" then return "binding stack" end
+    -- (the window-focus and cursor sets are real while the game's cursor
+    -- is on screen: SmartNavigation shown, as with the Friends window)
+    local nav=rawget(_G,"SmartNavigation")
+    local navOn=false
+    if type(nav)=="table" and nav.IsVisible then
+        local ok,v=pcall(function() return nav:IsVisible() and (nav:GetAlpha() or 0)>0 end)
+        navOn=ok and v or false
+    end
     for _,set in ipairs(stack) do
         if type(set)=="table" and not rawget(set,"treatBindsAsCore") then
             local name=setName(set)
             local behind=false
             for _,pat in ipairs(LEFTBEHIND) do if name:find(pat) then behind=true end end
-            if not behind then return name end
+            if not behind or navOn then return name end
         end
     end
 end
