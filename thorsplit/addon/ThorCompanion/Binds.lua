@@ -50,13 +50,31 @@ local function spellIcon(id)
     return (C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(id)) or (GetSpellTexture and GetSpellTexture(id))
 end
 -- Your spellbook's active spells, one per name (the highest rank).
+local function rankText(id)
+    local sub=C_Spell and C_Spell.GetSpellSubtext and C_Spell.GetSpellSubtext(id)
+    if (not sub or sub=="") and GetSpellSubtext then sub=GetSpellSubtext(id) end
+    return C.readable(sub) and sub or ""
+end
+local function rankNumber(sub) return tonumber((sub or ""):match("(%d+)")) end
 local function spells()
     local out,at={},{}
     local function add(id,name,icon)
         id=C.number(id); name=txt(name)
         if not id or name=="" then return end
-        local a={t="spell",v=id,name=name,icon=icon or spellIcon(id)}
-        if at[name] then out[at[name]]=a else out[#out+1]=a; at[name]=#out end
+        local sub=rankText(id)
+        local a=at[name] and out[at[name]]
+        if not a then
+            a={t="spell",v=id,name=name,icon=icon or spellIcon(id),ranks={}}
+            out[#out+1]=a; at[name]=#out
+        end
+        a.ranks[#a.ranks+1]={id=id,sub=sub}
+        -- the highest rank is the one shown and bound by default
+        table.sort(a.ranks,function(x,y)
+            local nx,ny=rankNumber(x.sub),rankNumber(y.sub)
+            if nx and ny and nx~=ny then return nx<ny end
+            return x.id<y.id
+        end)
+        a.v=a.ranks[#a.ranks].id
     end
     local SB=C_SpellBook
     if SB and SB.GetNumSpellBookSkillLines and SB.GetSpellBookItemInfo then
@@ -136,6 +154,16 @@ local function extras()
     out[#out+1]={t="remove",name="Remove (back to the default)",icon="Interface\\Buttons\\UI-StopButton"}
     return out
 end
+-- the ranks of one spell: Highest (follows new ranks), then each rank
+local function rankChoices(a)
+    local out={{t="back",name="< All spells",icon="Interface\\Buttons\\UI-SpellbookIcon-PrevPage-Up"},
+        {t="spell",v=a.v,name=a.name.." (highest)",icon=a.icon}}
+    for i=#a.ranks,1,-1 do
+        local r=a.ranks[i]
+        out[#out+1]={t="spell",v=r.id,pin=true,name=a.name.." ("..(r.sub~="" and r.sub or ("#"..i))..")",icon=a.icon}
+    end
+    return out
+end
 local SOURCES={spells=spells,items=items,macros=macros,extra=extras}
 
 local function iconOf(a)
@@ -146,6 +174,10 @@ end
 local function titleOf(a)
     if not a then return "" end
     if a.t=="clear" then return "Nothing" end
+    if a.t=="spell" and a.pin then
+        local sub=rankText(a.v)
+        return (spellName(a.v) or "Spell")..(sub~="" and (" ("..sub..")") or "")
+    end
     if C.padTitle then local ok,t=pcall(C.padTitle,a); if ok and t and t~="" then return t end end
     if a.name then return a.name end
     if a.t=="spell" then return spellName(a.v) or "Spell" end
@@ -214,7 +246,7 @@ function binds:build(frame)
     -- what to put there
     self.catBtns={}
     for i,c in ipairs(CATS) do
-        local b,bg,lab=C.button(frame,c[2],68,28,function() self.cat=c[1]; self.offset=0; C.refresh() end)
+        local b,bg,lab=C.button(frame,c[2],68,28,function() self.cat=c[1]; self.offset=0; self.rankOf=nil; C.refresh() end)
         b:SetPoint("TOPLEFT",290+(i-1)*72,-38)
         lab:SetFont(STANDARD_TEXT_FONT,13,"")
         self.catBtns[c[1]]=bg
@@ -232,8 +264,11 @@ function binds:build(frame)
     self.up:SetPoint("TOPLEFT",290,-320)
     self.down=C.button(frame,"▼",50,28,function() self.offset=self.offset+ROWS; C.refresh() end)
     self.down:SetPoint("TOPLEFT",344,-320)
+    -- the selected button's bind, removed (back to the default)
+    self.clear=C.button(frame,"Clear",70,28,function() self:clearKey() end)
+    self.clear:SetPoint("TOPLEFT",398,-320)
     self.status=C.label(frame,12,{.75,.8,.84})
-    self.status:SetPoint("TOPLEFT",400,-322); self.status:SetWidth(176)
+    self.status:SetPoint("TOPLEFT",474,-318); self.status:SetWidth(102)
     if self.status.SetMaxLines then self.status:SetMaxLines(2) end
 end
 function binds:stepSet(d)
@@ -247,6 +282,11 @@ end
 function binds:pick(i)
     local a=self.entries and self.entries[self.offset+i]
     if not a then return end
+    if a.t=="back" then self.rankOf=nil; self.offset=0; C.refresh() return end
+    -- a spell with ranks: choose Highest or a rank first
+    if a.t=="spell" and a.ranks and #a.ranks>1 and not self.rankOf then
+        self.rankOf=a; self.offset=0; C.refresh() return
+    end
     if not self.key then return notice("Tap a button on the left first.") end
     if combat() then return notice("Leave combat to change binds.") end
     local P=C.pad
@@ -254,12 +294,23 @@ function binds:pick(i)
     local stored
     if a.t~="remove" then
         stored={t=a.t,v=a.v,name=(a.t=="macro" or a.t=="bind") and a.name or nil,radar=a.radar,
-            icon=(a.t=="macro") and a.icon or nil}
+            icon=(a.t=="macro") and a.icon or nil,pin=a.pin or nil}
     end
+    self.rankOf=nil
     P.put(P.profile(),self.set,self.key,self.layer,stored)
     if P.apply then P.apply() end
     local where=(KEYNAME[self.key] or self.key)..((self.layer=="bare") and "" or (" + "..self.layer:upper()))
     notice(where..": "..(stored and titleOf(stored) or "default"))
+    C.refresh()
+end
+function binds:clearKey()
+    if not self.key then return notice("Tap a button on the left first.") end
+    if combat() then return notice("Leave combat to change binds.") end
+    local P=C.pad
+    if not (P and P.put) then return end
+    P.put(P.profile(),self.set,self.key,self.layer,nil)
+    if P.apply then P.apply() end
+    notice((KEYNAME[self.key] or self.key).." cleared")
     C.refresh()
 end
 function binds:refresh()
@@ -282,7 +333,9 @@ function binds:refresh()
     for c,bg in pairs(self.catBtns) do
         if c==self.cat then bg:SetColorTexture(.19,.32,.40,1) else bg:SetColorTexture(.105,.13,.16,1) end
     end
-    local ok,entries=pcall(SOURCES[self.cat])
+    local ok,entries
+    if self.rankOf and self.cat=="spells" then ok,entries=true,rankChoices(self.rankOf)
+    else self.rankOf=nil; ok,entries=pcall(SOURCES[self.cat]) end
     self.entries=ok and entries or {}
     if self.offset>=#self.entries then self.offset=math.max(0,#self.entries-ROWS) end
     for i,b in ipairs(self.listRows) do
@@ -296,7 +349,77 @@ function binds:refresh()
     self.up:SetShown(self.offset>0)
     self.down:SetShown(self.offset+ROWS<#self.entries)
     if self.status:GetText()==nil or self.status:GetText()=="" then
-        notice(combat() and "In combat: binds can't change." or (self.key and "Tap what to put on "..(KEYNAME[self.key] or self.key)) or "Tap a button on the left.")
+        notice(combat() and "In combat: can't change." or (self.key and "Pick for "..(KEYNAME[self.key] or self.key)) or "Tap a button.")
     end
 end
+---------------------------------------------------------------------------
+-- A new rank learned: offer to put it where an older rank sits (binds
+-- fixed to a rank, and the game's own action bars). Binds left on
+-- "highest" follow new ranks by themselves.
+---------------------------------------------------------------------------
+local function olderRanks(newId)
+    local name=spellName(newId)
+    if not name then return end
+    local P=C.pad
+    local found={binds={},slots={}}
+    local p=P and P.profile and P.profile()
+    if p then
+        for set,keys in pairs(p.sets or {}) do
+            for key,layers in pairs(keys) do
+                for layer,a in pairs(layers) do
+                    if a.t=="spell" and a.pin and tonumber(a.v)~=newId and spellName(tonumber(a.v))==name then
+                        found.binds[#found.binds+1]=a
+                    end
+                end
+            end
+        end
+    end
+    for slot=1,180 do
+        local kind,id=GetActionInfo(slot)
+        if kind=="spell" and C.number(id) and id~=newId and spellName(id)==name then found.slots[#found.slots+1]=slot end
+    end
+    if #found.binds==0 and #found.slots==0 then return end
+    return found,name
+end
+local pending={}
+local function replaceRanks(newId,found)
+    if combat() then pending[newId]=found return end
+    for _,a in ipairs(found.binds) do a.v=newId end
+    local pickup=(C_Spell and C_Spell.PickupSpell) or PickupSpell
+    for _,slot in ipairs(found.slots) do
+        pcall(function()
+            ClearCursor(); pickup(newId); PlaceAction(slot); ClearCursor()
+        end)
+    end
+    local P=C.pad
+    if P and P.apply and #found.binds>0 then P.apply() end
+    C.refresh()
+end
+StaticPopupDialogs=StaticPopupDialogs or {}
+StaticPopupDialogs.THORCOMPANION_NEWRANK={
+    text="You learned %s.\nUse it in place of the older rank (%s)?",
+    button1=YES or "Yes",button2=NO or "No",
+    OnAccept=function(_,data) if data then replaceRanks(data.id,data.found) end end,
+    timeout=0,whileDead=true,hideOnEscape=true,preferredIndex=3,
+}
+local function offer(newId)
+    local found,name=olderRanks(newId)
+    if not found then return end
+    local sub=rankText(newId)
+    local where={}
+    if #found.binds>0 then where[#where+1]=#found.binds.." controller bind"..(#found.binds>1 and "s" or "") end
+    if #found.slots>0 then where[#where+1]=#found.slots.." action bar slot"..(#found.slots>1 and "s" or "") end
+    StaticPopup_Show("THORCOMPANION_NEWRANK",name..(sub~="" and (" ("..sub..")") or ""),table.concat(where,", "),{id=newId,found=found})
+end
+local learn=CreateFrame("Frame")
+for _,e in ipairs({"LEARNED_SPELL_IN_TAB","LEARNED_SPELL_IN_SKILL_LINE","PLAYER_REGEN_ENABLED"}) do pcall(learn.RegisterEvent,learn,e) end
+learn:SetScript("OnEvent",function(_,event,id)
+    if event=="PLAYER_REGEN_ENABLED" then
+        for newId,found in pairs(pending) do pending[newId]=nil; replaceRanks(newId,found) end
+        return
+    end
+    id=C.number(id)
+    -- (just after learning, the spellbook may not list it yet)
+    if id then C_Timer.After(.5,function() pcall(offer,id) end) end
+end)
 C.register("binds","Binds",binds)

@@ -713,9 +713,11 @@ function P.apply()
                         local nm=(C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(tonumber(v)))
                             or (GetSpellInfo and GetSpellInfo(tonumber(v)))
                         if nm then t,v="macro","#showtooltip "..nm.."\n/cancelaura [stealth] "..nm.."\n/cast [nostealth] "..nm end
-                    elseif t=="spell" then
-                        -- cast by name: an ID from another version or rank of
-                        -- the spell (Feral Charge...) is otherwise not cast
+                    elseif t=="spell" and not a.pin then
+                        -- cast by name (the highest rank you know): an ID from
+                        -- another version or rank of the spell (Feral
+                        -- Charge...) is otherwise not cast. A rank picked in
+                        -- the Binds tab (pin) is cast by its own ID.
                         local nm=(C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(tonumber(v) or 0))
                             or (GetSpellInfo and GetSpellInfo(tonumber(v) or 0))
                         if nm and nm~="" then v=nm end
