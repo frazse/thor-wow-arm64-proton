@@ -158,8 +158,17 @@ end
 do
     local f=CreateFrame("Frame")
     f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED","player")
+    -- (by ID, or by name: this client may use another ID for Shoot)
+    local shoot
     f:SetScript("OnEvent",function(_,_,_,_,id)
-        local ok,isShoot=pcall(function() return id==5019 end)
+        shoot=shoot or (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(5019)) or "Shoot"
+        local ok,isShoot=pcall(function()
+            if id==5019 then return true end
+            local n=C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)
+            return n==shoot
+        end)
+        C.lastCast=C.lastCast or {}
+        if #C.lastCast<20 then C.lastCast[#C.lastCast+1]=tostring(id) end
         if not (ok and isShoot) then return end
         local speed=UnitRangedDamage and UnitRangedDamage("player")
         if not (C.readable(speed) and type(speed)=="number" and speed>0) then speed=1.5 end
@@ -379,8 +388,7 @@ function home:swingLive(casting)
     -- the wand: the game has no swing bar for it; timed here from each
     -- Shoot that goes off and the wand's speed
     local wandName=(C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(5019)) or "Shoot"
-    local wanding=false
-    pcall(function() wanding=IsAutoRepeatSpell(wandName) and true or false end)
+    local wanding=C.autoRepeat and C.autoRepeat(5019) or false
     local now=GetTime()
     if not on(rg) and C.wandShot and (wanding or now-C.wandShot.at<C.wandShot.dur) then
         local w=C.wandShot

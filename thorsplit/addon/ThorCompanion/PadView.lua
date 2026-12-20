@@ -228,12 +228,7 @@ function smartIcon()
     -- (the same test as the bind's [equipped:...]: the game's type names)
     -- (shooting the wand right now counts too)
     local wand=C.equippedType(19)
-    if not wand then
-        pcall(function()
-            local n=(C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(5019)) or "Shoot"
-            wand=IsAutoRepeatSpell and IsAutoRepeatSpell(n) and true or false
-        end)
-    end
+    if not wand then wand=C.autoRepeat(5019) end
     local ranged
     for sub in pairs(RANGEDSPELL) do if C.equippedType(sub) then ranged=sub break end end
     local function nameOf(id,en)
@@ -377,18 +372,27 @@ end
 -- auto attack or a repeating ranged attack (wand, Auto Shot...) running
 local REPEAT={5019,75,2480,7918,7919}
 local attackOn,attacks
+-- (this client keeps these under C_Spell; the old globals on others)
+function C.autoRepeat(id)
+    local f=(C_Spell and C_Spell.IsAutoRepeatSpell) or IsAutoRepeatSpell
+    if not f then return false end
+    local n=(C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id))
+    for _,x in ipairs({id,n}) do
+        local ok,on=pcall(f,x)
+        if ok and C.readable(on) and on then return true end
+    end
+    return false
+end
 function attackOn()
-    local on=false
-    pcall(function()
-        if IsCurrentSpell and IsCurrentSpell(6603) then on=true return end
-        if IsAutoRepeatSpell then
-            for _,id in ipairs(REPEAT) do
-                local n=C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)
-                if n and IsAutoRepeatSpell(n) then on=true return end
-            end
-        end
-    end)
-    return on
+    local cur=(C_Spell and C_Spell.IsCurrentSpell) or IsCurrentSpell
+    if cur then
+        local ok,on=pcall(cur,6603)
+        if ok and C.readable(on) and on then return true end
+    end
+    for _,id in ipairs(REPEAT) do if C.autoRepeat(id) then return true end end
+    -- (a wand shot in the last moment: shooting)
+    if C.wandShot and GetTime()-C.wandShot.at<C.wandShot.dur+.5 then return true end
+    return false
 end
 -- a bind of ours that attacks
 function attacks(a)
