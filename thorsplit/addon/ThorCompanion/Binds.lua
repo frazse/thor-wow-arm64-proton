@@ -209,7 +209,8 @@ function C.smartLog()
     end
     for _,sub in ipairs({19,2,3,18,16}) do
         local n=GetItemSubClassInfo and GetItemSubClassInfo(2,sub)
-        say(("type %d name=%s equipped=%s"):format(sub,tostring(n),tostring(n and IsEquippedItemType and IsEquippedItemType(n))))
+        local eq=(C_Item and C_Item.IsEquippedItemType) or IsEquippedItemType
+        say(("type %d name=%s equipped=%s ours=%s"):format(sub,tostring(n),tostring(n and eq and eq(n)),tostring(C.equippedType and C.equippedType(sub))))
     end
     for _,slot in ipairs({16,17,18}) do
         local link=GetInventoryItemLink("player",slot)

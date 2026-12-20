@@ -201,6 +201,8 @@ end
 local RANGEDSPELL={[2]=2480,[3]=7918,[18]=7919,[16]=2764}
 local TYPEEN={[19]="Wands",[2]="Bows",[3]="Guns",[18]="Crossbows",[16]="Thrown"}
 function C.equippedType(sub)
+    -- (C_Item's on this client; the old global on others)
+    local IsEquippedItemType=(C_Item and C_Item.IsEquippedItemType) or IsEquippedItemType
     if not IsEquippedItemType then return false end
     local n=GetItemSubClassInfo and GetItemSubClassInfo(2,sub)
     for _,name in ipairs({type(n)=="string" and n~="" and n or TYPEEN[sub],TYPEEN[sub]}) do
@@ -224,7 +226,14 @@ local function inMelee()
 end
 function smartIcon()
     -- (the same test as the bind's [equipped:...]: the game's type names)
+    -- (shooting the wand right now counts too)
     local wand=C.equippedType(19)
+    if not wand then
+        pcall(function()
+            local n=(C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(5019)) or "Shoot"
+            wand=IsAutoRepeatSpell and IsAutoRepeatSpell(n) and true or false
+        end)
+    end
     local ranged
     for sub in pairs(RANGEDSPELL) do if C.equippedType(sub) then ranged=sub break end end
     local function nameOf(id,en)
