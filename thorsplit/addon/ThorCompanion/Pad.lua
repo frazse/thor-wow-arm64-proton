@@ -1399,11 +1399,25 @@ function P.command(rest)
                 local ok,name=pcall(f.GetName,f)
                 if ok and name and f:IsVisible() and (f:GetAlpha() or 0)>0 then out[#out+1]=name end
             end
+            -- (and the windows we look for, wherever they're parented)
+            for _,n in ipairs(windowNames()) do
+                local f=_G[n]
+                if type(f)=="table" and f.IsVisible then
+                    local ok,v,a=pcall(function() return f:IsVisible(),f:GetAlpha() end)
+                    if ok and v then out[#out+1]="["..n.." alpha "..tostring(a).."]" end
+                end
+            end
             table.sort(out)
             if logLines then
                 logLines[#logLines+1]="shown: "..table.concat(out,", ")
                 logLines[#logLines+1]="input stack: "..P.bindingSets()
-                logLines[#logLines+1]="stand aside for: "..tostring(P.gameWindowOpen())
+                logLines[#logLines+1]="stand aside for: "..tostring((P.gameWindowOpen()))
+                local h=P.header()
+                local keys={}
+                for _,k in ipairs({"PAD1","PAD2","PADDUP","PADDDOWN","PADLSHOULDER","PADRSHOULDER"}) do
+                    keys[#keys+1]=k.."="..tostring(GetBindingAction(k,true))
+                end
+                logLines[#logLines+1]="pad-ui="..tostring(h and h:GetAttribute("pad-ui")).." applied="..tostring(P.applied~=nil).." combat="..tostring(combat()).." | "..table.concat(keys,"  ")
             end
             say(#out.." shown frames saved to the log: /reload, then send the file")
         end)
