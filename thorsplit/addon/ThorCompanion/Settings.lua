@@ -12,7 +12,8 @@ local CARDS=SIDE
 local GROUPCARDS={{"same","Same"}}
 for _,c in ipairs(SIDE) do GROUPCARDS[#GROUPCARDS+1]=c end
 local MIDDLE={{"none","None"},{"target","Target"},{"cooldowns","Cooldowns"},{"raid","Raid"},{"status","Status"},{"buffs","Buffs"}}
-local HIDES={{"pad","Controller bar"},{"player","Player frame"},{"xp","XP bar"},{"auras","Buffs"}}
+local HIDES={{"pad","Controller bar"},{"player","Player frame"},{"xp","XP bar"},{"auras","Buffs"},
+    {"pet","Pet frame"},{"swing","Swing timers"},{"minimap","Minimap"}}
 
 local function cardsDb()
     C.db.cards=C.db.cards or {left="pet",right="target",center="none"}
@@ -45,7 +46,9 @@ function settings:build(frame)
         lab:SetFont(STANDARD_TEXT_FONT,13,"")
         self.tabs[v[1]]=bg
     end
-    self.general=CreateFrame("Frame",nil,frame); self.general:SetAllPoints(frame)
+    -- (both views also use the strip below the page: no Prev / Next here)
+    self.general=CreateFrame("Frame",nil,frame)
+    self.general:SetPoint("TOPLEFT"); self.general:SetPoint("BOTTOMRIGHT",0,-36)
     self.bindsFrame=CreateFrame("Frame",nil,frame)
     self.bindsFrame:SetPoint("TOPLEFT",0,0); self.bindsFrame:SetPoint("BOTTOMRIGHT",0,-36)
     if C.bindsPanel then C.bindsPanel.frame=self.bindsFrame; C.bindsPanel:build(self.bindsFrame) end
