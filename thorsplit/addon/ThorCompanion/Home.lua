@@ -539,6 +539,16 @@ function C.swingDebug()
     swingLog={t0=GetTime()}
     ThorCompanionAccountDB.log=swingLog
     swingLog[1]="swing "..date("%Y-%m-%d %H:%M:%S").." speeds "..tostring(speedCache.mh).."/"..tostring(speedCache.oh).."/"..tostring(speedCache.rg)
+        .." combatlog="..tostring(C.swingCLEU)
+    -- the range answers too, once a second
+    local n=0
+    local function probe()
+        if not swingLog or n>=20 then return end
+        n=n+1
+        if C.padRangeProbe then slog(C.padRangeProbe()) end
+        C_Timer.After(1,probe)
+    end
+    probe()
     print("|cff66ccffThorCompanion|r: swing log for 20 s: attack something, then /reload and send the file")
     C_Timer.After(20,function() slog("done"); swingLog=nil end)
 end
@@ -548,19 +558,28 @@ local function startSwing(t,dur)
 end
 local swingEvents=CreateFrame("Frame")
 local cleuOK=pcall(swingEvents.RegisterEvent,swingEvents,"COMBAT_LOG_EVENT_UNFILTERED")
+C.swingCLEU=cleuOK
+-- Without the combat log (addons can't have it here): auto attack's own
+-- start, then one swing per attack speed while it stays on, kept in step
+-- with your target being hit or missed (UNIT_COMBAT) where it lines up.
+swingEvents:RegisterEvent("PLAYER_ENTER_COMBAT")
+swingEvents:RegisterEvent("PLAYER_LEAVE_COMBAT")
+swingEvents:RegisterUnitEvent("UNIT_COMBAT","target")
 swingEvents:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
 swingEvents:RegisterEvent("UPDATE_SHAPESHIFT_FORM")
 swingEvents:RegisterEvent("PLAYER_ENTERING_WORLD")
 swingEvents:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
 swingEvents:RegisterEvent("UNIT_ATTACK_SPEED")
 swingEvents:RegisterEvent("PLAYER_REGEN_ENABLED")
-swingEvents:SetScript("OnEvent",function(_,event,unit,_,spellID)
+swingEvents:SetScript("OnEvent",function(_,event,...)
+    local unit,_,spellID=...
     if event=="COMBAT_LOG_EVENT_UNFILTERED" then
         if not CombatLogGetCurrentEventInfo then return end
         local info={CombatLogGetCurrentEventInfo()}
         local sub,src=info[2],info[4]
         if not (C.readable(sub) and C.readable(src)) then slog("unreadable combat log event") return end
         if src~=UnitGUID("player") then return end
+        C.swingSawLog=true
         slog(tostring(sub).." 13="..tostring(C.readable(info[13]) and info[13]).." 21="..tostring(C.readable(info[21]) and info[21]))
         local mh,oh=speeds()
         if sub=="SWING_DAMAGE" then
@@ -569,6 +588,25 @@ swingEvents:SetScript("OnEvent",function(_,event,unit,_,spellID)
             if info[13] then startSwing(swing.oh,oh) else startSwing(swing.mh,mh) end
         elseif (sub=="SPELL_DAMAGE" or sub=="SPELL_MISSED") and NEXTSWING[info[13] or ""] then
             startSwing(swing.mh,mh)
+        end
+    elseif event=="PLAYER_ENTER_COMBAT" then
+        slog("auto attack on")
+        swing.auto=true
+        local mh,oh=speeds()
+        startSwing(swing.mh,mh)
+        if oh then startSwing(swing.oh,oh) end
+    elseif event=="PLAYER_LEAVE_COMBAT" then
+        slog("auto attack off")
+        swing.auto=false
+    elseif event=="UNIT_COMBAT" then
+        if cleuOK and C.swingSawLog then return end
+        local a=select(2,...)
+        slog("target "..tostring(C.readable(a) and a or "?"))
+        local t=swing.mh
+        if swing.auto and t.start and t.dur and C.readable(a) and a~="HEAL" then
+            local now=GetTime()
+            local due=t.start+t.dur
+            if math.abs(now-due)<.35 then t.start=now end
         end
     elseif event=="PLAYER_EQUIPMENT_CHANGED" or event=="UPDATE_SHAPESHIFT_FORM" or event=="PLAYER_ENTERING_WORLD" then
         speeds()
@@ -597,6 +635,12 @@ end)
 local function swingAt(t,now)
     if not t.start then return nil end
     local f=(now-t.start)/t.dur
+    if f>=1 and swing.auto and not C.swingSawLog and (t==swing.mh or t==swing.oh) then
+        -- (no combat log: the next swing is assumed to follow at once)
+        local n=math.floor(f)
+        t.start=t.start+n*t.dur
+        f=(now-t.start)/t.dur
+    end
     if f>=1 then
         -- kept full while still attacking, dropped a moment after otherwise
         local attacking=false

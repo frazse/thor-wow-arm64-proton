@@ -93,6 +93,7 @@ end
 
 function C.newPadView(dock,row)
     local self=setmetatable({slots={},dock=dock,row=row},view)
+    C.padView=self
     local holder=CreateFrame("Frame",nil,dock)
     holder:SetAllPoints(dock)
     holder:SetFrameLevel(dock:GetFrameLevel()+3)
@@ -210,10 +211,20 @@ end
 -- game's bar tints its icons. Read safely: in combat some answers may
 -- come back unreadable, and then the icon is left as it is.
 local function plain(v) return C.readable(v) and v or nil end
+local function rawRange(id)
+    local S=C_Spell
+    local r=S and S.IsSpellInRange and S.IsSpellInRange(id,"target")
+    if r==nil and IsSpellInRange and S and S.GetSpellName then
+        local nm=S.GetSpellName(id)
+        if nm then r=IsSpellInRange(nm,"target") end
+    end
+    return r
+end
 local function spellState(v)
     local id=tonumber(v) or v
-    local range,usable,noPower
+    local range,usable,noPower,raw
     local S=C_Spell
+    pcall(function() raw=rawRange(id) end)
     pcall(function()
         local r=S and S.IsSpellInRange and S.IsSpellInRange(id,"target")
         if r==nil and IsSpellInRange then
@@ -228,12 +239,13 @@ local function spellState(v)
         if S and S.IsSpellUsable then u,n=S.IsSpellUsable(id) elseif IsUsableSpell then u,n=IsUsableSpell(id) end
         usable,noPower=plain(u),plain(n)
     end)
-    return range,usable,noPower
+    return range,usable,noPower,raw
 end
 local function slotState(slot)
-    local range,usable,noPower
+    local range,usable,noPower,raw
     pcall(function()
-        local r=IsActionInRange and IsActionInRange(slot)
+        local r=(C_ActionBar and C_ActionBar.IsActionInRange and C_ActionBar.IsActionInRange(slot)) or (IsActionInRange and IsActionInRange(slot))
+        raw=r
         if r==1 then r=true elseif r==0 then r=false end
         range=plain(r)
     end)
@@ -241,20 +253,41 @@ local function slotState(slot)
         local u,n=IsUsableAction(slot)
         usable,noPower=plain(u),plain(n)
     end)
-    return range,usable,noPower
+    return range,usable,noPower,raw
 end
+local WHITE,RED
 local function tint(s)
-    local range,usable,noPower
-    if s.gslot then range,usable,noPower=slotState(s.gslot)
-    elseif s.act and s.act.t=="spell" then range,usable,noPower=spellState(s.act.v)
+    local range,usable,noPower,raw
+    if s.gslot then range,usable,noPower,raw=slotState(s.gslot)
+    elseif s.act and s.act.t=="spell" then range,usable,noPower,raw=spellState(s.act.v)
     else s.icon:SetVertexColor(1,1,1) return end
     local hasTarget=UnitExists("target")
+    -- (an answer the addon can't read: the game paints it itself)
+    if hasTarget and range==nil and raw~=nil and not noPower and s.icon.SetVertexColorFromBoolean and CreateColor then
+        WHITE=WHITE or CreateColor(1,1,1,1); RED=RED or CreateColor(.95,.25,.25,1)
+        if pcall(s.icon.SetVertexColorFromBoolean,s.icon,raw,WHITE,RED) then return end
+    end
     if hasTarget and range==false then s.icon:SetVertexColor(.95,.25,.25)
     elseif noPower then s.icon:SetVertexColor(.35,.45,1)
     elseif usable==false then s.icon:SetVertexColor(.45,.45,.45)
     else s.icon:SetVertexColor(1,1,1) end
 end
 C.padTint=tint
+-- what the range checks answer, for /thorcompanion swing
+function C.padRangeProbe()
+    local out={"target="..tostring(UnitExists("target"))}
+    local v=C.padView
+    for key,sl in pairs((v and v.slots) or {}) do
+        if sl.act and sl.act.t=="spell" then
+            local r,_,_,raw=spellState(sl.act.v)
+            out[#out+1]=key..":"..tostring(sl.act.v).."="..tostring(r).."/"..(raw==nil and "nil" or (C.readable(raw) and tostring(raw) or "secret"))
+        elseif sl.gslot then
+            local r,_,_,raw=slotState(sl.gslot)
+            out[#out+1]=key..":slot"..sl.gslot.."="..tostring(r).."/"..(raw==nil and "nil" or (C.readable(raw) and tostring(raw) or "secret"))
+        end
+    end
+    return table.concat(out," ")
+end
 local function spellOn(id)
     id=tonumber(id)
     if not id then return false end
