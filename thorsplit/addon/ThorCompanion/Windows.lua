@@ -42,7 +42,9 @@ local function followFrame(page,names,onOpen)
     local hooked={}
     local function hook()
         for _,n in ipairs(names) do
-            local f=_G[n]
+            -- ("A.B": a part of a frame)
+            local f=_G
+            for part in n:gmatch("[^%.]+") do f=type(f)=="table" and f[part] or nil end
             if f and not hooked[f] and f.HookScript then
                 hooked[f]=true
                 f:HookScript("OnShow",function()
@@ -211,10 +213,22 @@ end
 ---------------------------------------------------------------------------
 if C.listPage then
     local book
+    local function groups()
+        local seen,out={},{}
+        for _,a in ipairs(C.bindsSpells and C.bindsSpells() or {}) do
+            local g=a.group or "Spells"
+            if not seen[g] then seen[g]=true; out[#out+1]={g,g} end
+        end
+        return out
+    end
     book=C.listPage({
         modes={},
-        read=function()
-            local list=C.bindsSpells and C.bindsSpells() or {}
+        dynamicModes=groups,
+        read=function(mode)
+            local list={}
+            for _,a in ipairs(C.bindsSpells and C.bindsSpells() or {}) do
+                if not mode or (a.group or "Spells")==mode then list[#list+1]=a end
+            end
             local out={}
             -- by spellbook tab, then name
             table.sort(list,function(a,b)
@@ -238,7 +252,9 @@ if C.listPage then
         status=function() return "Tap a spell, then Put on a button to bind it." end,
     })
     C.register("spellbook","Spellbook",book,true)
-    followFrame("spellbook",{"SpellBookFrame","PlayerSpellsFrame"},function() book.offset=0 end)
+    -- (the newer client has talents and spellbook in one window: its
+    -- spellbook part opens this page, its talents part the Talents page)
+    followFrame("spellbook",{"SpellBookFrame","PlayerSpellsFrame.SpellBookFrame"},function() book.offset=0 end)
 end
 
 ---------------------------------------------------------------------------
@@ -356,5 +372,5 @@ function talents:refresh()
     self.msg=nil
 end
 C.register("talents","Talents",talents,true)
-followFrame("talents",{"TalentFrame","PlayerTalentFrame","ClassTalentFrame"})
+followFrame("talents",{"TalentFrame","PlayerTalentFrame","ClassTalentFrame","PlayerSpellsFrame.TalentsFrame"})
 redraw("CHARACTER_POINTS_CHANGED","PLAYER_TALENT_UPDATE","SPELLS_CHANGED")

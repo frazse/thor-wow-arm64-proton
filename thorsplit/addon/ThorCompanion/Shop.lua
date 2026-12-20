@@ -29,6 +29,20 @@ local function listPage(spec)
     function page:build(frame)
         self.modeBtns={}
         local x=0
+        if spec.dynamicModes then
+            -- (tabs that change: up to 5, labelled at each redraw)
+            self.dyn={}
+            for i=1,5 do
+                local b,bg,l=C.button(frame,"",88,26,function()
+                    local m=self.dynList and self.dynList[i]
+                    if m then self.mode=m[1]; self.offset=0; self.sel=nil; C.refresh() end
+                end)
+                b:SetPoint("TOPLEFT",(i-1)*92,0)
+                l:SetFont(STANDARD_TEXT_FONT,12,"")
+                self.dyn[i]={b=b,bg=bg,l=l}
+            end
+            x=5*92
+        end
         for _,m in ipairs(spec.modes or {}) do
             local b,bg,l=C.button(frame,m[2],96,26,function() self.mode=m[1]; self.offset=0; self.sel=nil; C.refresh() end)
             b:SetPoint("TOPLEFT",x,0); x=x+100
@@ -95,6 +109,19 @@ local function listPage(spec)
         for _,e in ipairs(self.entries or {}) do if e.key==self.sel then return e end end
     end
     function page:refresh()
+        if self.dyn then
+            self.dynList=spec.dynamicModes() or {}
+            local known=false
+            for _,m in ipairs(self.dynList) do if m[1]==self.mode then known=true end end
+            if not known then self.mode=self.dynList[1] and self.dynList[1][1] or nil end
+            for i,d in ipairs(self.dyn) do
+                local m=self.dynList[i]
+                if m then
+                    d.l:SetText(m[2]); d.b:Show()
+                    if m[1]==self.mode then d.bg:SetColorTexture(.13,.27,.35,1) else d.bg:SetColorTexture(.105,.13,.16,1) end
+                else d.b:Hide() end
+            end
+        end
         for m,bg in pairs(self.modeBtns) do
             if m==self.mode then bg:SetColorTexture(.13,.27,.35,1) else bg:SetColorTexture(.105,.13,.16,1) end
         end
@@ -153,8 +180,19 @@ local function merchantRead(mode)
         end
         return out
     end
-    for i=1,(num(call(GetMerchantNumItems)) or 0) do
-        local name,icon,price,stack,avail,purchasable,usable=call(GetMerchantItemInfo,i)
+    local M=C_MerchantFrame
+    local count=num(call(GetMerchantNumItems)) or (M and num(call(M.GetNumItems))) or 0
+    for i=1,count do
+        local name,icon,price,stack,avail,purchasable,usable
+        if M and M.GetItemInfo then
+            local info=call(M.GetItemInfo,i)
+            if type(info)=="table" then
+                name,icon,price,stack,avail,purchasable,usable=info.name,info.texture,info.price,info.stackCount,info.numAvailable,info.isPurchasable,info.isUsable
+            end
+        end
+        if not name and GetMerchantItemInfo then
+            name,icon,price,stack,avail,purchasable,usable=call(GetMerchantItemInfo,i)
+        end
         if name then
             local link=call(GetMerchantItemLink,i)
             local quality=link and select(3,call(C_Item and C_Item.GetItemInfo or GetItemInfo,link))

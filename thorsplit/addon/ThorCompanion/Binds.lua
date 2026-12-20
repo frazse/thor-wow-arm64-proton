@@ -260,7 +260,7 @@ function binds:build(frame)
     for i,key in ipairs(SHOULDERS) do place(key,170+(i-1)*52+(i>3 and 32 or 0),-148,30) end
     -- the selected button's card
     local card=CreateFrame("Frame",nil,m)
-    card:SetPoint("TOPLEFT",138,-172); card:SetSize(438,152)
+    card:SetPoint("TOPLEFT",138,-172); card:SetSize(438,186)
     fill(card,.07,.1,.125)
     self.card=card
     self.cIcon=iconButton(card,44,false); self.cIcon:SetPoint("TOPLEFT",8,-8); self.cIcon:EnableMouse(false)

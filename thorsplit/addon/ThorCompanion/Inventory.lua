@@ -393,6 +393,13 @@ function inv:build(frame)
     self.ctxPill=pill(frame,472,104)
     self.ctxPill.bg:SetColorTexture(.23,.2,.12,1)
     self.ctxPill.text:SetTextColor(.95,.85,.54)
+    -- a tap goes back to that window's page
+    self.ctxPill:EnableMouse(true)
+    self.ctxPill:SetScript("OnMouseUp",function()
+        local pages={merchant="shop",mail="mail",trade="trade"}
+        local id=self.ctxNow and pages[self.ctxNow]
+        if id and C.selectPage then C.selectPage(id,true) end
+    end)
     -- category rail
     self.tags={}
     for i,name in ipairs(filters) do
@@ -588,7 +595,8 @@ function inv:refresh()
     self.slotsPill.text:SetText(used.." / "..total.." slots")
     self.moneyPill.text:SetText(money(GetMoney and GetMoney()))
     local ctx,verb=self:context()
-    local ctxNames={merchant="Vendor open",bank="Bank open",mail="Mail open",trade="Trade open",auction="Auction open"}
+    local ctxNames={merchant="< Back to vendor",bank="Bank open",mail="< Back to mail",trade="< Back to trade",auction="Auction open"}
+    self.ctxNow=ctx
     self.ctxPill:SetShown(ctx~=nil)
     self.ctxPill.text:SetText(ctx and ctxNames[ctx] or "")
     self.sortLabel:SetText(self.carrying and "Bag" or sorts[self.sort])
