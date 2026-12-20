@@ -462,6 +462,33 @@ local function label(parent,x,y,w,font,color)
     l:SetWidth(w)
     return l
 end
+-- A quest goal's progress ("3/8") from the game's quest log, when Polestar
+-- gives no count of its own: the objective whose words the goal names,
+-- else the quest's only open objective, else every open one.
+local function questCount(goal)
+    local q=tonumber(goal and goal.quest)
+    if not q or goal.status=="done" or not (C_QuestLog and C_QuestLog.GetQuestObjectives) then return nil end
+    local ok,objs=pcall(C_QuestLog.GetQuestObjectives,q)
+    if not ok or type(objs)~="table" or #objs==0 then return nil end
+    local said=C.text(goal.text or goal.t):lower()
+    local function count(o)
+        local have,need=tonumber(o.numFulfilled),tonumber(o.numRequired)
+        if have and need and need>0 then return math.min(have,need).."/"..need end
+    end
+    local open={}
+    for _,o in ipairs(objs) do
+        if type(o)=="table" then
+            -- its words, without the count ("Coyote slain: 3/8" -> "coyote")
+            local words=C.text(o.text):lower():gsub("%d+%s*/%s*%d+",""):gsub("slain",""):gsub("[:%p]",""):gsub("^%s+",""):gsub("%s+$","")
+            if words~="" and said~="" and (said:find(words,1,true) or words:find(said,1,true)) then return count(o) end
+            if not o.finished then open[#open+1]=o end
+        end
+    end
+    local parts={}
+    for _,o in ipairs(open) do local c=count(o); if c then parts[#parts+1]=c end end
+    if #parts==0 then return nil end
+    return table.concat(parts,"  ")
+end
 local function limit(s)
     -- Avoid splitting UTF-8 bytes; WoW fontstring max lines handles long text.
     return (C.text(s):gsub("|H.-|h(.-)|h","%1"):gsub("|T.-|t",""):gsub("|A.-|a",""))
@@ -659,7 +686,8 @@ function guide:refresh()
         -- ASCII prefixes also work with the client's limited game font.
         local info=goal.status=="note"
         local prefix=info and "" or goal.status=="done" and "[Done] " or current and "> " or "- "
-        local message=prefix..limit(goal.text or goal.t)..(goal.countText and ("  "..C.text(goal.countText)) or "")
+        local count=goal.countText and C.text(goal.countText) or questCount(goal)
+        local message=prefix..limit(goal.text or goal.t)..(count and count~="" and ("  "..count) or "")
         -- A goal's own note (Polestar's goal.note), on the next line.
         local extra=not info and C.text(goal.note) or ""
         if extra~="" then message=message.."\n|cffc2b9a9"..limit(extra).."|r" end
