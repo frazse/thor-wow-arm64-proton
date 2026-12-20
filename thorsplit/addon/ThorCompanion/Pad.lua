@@ -272,7 +272,15 @@ for i=1,(self:GetAttribute("count") or 0) do
     -- is ours too when any of the key's layers is; plain LB / RB are never
     -- ours without a trigger (the game's targeting).
     if b:GetAttribute("own") then
-        for c=1,(b:GetAttribute("combos") or 0) do if not cmd[c] then need[c]=true end end
+        -- (trigger held: LB / RB are ours only where LT / RT / both have an
+        -- action of ours on them; otherwise the key is left to the game,
+        -- which has its own LT+LB pet commands and so on)
+        local mine=true
+        if self:GetAttribute("pad-mod")=="1" then
+            mine=(b:GetAttribute("r:lt:k") or b:GetAttribute("r:rt:k") or b:GetAttribute("r:ltrt:k")) and true or false
+        end
+        b:SetAttribute("ours",mine and 1 or nil)
+        for c=1,(b:GetAttribute("combos") or 0) do if mine and not cmd[c] then need[c]=true end end
     elseif b:GetAttribute("menukey") then
         local nb=b:GetAttribute("nativebind")
         local plain=b:GetAttribute("L:bare")
@@ -467,6 +475,8 @@ P.natives={}
 -- layer, Jump / Interact, and LB / RB's right-stick targeting. Pressed
 -- down, then up. (Its controller bar buttons as a last resort for faces.)
 local FACEBUTTON={A=8,B=7,X=5,Y=6}
+-- spells that a second press takes off (all ranks of Prowl and Stealth)
+local TOGGLE={[5215]=1,[6783]=1,[9913]=1,[1784]=1,[1785]=1,[1786]=1,[1787]=1}
 local function inputButton(key)
     local name="InputFunctionBindingButton_"..key
     return _G[name] and name or nil
@@ -696,6 +706,12 @@ function P.apply()
                     -- in that form), so it shifts in and out like the bar
                     if t=="spell" and formSpell[tonumber(v) or v] then
                         t,v="macro",formSpell[tonumber(v) or v]
+                    elseif t=="spell" and TOGGLE[tonumber(v) or 0] then
+                        -- Prowl / Stealth: a second press takes it off, as
+                        -- on the game's bar
+                        local nm=(C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(tonumber(v)))
+                            or (GetSpellInfo and GetSpellInfo(tonumber(v)))
+                        if nm then t,v="macro","#showtooltip "..nm.."\n/cancelaura [stealth] "..nm.."\n/cast [nostealth] "..nm end
                     end
                     b:SetAttribute("k:"..name..":"..layer,t)
                     b:SetAttribute("v:"..name..":"..layer,v)
@@ -964,7 +980,7 @@ local function reclaim()
     if not h then return end
     for _,key in ipairs({"LB","RB"}) do
         local b=_G["ThorPad_"..key]
-        if b and b:GetAttribute("own") then
+        if b and b:GetAttribute("own") and b:GetAttribute("ours") then
             local want="CLICK ThorPad_"..key..":LeftButton"
             local now=GetBindingAction and GetBindingAction(P.KEYS[key],true)
             if now~=want then h:Execute([[self:RunAttribute("resolve")]]); return end
