@@ -449,27 +449,7 @@ function mapPage:live(dt)
 end
 C.register("map","Map",mapPage)
 
-list("quests","Quests",function()
-    local items={}
-    if not C_QuestLog or not C_QuestLog.GetNumQuestLogEntries or not C_QuestLog.GetInfo then return items,"Quest API unavailable" end
-    local n=C.number(C_QuestLog.GetNumQuestLogEntries()) or 0
-    for i=1,math.min(n,200) do
-        local q=C_QuestLog.GetInfo(i)
-        if q and C.readable(q.isHeader) and not q.isHeader then
-            local details={}
-            local questID=C.number(q.questID)
-            if questID and C_QuestLog.GetQuestObjectives then
-                local objectives=C_QuestLog.GetQuestObjectives(questID) or {}
-                for _,obj in ipairs(objectives) do
-                    local t=C.text(obj.text)
-                    if t~="" then details[#details+1]=t end
-                end
-            end
-            items[#items+1]={C.text(q.title,"Quest"),table.concat(details,"  •  ")}
-        end
-    end
-    return items,#items.." quests • read-only"
-end)
+-- (The Quests tab is Quests.lua.)
 
 -- (The Character tab is Character.lua.)
 

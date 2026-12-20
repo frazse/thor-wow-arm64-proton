@@ -212,10 +212,11 @@ end
 -- Forever Leveling BiS's public API (ForeverLevelingBiS_API), asked
 -- directly: the gain of a bag item for your main spec, as its bag arrows
 -- and tooltip give it. Nothing of that addon is copied here.
-local function flbGain(link)
+local function flbGain(link,new)
     local F=_G.ForeverLevelingBiS_API
     if type(F)~="table" or type(F.GetGain)~="function" or (tonumber(F.version) or 1)<4 then return end
-    local ok,gain,loading=pcall(F.GetGain,link,nil,{carried=true})
+    -- (bag items are "carried"; a quest reward is a new copy)
+    local ok,gain,loading=pcall(F.GetGain,link,nil,not new and {carried=true} or nil)
     if not ok or loading or type(gain)~="number" then return end
     local min=tonumber(F.UPGRADE_GAIN) or 0.05
     return gain>=min,gain
@@ -233,9 +234,9 @@ function C.gearScoredBy()
     return C.polestarScoredBy and C.polestarScoredBy() or nil
 end
 -- true / false, and its gain (points, %); nil when neither can say
-function C.gearScore(link)
+function C.gearScore(link,new)
     if not link then return nil end
-    local up,gain=flbGain(link)
+    local up,gain=flbGain(link,new)
     if up~=nil then return up,gain,nil end
     local G=polestarGear()
     if not G then return nil end
