@@ -53,7 +53,7 @@ end
 -- pet actions; they work in combat). Shown by the game while a pet is out.
 ---------------------------------------------------------------------------
 local PETROWS={{1,2,3},{8,9,10},{4,5,6,7}}
-register("pet",{title="Pet",secure=true,
+register("pet",{title="Pet",secure=true,visibility="[@pet,exists] show; hide",
     active=function() return UnitExists("pet") and true or false end,
     build=function(parent,w,h)
         local f=CreateFrame("Frame","ThorCompanionPetCard",parent,"SecureHandlerStateTemplate")
@@ -89,8 +89,6 @@ register("pet",{title="Pet",secure=true,
             end
             y=y-height-4
         end
-        -- (the game shows and hides it with the pet, also in combat)
-        RegisterStateDriver(f,"visibility","[@pet,exists] show; hide")
         return o
     end,
     update=function(o)
@@ -208,6 +206,162 @@ register("target",{title="Target",
 })
 
 ---------------------------------------------------------------------------
+-- Unit buttons (party, raid): a tap targets the member; secure, so they
+-- work in combat; each shows only while its unit exists.
+---------------------------------------------------------------------------
+local CLASSCOL=RAID_CLASS_COLORS or {}
+local function unitButton(parent,name,unit,w,h,small)
+    local b=CreateFrame("Button",name,parent,"SecureActionButtonTemplate")
+    b:SetSize(w,h)
+    b:SetAttribute("type","target"); b:SetAttribute("unit",unit)
+    b:RegisterForClicks("AnyUp"); b:SetAttribute("useOnKeyDown",false)
+    C.fill(b,.11,.14,.17)
+    b.hp=CreateFrame("StatusBar",nil,b)
+    b.hp:SetStatusBarTexture("Interface/Buttons/WHITE8X8")
+    b.hp:SetPoint("TOPLEFT",1,-1); b.hp:SetPoint("BOTTOMRIGHT",-1,1)
+    b.hp:SetMinMaxValues(0,1); b.hp:SetValue(0)
+    b.hp:SetStatusBarColor(.2,.5,.3,.85)
+    b.name=C.label(b.hp,small and 9 or 12,{.95,.97,1})
+    b.name:SetPoint(small and "CENTER" or "LEFT",small and 0 or 5,0)
+    if b.name.SetWordWrap then b.name:SetWordWrap(false) end
+    b.name:SetWidth(w-(small and 2 or 10))
+    b.name:SetJustifyH(small and "CENTER" or "LEFT")
+    b.status=C.label(b.hp,small and 8 or 10,{1,.55,.5}); b.status:SetPoint(small and "BOTTOM" or "RIGHT",small and 0 or -5,small and 1 or 0)
+    b.unit=unit
+    RegisterStateDriver(b,"visibility","[@"..unit..",exists] show; hide")
+    return b
+end
+local function paintUnit(b,short)
+    local u=b.unit
+    if not UnitExists(u) then return end
+    local n=C.text(UnitName(u),"?")
+    if short then n=n:sub(1,6) end
+    b.name:SetText(n)
+    local _,class=UnitClass(u)
+    local c=CLASSCOL[class or ""]
+    if c then b.hp:SetStatusBarColor(c.r*.75,c.g*.75,c.b*.75,.9) end
+    unitBar(b.hp,UnitHealth(u),UnitHealthMax(u))
+    local st=""
+    if UnitIsDeadOrGhost and UnitIsDeadOrGhost(u) then st="dead"
+    elseif UnitIsConnected and not UnitIsConnected(u) then st="off" end
+    b.status:SetText(st)
+    -- out of reach: dimmed
+    local ok,inRange=pcall(UnitInRange,u)
+    b:SetAlpha((ok and C.readable(inRange) and inRange==false) and .45 or 1)
+end
+
+-- Party card: your party, one row each; tap to target.
+register("party",{title="Party",secure=true,visibility="[group:party,nogroup:raid] show; hide",
+    active=function() return IsInGroup and IsInGroup() and not (IsInRaid and IsInRaid()) or false end,
+    build=function(parent,w,h)
+        local f=CreateFrame("Frame","ThorCompanionPartyCard",parent,"SecureHandlerStateTemplate")
+        f:SetSize(w,h)
+        C.fill(f,.085,.115,.15)
+        local o={frame=f,rows={}}
+        local rh=math.floor((h-8-3*4)/4)
+        for i=1,4 do
+            local b=unitButton(f,"ThorCompanionParty"..i,"party"..i,w-8,rh,false)
+            b:SetPoint("TOPLEFT",4,-4-(i-1)*(rh+4))
+            o.rows[i]=b
+        end
+        return o
+    end,
+    update=function(o) for _,b in ipairs(o.rows) do paintUnit(b,false) end end,
+})
+
+-- Raid card (experimental, middle only): 40 small cells, 8 x 5.
+register("raid",{title="Raid",secure=true,center=true,visibility="[group:raid] show; hide",
+    active=function() return IsInRaid and IsInRaid() or false end,
+    build=function(parent,w,h)
+        local f=CreateFrame("Frame","ThorCompanionRaidCard",parent,"SecureHandlerStateTemplate")
+        f:SetSize(w,h)
+        C.fill(f,.085,.115,.15)
+        local o={frame=f,cells={}}
+        local cw,ch=math.floor((w-4-7*2)/8),math.floor((h-4-4*2)/5)
+        for i=1,40 do
+            local col,row=(i-1)%8,math.floor((i-1)/8)
+            local b=unitButton(f,"ThorCompanionRaid"..i,"raid"..i,cw,ch,true)
+            b:SetPoint("TOPLEFT",2+col*(cw+2),-2-row*(ch+2))
+            o.cells[i]=b
+        end
+        return o
+    end,
+    update=function(o) for _,b in ipairs(o.cells) do paintUnit(b,true) end end,
+})
+
+-- Cooldowns card: your spells with a long cooldown (20 s or more), the
+-- ones cooling down with their swipe, ready ones bright.
+local longSpells,longAt
+local function longCooldowns()
+    if longSpells and longAt and GetTime()-longAt<10 then return longSpells end
+    local out,seen={},{}
+    local SB=C_SpellBook
+    local base=GetSpellBaseCooldown
+    local function add(id)
+        id=C.number(id)
+        if not id or seen[id] or not base then return end
+        local ok,ms=pcall(base,id)
+        if ok and C.number(ms) and ms>=20000 then
+            seen[id]=true
+            out[#out+1]=id
+        end
+    end
+    if SB and SB.GetNumSpellBookSkillLines and SB.GetSpellBookItemInfo then
+        local bank=Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player or 0
+        for t=1,(SB.GetNumSpellBookSkillLines() or 0) do
+            local line=SB.GetSpellBookSkillLineInfo(t)
+            if line and not line.shouldHide then
+                local first=C.number(line.itemIndexOffset) or 0
+                for i=first+1,first+(C.number(line.numSpellBookItems) or 0) do
+                    local ok,info=pcall(SB.GetSpellBookItemInfo,i,bank)
+                    if ok and type(info)=="table" and not info.isPassive then add(info.spellID) end
+                end
+            end
+        end
+    end
+    longSpells,longAt=out,GetTime()
+    return out
+end
+register("cooldowns",{title="Cooldowns",
+    active=function() return #longCooldowns()>0 end,
+    build=function(parent,w,h)
+        local f=CreateFrame("Frame",nil,parent)
+        f:SetSize(w,h)
+        C.fill(f,.085,.115,.15)
+        local o={frame=f,icons={}}
+        local size=32
+        local per=math.max(1,math.floor((w-8)/(size+4)))
+        for i=1,per*4 do
+            local a=CreateFrame("Frame",nil,f)
+            a:SetSize(size,size)
+            a:SetPoint("TOPLEFT",4+((i-1)%per)*(size+4),-4-math.floor((i-1)/per)*(size+4))
+            a.icon=a:CreateTexture(nil,"ARTWORK"); a.icon:SetAllPoints(a); a.icon:SetTexCoord(.08,.92,.08,.92)
+            a.cd=CreateFrame("Cooldown",nil,a,"CooldownFrameTemplate"); a.cd:SetAllPoints(a)
+            a:Hide()
+            o.icons[i]=a
+        end
+        return o
+    end,
+    update=function(o)
+        local list=longCooldowns()
+        for i,a in ipairs(o.icons) do
+            local id=list[i]
+            if id then
+                local tex=(C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(id)) or (GetSpellTexture and GetSpellTexture(id))
+                a.icon:SetTexture(tex)
+                local start,dur
+                if C_Spell and C_Spell.GetSpellCooldown then
+                    local ok,info=pcall(C_Spell.GetSpellCooldown,id)
+                    if ok and type(info)=="table" then start,dur=info.startTime,info.duration end
+                elseif GetSpellCooldown then start,dur=GetSpellCooldown(id) end
+                if start and dur then pcall(a.cd.SetCooldown,a.cd,start,dur) else a.cd:Clear() end
+                a:Show()
+            else a:Hide() end
+        end
+    end,
+})
+
+---------------------------------------------------------------------------
 -- Slots
 ---------------------------------------------------------------------------
 local built={}      -- card id -> instance
@@ -222,6 +376,8 @@ local function instance(id,dock,slot)
     if not o then
         if def.secure and combat() then return end
         o=def.build(dock,sw,H); o.width=sw; built[id]=o; placed[id]=nil
+        -- (a secure card is shown and hidden by the game itself, also in combat)
+        if def.visibility then RegisterStateDriver(o.frame,"visibility",def.visibility) end
         -- (above the crosses while they slide)
         o.frame:SetFrameLevel(dock:GetFrameLevel()+6)
     end
@@ -276,7 +432,7 @@ function C.cardsTick(view)
                 if not combat() then UnregisterStateDriver(o.frame,"visibility"); o.frame:Hide(); o.parked=true end
             else o.frame:Hide() end
         elseif CARDS[id].secure and o.parked and not combat() then
-            RegisterStateDriver(o.frame,"visibility","[@pet,exists] show; hide"); o.parked=nil
+            RegisterStateDriver(o.frame,"visibility",CARDS[id].visibility); o.parked=nil
         end
     end
 end
@@ -284,6 +440,10 @@ end
 function C.cardCommand(arg)
     local slot,id=(arg or ""):lower():match("^(%S*)%s*(%S*)$")
     local s=settings()
+    if SLOT[slot] and CARDS[id] and CARDS[id].center and slot~="center" then
+        print("|cff66ccffThorCompanion|r: the "..id.." card only fits in the middle (card center "..id..")")
+        return
+    end
     if SLOT[slot] and (id=="none" or CARDS[id]) then
         if combat() then print("|cff66ccffThorCompanion|r: not in combat") return end
         s[slot]=id
