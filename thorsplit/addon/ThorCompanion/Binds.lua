@@ -58,13 +58,13 @@ end
 local function rankNumber(sub) return tonumber((sub or ""):match("(%d+)")) end
 local function spells()
     local out,at={},{}
-    local function add(id,name,icon)
+    local function add(id,name,icon,group)
         id=C.number(id); name=txt(name)
         if not id or name=="" then return end
         local sub=rankText(id)
         local a=at[name] and out[at[name]]
         if not a then
-            a={t="spell",v=id,name=name,icon=icon or spellIcon(id),ranks={}}
+            a={t="spell",v=id,name=name,icon=icon or spellIcon(id),ranks={},group=group}
             out[#out+1]=a; at[name]=#out
         end
         a.ranks[#a.ranks+1]={id=id,sub=sub}
@@ -87,18 +87,18 @@ local function spells()
                 for i=first+1,first+(C.number(line.numSpellBookItems) or 0) do
                     local ok,info=pcall(SB.GetSpellBookItemInfo,i,bank)
                     if ok and type(info)=="table" and not info.isPassive and (spellType==nil or info.itemType==spellType) then
-                        add(info.spellID or info.actionID,info.name,info.iconID)
+                        add(info.spellID or info.actionID,info.name,info.iconID,C.text(line.name))
                     end
                 end
             end
         end
     elseif GetNumSpellTabs then
         for t=1,GetNumSpellTabs() do
-            local _,_,first,count=GetSpellTabInfo(t)
+            local tabName,_,first,count=GetSpellTabInfo(t)
             for i=(first or 0)+1,(first or 0)+(count or 0) do
                 local kind,id=GetSpellBookItemInfo(i,"spell")
                 local passive=IsPassiveSpell and IsPassiveSpell(i,"spell")
-                if kind=="SPELL" and not passive then add(id,GetSpellBookItemName(i,"spell")) end
+                if kind=="SPELL" and not passive then add(id,GetSpellBookItemName(i,"spell"),nil,C.text(tabName)) end
             end
         end
     end
@@ -129,13 +129,13 @@ local function macros()
     local out={}
     if not (GetNumMacros and GetMacroInfo) then return out end
     local global,char=GetNumMacros()
-    local function add(i)
+    local function add(i,group)
         local name,icon,body=GetMacroInfo(i)
-        if name and body and body~="" then out[#out+1]={t="macro",v=body,name=name,icon=icon} end
+        if name and body and body~="" then out[#out+1]={t="macro",v=body,name=name,icon=icon,group=group} end
     end
-    for i=1,(global or 0) do add(i) end
+    for i=1,(global or 0) do add(i,"Account") end
     local first=(MAX_ACCOUNT_MACROS or 120)
-    for i=first+1,first+(char or 0) do add(i) end
+    for i=first+1,first+(char or 0) do add(i,"Character") end
     return out
 end
 local function extras()
@@ -187,171 +187,329 @@ end
 ---------------------------------------------------------------------------
 -- Building blocks
 ---------------------------------------------------------------------------
-local function entry(parent,w,h,iconSize)
+local function fill(f,r,g,b) return C.fill(f,r,g,b) end
+local function iconButton(parent,size,round)
     local b=CreateFrame("Button",nil,parent)
-    b:SetSize(w,h)
-    b.bg=C.fill(b,.105,.13,.16)
+    b:SetSize(size,size)
     b:RegisterForClicks("AnyUp")
+    b.bg=fill(b,.13,.16,.2)
     b.icon=b:CreateTexture(nil,"ARTWORK")
-    b.icon:SetSize(iconSize,iconSize); b.icon:SetPoint("LEFT",4,0)
+    b.icon:SetPoint("TOPLEFT",2,-2); b.icon:SetPoint("BOTTOMRIGHT",-2,2)
     b.icon:SetTexCoord(.08,.92,.08,.92)
-    b.key=C.label(b,12,{.62,.78,.9})
-    b.key:SetPoint("TOPLEFT",b.icon,"TOPRIGHT",6,-1)
-    b.text=C.label(b,13,{.92,.94,.82})
-    b.text:SetPoint("LEFT",b.icon,"RIGHT",6,0); b.text:SetPoint("RIGHT",-4,0)
-    b.text:SetJustifyH("LEFT")
-    if b.text.SetMaxLines then b.text:SetMaxLines(1) end
+    if round and b.CreateMaskTexture and b.icon.AddMaskTexture then
+        local m=b:CreateMaskTexture()
+        m:SetTexture("Interface/CharacterFrame/TempPortraitAlphaMask","CLAMPTOBLACKADDITIVE","CLAMPTOBLACKADDITIVE")
+        m:SetAllPoints(b.icon); b.icon:AddMaskTexture(m)
+    end
+    b.sel=b:CreateTexture(nil,"OVERLAY"); b.sel:SetAllPoints(b); b.sel:SetColorTexture(.91,.76,.29,.35); b.sel:Hide()
+    b.key=C.label(b,10,{.78,.85,.9}); b.key:SetFont(STANDARD_TEXT_FONT,10,"OUTLINE"); b.key:SetPoint("TOPLEFT",1,-1)
     return b
 end
-local function paint(b,on)
-    if on then b.bg:SetColorTexture(.19,.32,.40,1) else b.bg:SetColorTexture(.105,.13,.16,1) end
+local function textButton(parent,label,w,h,fn)
+    local b,bg,l=C.button(parent,label,w,h,fn)
+    l:SetFont(STANDARD_TEXT_FONT,12,"")
+    return b,bg,l
 end
-local function notice(msg) binds.status:SetText(msg or "") end
+local function lit(bg,on) if on then bg:SetColorTexture(.13,.27,.35,1) else bg:SetColorTexture(.105,.13,.16,1) end end
+local function notice(msg) binds.msg=msg end
+
+-- where each button sits in the controller picture (centre x, y)
+local PIC={Up={-1,0,-1},Down={-1,0,1},Left={-1,-1,0},Right={-1,1,0},Y={1,0,-1},A={1,0,1},X={1,-1,0},B={1,1,0}}
+local SHOULDERS={"L3","LB","SE","ST","RB","R3"}
 
 ---------------------------------------------------------------------------
--- Panel
+-- Panel: main view (sets, controller, the button's card) and the picker
 ---------------------------------------------------------------------------
 function binds:build(frame)
-    -- set: ◀ name ▶
-    self.prev=C.button(frame,"<",34,30,function() self:stepSet(-1) end)
-    self.prev:SetPoint("TOPLEFT",0,0)
-    local setBtn,_,setLabel=C.button(frame,"",186,30,function() self:stepSet(1) end)
-    self.setBtn=setBtn
-    setBtn:SetPoint("TOPLEFT",38,0)
-    self.setLabel=setLabel
-    setLabel:SetFont(STANDARD_TEXT_FONT,14,"")
-    self.next=C.button(frame,">",34,30,function() self:stepSet(1) end)
-    self.next:SetPoint("TOPLEFT",228,0)
-    -- layer
+    self.main=CreateFrame("Frame",nil,frame); self.main:SetAllPoints(frame)
+    self.picker=CreateFrame("Frame",nil,frame); self.picker:SetAllPoints(frame); self.picker:Hide()
+    self.undo={}
+    local m=self.main
+    -- sets down the left, with how many binds each has
+    self.setRows={}
+    for i=1,12 do
+        local b,bg,l=textButton(m,"",128,22,function() local s=self.setRowsData and self.setRowsData[i]; if s then self.set=s; C.refresh() end end)
+        b:SetPoint("TOPLEFT",0,-(i-1)*24)
+        l:ClearAllPoints(); l:SetPoint("LEFT",6,0); l:SetJustifyH("LEFT"); l:SetFont(STANDARD_TEXT_FONT,11,"")
+        b.count=C.label(b,11,{.62,.69,.75}); b.count:SetPoint("RIGHT",-6,0)
+        self.setRows[i]={b=b,bg=bg,l=l}
+    end
+    self.undoBtn=textButton(m,"Undo",128,24,function() self:undoLast() end)
+    self.undoBtn:SetPoint("TOPLEFT",0,-12*24-4)
+    -- layers along the top
     self.layerBtns={}
     for i,l in ipairs(LAYERS) do
-        local b,bg,lab=C.button(frame,l[2],68,30,function() self.layer=l[1]; C.refresh() end)
-        b:SetPoint("TOPLEFT",290+(i-1)*72,0)
-        lab:SetFont(STANDARD_TEXT_FONT,14,"")
+        local b,bg=textButton(m,l[2],62,22,function() self.layer=l[1]; C.refresh() end)
+        b:SetPoint("TOPLEFT",138+(i-1)*66,0)
         self.layerBtns[l[1]]=bg
     end
-    -- the buttons: two columns of seven
-    self.keyRows={}
-    for i,key in ipairs(KEYORDER) do
-        local b=entry(frame,134,40,32)
-        local col=(i-1)>=7 and 1 or 0
-        b:SetPoint("TOPLEFT",col*140,-38-((i-1)%7)*44)
-        b.text:ClearAllPoints()
-        b.text:SetPoint("TOPLEFT",b.key,"BOTTOMLEFT",0,-1); b.text:SetPoint("RIGHT",-4,0)
-        b.text:SetFont(STANDARD_TEXT_FONT,11,"")
+    self.hint=C.label(m,10,{.62,.69,.75}); self.hint:SetPoint("TOPLEFT",404,-6); self.hint:SetText("hold a trigger to switch")
+    -- the controller picture
+    self.keys={}
+    local function place(key,x,y,size)
+        local b=iconButton(m,size,true)
+        b:SetPoint("CENTER",m,"TOPLEFT",x,y)
         b.key:SetText(KEYNAME[key] or key)
-        b:SetScript("OnClick",function() self.key=key; notice(nil); C.refresh() end)
-        self.keyRows[key]=b
+        b:SetScript("OnClick",function() self:tapKey(key) end)
+        self.keys[key]=b
     end
-    -- what to put there
+    for key,p in pairs(PIC) do
+        local cx=p[1]<0 and 230 or 430
+        place(key,cx+p[2]*40,-66+p[3]*38,34)
+    end
+    for i,key in ipairs(SHOULDERS) do place(key,170+(i-1)*52+(i>3 and 32 or 0),-148,30) end
+    -- the selected button's card
+    local card=CreateFrame("Frame",nil,m)
+    card:SetPoint("TOPLEFT",138,-172); card:SetSize(438,152)
+    fill(card,.07,.1,.125)
+    self.card=card
+    self.cIcon=iconButton(card,44,false); self.cIcon:SetPoint("TOPLEFT",8,-8); self.cIcon:EnableMouse(false)
+    self.cTitle=C.label(card,14,{.92,.95,.98}); self.cTitle:SetPoint("TOPLEFT",60,-9); self.cTitle:SetJustifyH("LEFT")
+    self.cWhat=C.label(card,12,{.75,.8,.84}); self.cWhat:SetPoint("TOPLEFT",60,-29); self.cWhat:SetWidth(370); self.cWhat:SetJustifyH("LEFT")
+    self.cAlso=C.label(card,11,{.62,.69,.75}); self.cAlso:SetPoint("TOPLEFT",8,-60); self.cAlso:SetWidth(420); self.cAlso:SetJustifyH("LEFT")
+    if self.cAlso.SetMaxLines then self.cAlso:SetMaxLines(2) end
+    self.cMsg=C.label(card,11,{.88,.75,.35}); self.cMsg:SetPoint("TOPLEFT",8,-90); self.cMsg:SetWidth(420); self.cMsg:SetJustifyH("LEFT")
+    local acts={{"Change",function() self:openPicker() end},{"Move",function() self:startMove() end},
+        {"Rank",function() self:openPicker(true) end},{"Clear",function() self:clearKey() end}}
+    self.actBg={}
+    for i,a in ipairs(acts) do
+        local b,bg=textButton(card,a[1],100,30,a[2])
+        b:SetPoint("BOTTOMLEFT",8+(i-1)*106,8)
+        if a[1]=="Clear" then bg:SetColorTexture(.23,.12,.13,1) end
+        self.actBg[a[1]]=bg
+    end
+    -- the picker: categories, groups, a grid of icons with names
+    local p=self.picker
+    self.back=textButton(p,"< Back",76,24,function() self:closePicker() end); self.back:SetPoint("TOPLEFT",0,0)
     self.catBtns={}
     for i,c in ipairs(CATS) do
-        local b,bg,lab=C.button(frame,c[2],68,28,function() self.cat=c[1]; self.offset=0; self.rankOf=nil; C.refresh() end)
-        b:SetPoint("TOPLEFT",290+(i-1)*72,-38)
-        lab:SetFont(STANDARD_TEXT_FONT,13,"")
+        local b,bg=textButton(p,c[2],78,24,function() self.cat=c[1]; self.group=nil; self.offset=0; self.rankOf=nil; C.refresh() end)
+        b:SetPoint("TOPLEFT",84+(i-1)*82,0)
         self.catBtns[c[1]]=bg
     end
-    self.listRows={}
-    for i=1,ROWS do
-        local b=entry(frame,284,32,26)
-        b:SetPoint("TOPLEFT",290,-70-(i-1)*35)
-        b.key:Hide()
+    self.pTitle=C.label(p,12,{.88,.75,.35}); self.pTitle:SetPoint("TOPLEFT",416,-6); self.pTitle:SetWidth(160); self.pTitle:SetJustifyH("LEFT")
+    self.groupRows={}
+    for i=1,11 do
+        local b,bg,l=textButton(p,"",112,22,function() local g=self.groupData and self.groupData[i]; if g then self.group=g; self.offset=0; C.refresh() end end)
+        b:SetPoint("TOPLEFT",0,-30-(i-1)*24)
+        l:SetFont(STANDARD_TEXT_FONT,11,"")
+        self.groupRows[i]={b=b,bg=bg,l=l}
+    end
+    self.cells={}
+    local CW,CH=64,62
+    for i=1,28 do
+        local col,row=(i-1)%7,math.floor((i-1)/7)
+        local b=iconButton(p,40,false)
+        b:SetPoint("TOPLEFT",120+col*CW+12,-30-row*CH)
+        b.name=C.label(p,10,{.86,.9,.93}); b.name:SetPoint("TOP",b,"BOTTOM",0,-2); b.name:SetWidth(CW-2)
+        if b.name.SetMaxLines then b.name:SetMaxLines(1) end
         local index=i
         b:SetScript("OnClick",function() self:pick(index) end)
-        self.listRows[i]=b
+        self.cells[i]=b
     end
-    self.up=C.button(frame,"Prev",50,28,function() self.offset=math.max(0,self.offset-ROWS); C.refresh() end)
-    self.up:SetPoint("TOPLEFT",290,-320)
-    self.down=C.button(frame,"Next",50,28,function() self.offset=self.offset+ROWS; C.refresh() end)
-    self.down:SetPoint("TOPLEFT",344,-320)
-    -- the selected button's bind, removed (back to the default)
-    self.clear=C.button(frame,"Clear",70,28,function() self:clearKey() end)
-    self.clear:SetPoint("TOPLEFT",398,-320)
-    self.status=C.label(frame,12,{.75,.8,.84})
-    self.status:SetPoint("TOPLEFT",474,-318); self.status:SetWidth(102)
-    if self.status.SetMaxLines then self.status:SetMaxLines(2) end
+    self.pPrev=textButton(p,"Prev",60,24,function() self.offset=math.max(0,(self.offset or 0)-28); C.refresh() end)
+    self.pPrev:SetPoint("BOTTOMLEFT",120,0)
+    self.pNext=textButton(p,"Next",60,24,function() self.offset=(self.offset or 0)+28; C.refresh() end)
+    self.pNext:SetPoint("BOTTOMLEFT",184,0)
+    self.pMsg=C.label(p,11,{.75,.8,.84}); self.pMsg:SetPoint("BOTTOMLEFT",252,6); self.pMsg:SetWidth(320); self.pMsg:SetJustifyH("LEFT")
 end
-function binds:stepSet(d)
-    local list=setList()
-    local at=1
-    for i,s in ipairs(list) do if s==self.set then at=i end end
-    at=((at-1+d)%#list)+1
-    self.set=list[at]
+
+-- the layer shown: a trigger held on the controller wins while it's held
+function binds:shownLayer()
+    local P=C.pad
+    if P and P.applied and C.padHeldLayer then
+        local ok,l=pcall(C.padHeldLayer,P.applied)
+        if ok and l and l~="bare" then return l end
+    end
+    return self.layer
+end
+local function keyName(key) return KEYNAME[key] or key end
+local function layerName(l) for _,x in ipairs(LAYERS) do if x[1]==l then return x[2] end end return l end
+function binds:put(set,key,layer,action)
+    local P=C.pad
+    if not (P and P.put and P.profile) then return end
+    local old=P.get(P.profile(),set,key,layer)
+    self.undo[#self.undo+1]={set=set,key=key,layer=layer,old=old}
+    if #self.undo>30 then table.remove(self.undo,1) end
+    P.put(P.profile(),set,key,layer,action)
+    if P.apply then P.apply() end
+end
+function binds:undoLast()
+    if combat() then return notice("Leave combat to change binds.") end
+    local u=table.remove(self.undo)
+    if not u then notice("Nothing to undo.") C.refresh() return end
+    local P=C.pad
+    P.put(P.profile(),u.set,u.key,u.layer,u.old)
+    if P.apply then P.apply() end
+    notice("Undone: "..keyName(u.key).." "..setName(u.set))
     C.refresh()
 end
+function binds:tapKey(key)
+    if self.moving then
+        local from=self.moving
+        self.moving=nil
+        if from~=key then
+            if combat() then notice("Leave combat to change binds.") C.refresh() return end
+            local P=C.pad
+            local p=P.profile()
+            local layer=self:shownLayer()
+            local a,b=P.get(p,self.set,from,layer),P.get(p,self.set,key,layer)
+            self:put(self.set,from,layer,b)
+            self:put(self.set,key,layer,a)
+            notice(keyName(from).." and "..keyName(key).." swapped")
+        end
+    end
+    self.key=key
+    C.refresh()
+end
+function binds:startMove()
+    if not self.key then return notice("Tap a button first.") end
+    self.moving=self.key
+    notice("Tap the button to swap "..keyName(self.key).." with.")
+    C.refresh()
+end
+function binds:clearKey()
+    if not self.key then return notice("Tap a button first.") end
+    if combat() then return notice("Leave combat to change binds.") end
+    self:put(self.set,self.key,self:shownLayer(),nil)
+    notice(keyName(self.key).." cleared (back to the default)")
+    C.refresh()
+end
+function binds:openPicker(rank)
+    if not self.key then notice("Tap a button first.") C.refresh() return end
+    self.picking=true
+    self.cat=self.cat or "spells"
+    self.offset=0
+    self.rankOf=nil
+    if rank then
+        -- straight to the rank choice of the spell on this button
+        local P=C.pad
+        local a=P.get(P.profile(),self.set,self.key,self:shownLayer())
+        if a and a.t=="spell" then
+            local name=spellName(tonumber(a.v) or 0)
+            for _,s in ipairs(spells()) do if s.name==name then self.rankOf=s end end
+        end
+        if not self.rankOf then self.picking=false; notice("No spell with ranks on this button.") end
+    end
+    C.refresh()
+end
+function binds:closePicker() self.picking=false; self.rankOf=nil; C.refresh() end
 function binds:pick(i)
-    local a=self.entries and self.entries[self.offset+i]
+    local a=self.entries and self.entries[(self.offset or 0)+i]
     if not a then return end
     if a.t=="back" then self.rankOf=nil; self.offset=0; C.refresh() return end
-    -- a spell with ranks: choose Highest or a rank first
     if a.t=="spell" and a.ranks and #a.ranks>1 and not self.rankOf then
         self.rankOf=a; self.offset=0; C.refresh() return
     end
-    if not self.key then return notice("Tap a button on the left first.") end
-    if combat() then return notice("Leave combat to change binds.") end
-    local P=C.pad
-    if not (P and P.put and P.profile) then return notice("Controller bar not loaded.") end
+    if combat() then self.pMsgText="Leave combat to change binds." C.refresh() return end
     local stored
     if a.t~="remove" then
         stored={t=a.t,v=a.v,name=(a.t=="macro" or a.t=="bind") and a.name or nil,radar=a.radar,
             icon=(a.t=="macro") and a.icon or nil,pin=a.pin or nil}
     end
-    self.rankOf=nil
-    P.put(P.profile(),self.set,self.key,self.layer,stored)
-    if P.apply then P.apply() end
-    local where=(KEYNAME[self.key] or self.key)..((self.layer=="bare") and "" or (" + "..self.layer:upper()))
-    notice(where..": "..(stored and titleOf(stored) or "default"))
+    local layer=self:shownLayer()
+    self:put(self.set,self.key,layer,stored)
+    notice(keyName(self.key).." · "..layerName(layer)..": "..(stored and titleOf(stored) or "default"))
+    self.picking=false; self.rankOf=nil
     C.refresh()
 end
-function binds:clearKey()
-    if not self.key then return notice("Tap a button on the left first.") end
-    if combat() then return notice("Leave combat to change binds.") end
-    local P=C.pad
-    if not (P and P.put) then return end
-    P.put(P.profile(),self.set,self.key,self.layer,nil)
-    if P.apply then P.apply() end
-    notice((KEYNAME[self.key] or self.key).." cleared")
-    C.refresh()
-end
+
 function binds:refresh()
     local P=C.pad
+    local p=P and P.profile and P.profile()
     local list=setList()
     local known=false
     for _,s in ipairs(list) do if s==self.set then known=true end end
     if not known then self.set="base" end
-    self.setLabel:SetText(setName(self.set))
-    for l,bg in pairs(self.layerBtns) do
-        if l==self.layer then bg:SetColorTexture(.19,.32,.40,1) else bg:SetColorTexture(.105,.13,.16,1) end
+    self.main:SetShown(not self.picking); self.picker:SetShown(self.picking and true or false)
+    if self.picking then return self:refreshPicker() end
+    -- sets with their bind counts
+    self.setRowsData=list
+    for i,r in ipairs(self.setRows) do
+        local s=list[i]
+        if s then
+            local n=0
+            for _,layers in pairs((p and p.sets[s]) or {}) do for _ in pairs(layers) do n=n+1 end end
+            r.l:SetText(setName(s)); r.b.count:SetText(n>0 and n or "")
+            lit(r.bg,s==self.set); r.b:Show()
+        else r.b:Hide() end
     end
-    local p=P and P.profile and P.profile()
-    for key,b in pairs(self.keyRows) do
-        local a=p and P.get(p,self.set,key,self.layer)
-        b.icon:SetTexture(iconOf(a) or "Interface\\Buttons\\UI-EmptySlot-Disabled")
-        b.text:SetText(a and titleOf(a) or "|cff7f8a94default|r")
-        paint(b,key==self.key)
+    local layer=self:shownLayer()
+    for l,bg in pairs(self.layerBtns) do lit(bg,l==layer) end
+    -- the picture: each button's bind in this set and layer
+    for key,b in pairs(self.keys) do
+        local a=p and P.get(p,self.set,key,layer)
+        if a and a.t~="clear" then
+            b.icon:SetTexture(iconOf(a) or "Interface/Icons/INV_Misc_QuestionMark"); b.icon:SetAlpha(1); b.bg:SetColorTexture(.13,.16,.2,1)
+        elseif a then
+            b.icon:SetTexture("Interface/Buttons/UI-GroupLoot-Pass-Up"); b.icon:SetAlpha(.8)
+        else
+            b.icon:SetTexture(nil); b.bg:SetColorTexture(.08,.1,.12,1)
+        end
+        b.sel:SetShown(key==self.key or key==self.moving)
     end
-    for c,bg in pairs(self.catBtns) do
-        if c==self.cat then bg:SetColorTexture(.19,.32,.40,1) else bg:SetColorTexture(.105,.13,.16,1) end
+    -- the card
+    local key=self.key
+    if not key then
+        self.cTitle:SetText("Tap a button"); self.cWhat:SetText("Its bind in this set and layer shows here.")
+        self.cIcon.icon:SetTexture(nil); self.cAlso:SetText("")
+    else
+        local a=p and P.get(p,self.set,key,layer)
+        self.cTitle:SetText(keyName(key).."  ·  "..setName(self.set).."  ·  "..layerName(layer))
+        self.cWhat:SetText(a and (a.t=="clear" and "Nothing (the game's own action blocked)" or titleOf(a)..((a.t=="spell" and not a.pin) and " (highest rank)" or ""))
+            or "|cff7f8a94Nothing of its own here: the next set, or the game|r")
+        self.cIcon.icon:SetTexture(a and a.t~="clear" and iconOf(a) or nil)
+        -- the same button in the other sets and layers
+        local also={}
+        for _,s in ipairs(list) do
+            for _,l in ipairs(LAYERS) do
+                if not (s==self.set and l[1]==layer) then
+                    local o=p and P.get(p,s,key,l[1])
+                    if o and o.t~="clear" then also[#also+1]=setName(s).." "..l[2]..": "..titleOf(o) end
+                end
+            end
+        end
+        self.cAlso:SetText(#also>0 and ("Also on "..keyName(key)..": "..table.concat(also,"  ·  ")) or "")
     end
-    local ok,entries
-    if self.rankOf and self.cat=="spells" then ok,entries=true,rankChoices(self.rankOf)
-    else self.rankOf=nil; ok,entries=pcall(SOURCES[self.cat]) end
-    self.entries=ok and entries or {}
-    if self.offset>=#self.entries then self.offset=math.max(0,#self.entries-ROWS) end
-    for i,b in ipairs(self.listRows) do
-        local a=self.entries[self.offset+i]
-        if a then
-            b.icon:SetTexture(iconOf(a) or "Interface\\Icons\\INV_Misc_QuestionMark")
-            b.text:SetText(titleOf(a))
-            b:Show()
-        else b:Hide() end
-    end
-    self.up:SetShown(self.offset>0)
-    self.down:SetShown(self.offset+ROWS<#self.entries)
-    if self.status:GetText()==nil or self.status:GetText()=="" then
-        notice(combat() and "In combat: can't change." or (self.key and "Pick for "..(KEYNAME[self.key] or self.key)) or "Tap a button.")
-    end
+    self.cMsg:SetText(self.msg or (combat() and "In combat: binds can't change." or ""))
+    self.msg=nil
 end
+function binds:refreshPicker()
+    for c,bg in pairs(self.catBtns) do lit(bg,c==self.cat) end
+    self.pTitle:SetText("for "..keyName(self.key).." · "..layerName(self:shownLayer()))
+    local all
+    if self.rankOf then all=rankChoices(self.rankOf)
+    else local ok,e=pcall(SOURCES[self.cat]); all=ok and e or {} end
+    -- groups: the spellbook's lines (spells), account / character (macros)
+    local groups,seen={},{}
+    if not self.rankOf then
+        for _,a in ipairs(all) do
+            if a.group and not seen[a.group] then seen[a.group]=true; groups[#groups+1]=a.group end
+        end
+    end
+    self.groupData=groups
+    if self.group and not seen[self.group] then self.group=nil end
+    for i,r in ipairs(self.groupRows) do
+        local g=groups[i]
+        if g then r.l:SetText(g); lit(r.bg,g==self.group); r.b:Show() else r.b:Hide() end
+    end
+    local entries={}
+    for _,a in ipairs(all) do if not self.group or a.group==self.group or a.t=="back" then entries[#entries+1]=a end end
+    self.entries=entries
+    if (self.offset or 0)>=#entries then self.offset=0 end
+    for i,b in ipairs(self.cells) do
+        local a=entries[(self.offset or 0)+i]
+        if a then
+            b.icon:SetTexture(iconOf(a) or "Interface/Icons/INV_Misc_QuestionMark")
+            b.name:SetText(titleOf(a)); b:Show(); b.name:Show()
+        else b:Hide(); b.name:Hide() end
+    end
+    self.pPrev:SetShown((self.offset or 0)>0)
+    self.pNext:SetShown((self.offset or 0)+#self.cells<#entries)
+    self.pMsg:SetText(self.pMsgText or (self.rankOf and "Highest follows new ranks; a rank stays fixed." or ""))
+    self.pMsgText=nil
+end
+
 ---------------------------------------------------------------------------
 -- A new rank learned: offer to put it where an older rank sits (binds
 -- fixed to a rank, and the game's own action bars). Binds left on
