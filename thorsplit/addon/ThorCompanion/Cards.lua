@@ -80,7 +80,18 @@ register("pet",{title="Pet",secure=true,visibility="[@pet,exists] show; hide",
                 b:RegisterForClicks("AnyUp"); b:SetAttribute("useOnKeyDown",false)
                 b.bg=C.fill(b,.15,.19,.23)
                 b.icon=b:CreateTexture(nil,"ARTWORK"); b.icon:SetPoint("TOPLEFT",1,-1); b.icon:SetPoint("BOTTOMRIGHT",-1,1)
-                b.icon:SetTexCoord(.08,.92,.08,.92)
+                -- (cropped to the button's shape, so a wide button shows the
+                -- icon's middle band rather than a stretched icon)
+                do
+                    local iw,ih=width-2,height-2
+                    if iw>=ih then
+                        local v=.84*ih/iw
+                        b.icon:SetTexCoord(.08,.92,.5-v/2,.5+v/2)
+                    else
+                        local u=.84*iw/ih
+                        b.icon:SetTexCoord(.5-u/2,.5+u/2,.08,.92)
+                    end
+                end
                 b.label=C.label(b,11,{.79,.83,.86}); b.label:SetPoint("CENTER")
                 b.rim=b:CreateTexture(nil,"OVERLAY"); b.rim:SetAllPoints(b)
                 b.rim:SetColorTexture(.91,.76,.29,.35); b.rim:Hide()
@@ -183,7 +194,45 @@ local function mine(a)
     end)
     return ok and yes
 end
+-- In combat the target's auras are secret to addons ("cannot be accessed
+-- when secret while tainted"), so the debuff icons the game's own target
+-- frame shows are mirrored instead: their pictures and cooldowns are only
+-- passed on, never read.
+local function gameTargetDebuffs(max)
+    local tf=_G.TargetFrame
+    if not tf then return {} end
+    local found={}
+    local function consider(b)
+        local okV,vis=pcall(b.IsVisible,b)
+        if not (okV and vis) then return end
+        local icon=b.Icon or b.icon
+        if not (icon and icon.GetTexture) then return end
+        -- (a debuff has a coloured border; a buff doesn't)
+        local debuff=b.Border~=nil or b.DebuffBorder~=nil
+        if not debuff then return end
+        local okL,l=pcall(b.GetLeft,b); local okT,t=pcall(b.GetTop,b)
+        found[#found+1]={b=b,icon=icon,cd=b.Cooldown or b.cooldown,x=okL and C.number(l) or 0,y=okT and C.number(t) or 0}
+    end
+    local pools=tf.auraPools
+    if pools and pools.EnumerateActive then
+        pcall(function() for b in pools:EnumerateActive() do consider(b) end end)
+    end
+    if #found==0 then
+        local function walk(f,depth)
+            if depth>3 then return end
+            for _,c in ipairs({f:GetChildren()}) do consider(c); walk(c,depth+1) end
+        end
+        pcall(walk,tf,0)
+    end
+    -- (in the order the game lays them out: top row first, left to right)
+    table.sort(found,function(a,b) if math.abs(a.y-b.y)>2 then return a.y>b.y end return a.x<b.x end)
+    local out={}
+    for i=1,math.min(max,#found) do out[i]={mirror=found[i]} end
+    return out
+end
+C.gameTargetDebuffs=gameTargetDebuffs
 function C.targetDebuffs(max)
+    if InCombatLockdown and InCombatLockdown() then return gameTargetDebuffs(max) end
     local out={}
     for i=1,40 do
         if #out>=max then break end
@@ -227,7 +276,12 @@ function C.targetAurasLog()
         end
     end
     local n=#C.targetDebuffs(8)
-    say("card would show "..n)
+    say("card would show "..n.." (mirrored from the game's target frame: "..#gameTargetDebuffs(8)..")")
+    local tf=_G.TargetFrame
+    say("TargetFrame="..tostring(tf~=nil).." visible="..tostring(tf and tf:IsVisible()).." pools="..tostring(tf and tf.auraPools~=nil))
+    local keys={}
+    if C_UnitAuras then for k in pairs(C_UnitAuras) do keys[#keys+1]=k end end
+    table.sort(keys); say("C_UnitAuras: "..table.concat(keys,","))
 end
 register("target",{title="Target",
     active=function() return UnitExists("target") and true or false end,
@@ -284,11 +338,21 @@ register("target",{title="Target",
         local shown=#list
         for i,a in ipairs(list) do
             local f=o.auras[i]
-            pcall(f.icon.SetTexture,f.icon,a.icon)
-            local okS=pcall(function()
-                f.cd:SetCooldown(a.expirationTime-a.duration,a.duration)
-            end)
-            if not okS then f.cd:Clear() end
+            if a.mirror then
+                local m=a.mirror
+                pcall(function() f.icon:SetTexture(m.icon:GetTexture()) end)
+                local okS=m.cd and pcall(function()
+                    local s,d=m.cd:GetCooldownTimes()
+                    f.cd:SetCooldown(s/1000,d/1000)
+                end)
+                if not okS then f.cd:Clear() end
+            else
+                pcall(f.icon.SetTexture,f.icon,a.icon)
+                local okS=pcall(function()
+                    f.cd:SetCooldown(a.expirationTime-a.duration,a.duration)
+                end)
+                if not okS then f.cd:Clear() end
+            end
             f:Show()
         end
         for i=shown+1,#o.auras do o.auras[i]:Hide() end

@@ -431,6 +431,8 @@ local function applyFit(allowStyle)
 end
 local function attempt(f,name)
     if not f then return false,name.." unavailable" end
+    -- (Hide.lua may have hidden the minimap while it was off Home)
+    if C.minimapRelease then C.minimapRelease() end
     local checked,ordinary,reason=pcall(ordinaryTree,f)
     if not checked or not ordinary then return false,name..": "..(reason or "frame safety check failed") end
     local w,h=C.number(f:GetWidth()),C.number(f:GetHeight())

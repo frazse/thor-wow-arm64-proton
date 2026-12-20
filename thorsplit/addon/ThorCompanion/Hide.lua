@@ -77,21 +77,84 @@ watch:RegisterEvent("PLAYER_LOGIN")
 watch:RegisterEvent("ADDON_LOADED")
 watch:RegisterEvent("PLAYER_ENTERING_WORLD")
 watch:SetScript("OnEvent",function() C_Timer.After(.2,scan) end)
+-- The minimap's player arrow, quest arrow and area markers are drawn by
+-- the game whatever the alpha, so while it's hidden (and not docked on
+-- Home) the minimap itself is also hidden, out of combat; shown again
+-- before Home docks it, or when the setting is off.
+local hidMap=false
+local function syncMinimap()
+    local m=_G.Minimap
+    if not (C.db and m and m.Hide) or (InCombatLockdown and InCombatLockdown()) then return end
+    local want=settings().minimap and WHEN.minimap()
+    if want and m:IsShown() then
+        if pcall(m.Hide,m) then hidMap=true end
+    elseif not want and hidMap then
+        pcall(m.Show,m); hidMap=false
+    end
+end
+function C.minimapRelease()
+    local m=_G.Minimap
+    if hidMap and m and not (InCombatLockdown and InCombatLockdown()) then pcall(m.Show,m); hidMap=false end
+end
+-- Other swing displays the game draws (the controller UI's ring): any
+-- named frame with "Swing" in its name joins the swing group; looked for
+-- now and then, not every scan.
+local lookAt=0
+local function findSwing()
+    if not EnumerateFrames then return end
+    local seen={}
+    for _,n in ipairs(GROUPS.swing) do seen[n]=true end
+    local f=EnumerateFrames()
+    while f do
+        local ok,name=pcall(f.GetName,f)
+        if ok and type(name)=="string" and name:find("Swing") and not name:find("^Thor") and not seen[name] then
+            seen[name]=true
+            GROUPS.swing[#GROUPS.swing+1]=name
+        end
+        f=EnumerateFrames(f)
+    end
+end
 local wait=0
 watch:SetScript("OnUpdate",function(_,dt)
     wait=wait-dt
     if wait>0 then return end
     -- (often enough to catch the minimap leaving Home's dock)
     wait=.5
+    lookAt=lookAt-1
+    if lookAt<=0 then lookAt=20; pcall(findSwing) end
     scan()
+    syncMinimap()
 end)
+-- /thorcompanion frames <text>: named frames containing <text>, shown or not, to the log
+function C.framesLog(text)
+    ThorCompanionAccountDB=ThorCompanionAccountDB or {}
+    local log={}; ThorCompanionAccountDB.log=log
+    local function say(t)
+        log[#log+1]=t
+        if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff7fd4f5ThorCompanion|r "..t) end
+    end
+    text=(text or ""):lower()
+    say("frames '"..text.."' "..date("%Y-%m-%d %H:%M:%S"))
+    local f=EnumerateFrames and EnumerateFrames()
+    while f do
+        local ok,name=pcall(f.GetName,f)
+        if ok and type(name)=="string" and name:lower():find(text,1,true) then
+            local okS,shown=pcall(f.IsVisible,f)
+            local okA,a=pcall(f.GetAlpha,f)
+            local okP,p=pcall(function() local x=f:GetParent() return x and x:GetName() end)
+            say(("%s visible=%s alpha=%s parent=%s"):format(name,tostring(okS and shown),tostring(okA and a),tostring(okP and p)))
+        end
+        f=EnumerateFrames(f)
+    end
+    say("swing group: "..table.concat(GROUPS.swing,", "))
+end
 
 function C.hideCommand(arg)
     local group,state=(arg or ""):lower():match("^(%S*)%s*(%S*)$")
     local h=settings()
     if GROUPS[group] and (state=="on" or state=="off") then
         h[group]=state=="on"
-        scan()
+        scan(); syncMinimap()
         print("|cff66ccffThorCompanion|r: "..NAMES[group]..(h[group] and " hidden" or " shown"))
         return
     end
