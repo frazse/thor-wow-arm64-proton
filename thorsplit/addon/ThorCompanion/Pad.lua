@@ -1015,8 +1015,16 @@ local UIWINDOWS={"MerchantFrame","GossipFrame","QuestFrame","TaxiFrame","ClassTr
     "StaticPopup1","StaticPopup2","StaticPopup3","StaticPopup4","ContainerFrameCombinedBags",
     "ContainerFrame1","ContainerFrame2","ContainerFrame3","ContainerFrame4","ContainerFrame5",
     "MacroFrame","AddonList","KeyBindingFrame","LFGListFrame","DressUpFrame","InspectFrame"}
+local function windowNames()
+    local extra=account().windows
+    if type(extra)~="table" or not next(extra) then return UIWINDOWS end
+    local all={}
+    for _,n in ipairs(UIWINDOWS) do all[#all+1]=n end
+    for n in pairs(extra) do all[#all+1]=n end
+    return all
+end
 local function gameWindowOpen()
-    for _,name in ipairs(UIWINDOWS) do
+    for _,name in ipairs(windowNames()) do
         local f=_G[name]
         if type(f)=="table" and f.IsShown then
             local ok,shown=pcall(f.IsShown,f)
@@ -1334,6 +1342,34 @@ function P.command(rest)
             if line~=last then last=line; say(string.format("%.1f ",t)..line) end
             if t>15 then f:SetScript("OnUpdate",nil); say("Done. /reload, then send the file"); logLines=nil end
         end)
+    elseif cmd=="windows" then
+        -- in 3 s: every shown frame straight under the game's UI with a
+        -- name (open the window that our binds get in the way of first)
+        startLog("windows")
+        say("Open the window now (Start wheel...): listing in 3 s")
+        C_Timer.After(3,function()
+            local out={}
+            for _,f in ipairs({UIParent:GetChildren()}) do
+                local ok,name=pcall(f.GetName,f)
+                if ok and name and f:IsVisible() and (f:GetAlpha() or 0)>0 then out[#out+1]=name end
+            end
+            table.sort(out)
+            if logLines then logLines[#logLines+1]="shown: "..table.concat(out,", ") end
+            say(#out.." shown frames saved to the log: /reload, then send the file")
+        end)
+    elseif cmd=="window" then
+        -- /thorcompanion pad window <FrameName>: our binds stand aside
+        -- while it's shown too (again to remove it)
+        local name=(rest or ""):match("^%s*%S+%s+(%S+)")
+        if not name then
+            local list={}
+            for n in pairs(account().windows or {}) do list[#list+1]=n end
+            say("Extra windows: "..(#list>0 and table.concat(list,", ") or "none").."   (/thorcompanion pad window <FrameName>)")
+            return
+        end
+        local a=account()
+        a.windows=a.windows or {}
+        if a.windows[name] then a.windows[name]=nil; say(name.." removed") else a.windows[name]=true; say(name.." added: binds stand aside while it's shown") end
     elseif cmd=="apis" then
         -- every global function (and C_ namespace function) whose name has
         -- the word: /thorcompanion pad apis skill (added to the log)
