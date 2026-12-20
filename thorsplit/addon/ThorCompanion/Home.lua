@@ -396,7 +396,9 @@ function home:swingLive(casting)
     local wanding=C.autoRepeat and C.autoRepeat(5019) or false
     local now=GetTime()
     -- (shooting but no shot seen yet: the bar shows, waiting for one)
-    if not on(rg) and (wanding or (C.wandShot and now-C.wandShot.at<C.wandShot.dur)) then
+    -- (the game's ranged bar shows while wanding but isn't timed for it,
+    -- and its melee bar stays up beside it: ours is used instead)
+    if wanding or (C.wandShot and now-C.wandShot.at<C.wandShot.dur) then
         local w=C.wandShot or {at=now,dur=1}
         local left=math.max(0,w.dur-(now-w.at))
         local bar=casting and self.swingStrip or self.swingMH
