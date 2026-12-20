@@ -134,7 +134,9 @@ local function heldLayer(applied)
     end
     local lb=pad and pad.buttons and applied.lb and pad.buttons[applied.lb] or false
     local rb=pad and pad.buttons and applied.rb and pad.buttons[applied.rb] or false
-    local hold=(lb and rb) and "lbrb|" or lb and "lb|" or rb and "rb|" or ""
+    -- (with LT / RT held, LB / RB are keys of that layer, not hold sets)
+    local hold=""
+    if not (lt or rt) then hold=(lb and rb) and "lbrb|" or lb and "lb|" or rb and "rb|" or "" end
     return lt and rt and "ltrt" or lt and "lt" or rt and "rt" or "bare",hold
 end
 local function partyUnit(a)

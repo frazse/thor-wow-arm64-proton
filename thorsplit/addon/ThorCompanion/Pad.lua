@@ -330,7 +330,8 @@ if (lm=="SHIFT" and IsShiftKeyDown()) or (lm=="CTRL" and IsControlKeyDown()) or 
 if (rm=="SHIFT" and IsShiftKeyDown()) or (rm=="CTRL" and IsControlKeyDown()) or (rm=="ALT" and IsAltKeyDown()) then rt=true end
 local layer=(lt and rt) and "ltrt" or lt and "lt" or rt and "rt" or "bare"
 local kind,val
-local hold=(lb and rb) and "lbrb" or lb and "holdlb" or rb and "holdrb" or nil
+-- (with LT / RT held, LB / RB are plain keys of that layer: no hold set)
+local hold=layer=="bare" and ((lb and rb) and "lbrb" or lb and "holdlb" or rb and "holdrb") or nil
 if hold then
     kind=self:GetAttribute("k:"..hold..":"..layer)
     val=self:GetAttribute("v:"..hold..":"..layer)
