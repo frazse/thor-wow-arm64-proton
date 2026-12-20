@@ -206,6 +206,55 @@ local function setCooldown(s,start,dur)
     if ok and not long then s.cd:Clear() return end
     if not pcall(s.cd.SetCooldown,s.cd,start,dur) then s.cd:Clear() end
 end
+-- Out of range (red) or short of mana / rage / energy (blue), as the
+-- game's bar tints its icons. Read safely: in combat some answers may
+-- come back unreadable, and then the icon is left as it is.
+local function plain(v) return C.readable(v) and v or nil end
+local function spellState(v)
+    local id=tonumber(v) or v
+    local range,usable,noPower
+    local S=C_Spell
+    pcall(function()
+        local r=S and S.IsSpellInRange and S.IsSpellInRange(id,"target")
+        if r==nil and IsSpellInRange then
+            local nm=S and S.GetSpellName and S.GetSpellName(id)
+            r=nm and IsSpellInRange(nm,"target")
+            if r==1 then r=true elseif r==0 then r=false end
+        end
+        range=plain(r)
+    end)
+    pcall(function()
+        local u,n
+        if S and S.IsSpellUsable then u,n=S.IsSpellUsable(id) elseif IsUsableSpell then u,n=IsUsableSpell(id) end
+        usable,noPower=plain(u),plain(n)
+    end)
+    return range,usable,noPower
+end
+local function slotState(slot)
+    local range,usable,noPower
+    pcall(function()
+        local r=IsActionInRange and IsActionInRange(slot)
+        if r==1 then r=true elseif r==0 then r=false end
+        range=plain(r)
+    end)
+    pcall(function()
+        local u,n=IsUsableAction(slot)
+        usable,noPower=plain(u),plain(n)
+    end)
+    return range,usable,noPower
+end
+local function tint(s)
+    local range,usable,noPower
+    if s.gslot then range,usable,noPower=slotState(s.gslot)
+    elseif s.act and s.act.t=="spell" then range,usable,noPower=spellState(s.act.v)
+    else s.icon:SetVertexColor(1,1,1) return end
+    local hasTarget=UnitExists("target")
+    if hasTarget and range==false then s.icon:SetVertexColor(.95,.25,.25)
+    elseif noPower then s.icon:SetVertexColor(.35,.45,1)
+    elseif usable==false then s.icon:SetVertexColor(.45,.45,.45)
+    else s.icon:SetVertexColor(1,1,1) end
+end
+C.padTint=tint
 local function spellOn(id)
     id=tonumber(id)
     if not id then return false end
@@ -225,6 +274,7 @@ local function setOn(s,on)
     s.on:SetShown(on and true or false); s.onRim:SetShown(on and true or false)
 end
 local function cooldown(s,a)
+    s.act,s.gslot=a,nil
     setOn(s,a and a.t=="spell" and spellOn(a.v))
     local start,dur
     -- (Prowl / Stealth while on: the game restarts its cooldown all the
@@ -351,12 +401,13 @@ local function fill(s,a,combo,key,layer)
         if a.slot and GetActionCooldown then setCooldown(s,GetActionCooldown(a.slot))
         else s.cd:Clear() end
         setOn(s,a.slot and IsCurrentAction and IsCurrentAction(a.slot))
+        s.act,s.gslot=nil,a.slot
         return
     end
     if not a then
         s.icon:SetTexture(nil); s.icon:SetColorTexture(.12,.14,.17,1)
         s.name:SetText(""); if s.text then s.text:SetText("") end
-        s.cd:Clear(); setOn(s,false)
+        s.cd:Clear(); setOn(s,false); s.act,s.gslot=nil,nil
         return
     end
     local unit=partyUnit(a)
@@ -380,7 +431,7 @@ local function fill(s,a,combo,key,layer)
             s.name:SetText(""); s.icon:SetDesaturated(false)
         end
         if s.text then s.text:SetText(UnitName(unit) or "") end
-        s.cd:Clear(); setOn(s,false)
+        s.cd:Clear(); setOn(s,false); s.act,s.gslot=nil,nil
         return
     end
     s.icon:SetDesaturated(false)
@@ -418,6 +469,15 @@ function view:update(force)
         local fl=gb and gb.GetName and _G[(gb:GetName() or "").."Flash"]
         local on=hold=="" and fl and fl.IsShown and fl:IsShown() and not P.resolve(P.profile(),key,layer,P.condition(P.profile()),P.currentForm())
         if sl.flash then sl.flash:SetShown(on and true or false) end
+    end
+    -- range / power tints and the "on" glow, five times a second
+    local now=GetTime()
+    if not self.tintAt or now-self.tintAt>.2 then
+        self.tintAt=now
+        for _,sl in pairs(self.slots) do
+            if sl.icon then tint(sl) end
+            if sl.act and sl.act.t=="spell" then setOn(sl,spellOn(sl.act.v)) end
+        end
     end
     if not force and sig==self.sig then return end
     self.sig=sig

@@ -519,17 +519,38 @@ for _,id in ipairs({78,845,6807,2973}) do  -- Heroic Strike, Cleave, Maul, Rapto
     if nm then NEXTSWING[nm]=true end
 end
 local RANGED={[75]=true,[5019]=true}       -- Auto Shot, Shoot (wands)
+-- (in combat the game hands addons attack speeds it won't let them read:
+-- the last readable ones, kept from out of combat, are used then)
+local speedCache={}
 local function speeds()
     local mh,oh=UnitAttackSpeed("player")
     local rg=UnitRangedDamage and UnitRangedDamage("player")
-    return C.number(mh),C.number(oh),C.number(rg)
+    mh,oh,rg=C.number(mh),C.number(oh),C.number(rg)
+    if mh then speedCache.mh,speedCache.oh=mh,oh end
+    if rg then speedCache.rg=rg end
+    return mh or speedCache.mh,(mh and oh) or speedCache.oh,rg or speedCache.rg
+end
+local swingLog
+local function slog(text)
+    if swingLog and #swingLog<300 then swingLog[#swingLog+1]=string.format("%.1f %s",GetTime()-swingLog.t0,text) end
+end
+function C.swingDebug()
+    ThorCompanionAccountDB=ThorCompanionAccountDB or {}
+    swingLog={t0=GetTime()}
+    ThorCompanionAccountDB.log=swingLog
+    swingLog[1]="swing "..date("%Y-%m-%d %H:%M:%S").." speeds "..tostring(speedCache.mh).."/"..tostring(speedCache.oh).."/"..tostring(speedCache.rg)
+    print("|cff66ccffThorCompanion|r: swing log for 20 s: attack something, then /reload and send the file")
+    C_Timer.After(20,function() slog("done"); swingLog=nil end)
 end
 local function startSwing(t,dur)
-    if not dur or dur<=0 then return end
+    if not dur or dur<=0 then slog("no readable speed") return end
     t.start,t.dur=GetTime(),dur
 end
 local swingEvents=CreateFrame("Frame")
-swingEvents:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+local cleuOK=pcall(swingEvents.RegisterEvent,swingEvents,"COMBAT_LOG_EVENT_UNFILTERED")
+swingEvents:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
+swingEvents:RegisterEvent("UPDATE_SHAPESHIFT_FORM")
+swingEvents:RegisterEvent("PLAYER_ENTERING_WORLD")
 swingEvents:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
 swingEvents:RegisterEvent("UNIT_ATTACK_SPEED")
 swingEvents:RegisterEvent("PLAYER_REGEN_ENABLED")
@@ -538,7 +559,9 @@ swingEvents:SetScript("OnEvent",function(_,event,unit,_,spellID)
         if not CombatLogGetCurrentEventInfo then return end
         local info={CombatLogGetCurrentEventInfo()}
         local sub,src=info[2],info[4]
+        if not (C.readable(sub) and C.readable(src)) then slog("unreadable combat log event") return end
         if src~=UnitGUID("player") then return end
+        slog(tostring(sub).." 13="..tostring(C.readable(info[13]) and info[13]).." 21="..tostring(C.readable(info[21]) and info[21]))
         local mh,oh=speeds()
         if sub=="SWING_DAMAGE" then
             if info[21] then startSwing(swing.oh,oh) else startSwing(swing.mh,mh) end
@@ -547,8 +570,11 @@ swingEvents:SetScript("OnEvent",function(_,event,unit,_,spellID)
         elseif (sub=="SPELL_DAMAGE" or sub=="SPELL_MISSED") and NEXTSWING[info[13] or ""] then
             startSwing(swing.mh,mh)
         end
+    elseif event=="PLAYER_EQUIPMENT_CHANGED" or event=="UPDATE_SHAPESHIFT_FORM" or event=="PLAYER_ENTERING_WORLD" then
+        speeds()
     elseif event=="UNIT_SPELLCAST_SUCCEEDED" then
-        if unit=="player" and RANGED[spellID] then
+        if unit=="player" then slog("cast "..tostring(C.readable(spellID) and spellID)) end
+        if unit=="player" and C.readable(spellID) and RANGED[spellID] then
             local _,_,rg=speeds()
             startSwing(swing.rg,rg)
         end
@@ -556,6 +582,7 @@ swingEvents:SetScript("OnEvent",function(_,event,unit,_,spellID)
         -- a haste change: what's left of each swing scales with the speed
         if unit~="player" then return end
         local mh,oh=speeds()
+        slog("speed "..tostring(mh).."/"..tostring(oh))
         for t,new in pairs({[swing.mh]=mh,[swing.oh]=oh}) do
             if t.start and new and t.dur and t.dur>0 then
                 local done=(GetTime()-t.start)/t.dur

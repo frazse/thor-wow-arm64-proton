@@ -405,6 +405,8 @@ SlashCmdList.THORCOMPANION=function(arg)
         if mode=="world" then db.homeMap="world" elseif mode=="native" then db.homeMap=nil end
         if mode then dirty=true; sync() end
         say("Home minimap: "..(db.homeMap=="world" and "world (ThorCompanion's continent map)" or "native (the game's minimap)"))
+    elseif cmd=="swing" and C.swingDebug then
+        C.swingDebug()
     elseif cmd=="bagcheck" and C.bagCheck then
         C.bagCheck()
     elseif cmd=="castbar" then
