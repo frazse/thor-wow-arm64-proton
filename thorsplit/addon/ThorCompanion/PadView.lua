@@ -189,10 +189,50 @@ local function heldLayer(applied)
     if not (lt or rt) then hold=(lb and rb) and "lbrb|" or lb and "lb|" or rb and "rb|" or "" end
     return lt and rt and "ltrt" or lt and "lt" or rt and "rt" or "bare",hold
 end
+local smartIcon
 local function partyUnit(a)
     if not a or a.t~="macro" then return end
     local text=tostring(a.v or "")
     return text:match("^/target (party%d)%s*$") or (text:match("^/target player%s*$") and "player")
+end
+-- Smart attack's picture: what it will do now - the wand's Shoot, the
+-- ranged attack when the target is out of melee range, else the main
+-- hand weapon (as the game's own attack button shows)
+local RANGEDSPELL={[2]=2480,[3]=7918,[18]=7919,[16]=2764}
+local function spellTex(id)
+    return (C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(id)) or (GetSpellTexture and GetSpellTexture(id))
+end
+local function known(id) return (IsPlayerSpell and IsPlayerSpell(id)) or (IsSpellKnown and IsSpellKnown(id)) end
+local function inMelee()
+    local r
+    pcall(function()
+        if C_Spell and C_Spell.IsSpellInRange then r=C_Spell.IsSpellInRange(6603,"target") end
+        if not C.readable(r) or r==nil then r=nil; r=CheckInteractDistance and CheckInteractDistance("target",3) end
+    end)
+    if not C.readable(r) or r==nil then return true end   -- unknown: melee
+    return r and r~=0 and true or false
+end
+function smartIcon()
+    local wand,ranged
+    for _,slot in ipairs({18,16}) do
+        local link=GetInventoryItemLink and GetInventoryItemLink("player",slot)
+        if link and C_Item and C_Item.GetItemInfoInstant then
+            local _,_,_,_,_,cls,sub=C_Item.GetItemInfoInstant(link)
+            if cls==2 and sub==19 then wand=slot break end
+            if cls==2 and RANGEDSPELL[sub] and slot==18 then ranged=sub end
+        end
+    end
+    local function nameOf(id,en)
+        local n=(C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)) or (GetSpellInfo and (GetSpellInfo(id)))
+        return (type(n)=="string" and n~="" and n) or en
+    end
+    if wand then return spellTex(5019) or GetInventoryItemTexture("player",wand),nameOf(5019,"Shoot") end
+    if ranged and UnitExists("target") and UnitCanAttack("player","target") and not UnitIsDead("target") and not inMelee() then
+        local id=(ranged~=16 and known(75)) and 75 or RANGEDSPELL[ranged]
+        local EN={[75]="Auto Shot",[2480]="Shoot Bow",[7918]="Shoot Gun",[7919]="Shoot Crossbow",[2764]="Throw"}
+        return spellTex(id) or GetInventoryItemTexture("player",18),nameOf(id,EN[id])
+    end
+    return (GetInventoryItemTexture and GetInventoryItemTexture("player",16)) or spellTex(6603) or "Interface\\Icons\\Ability_SteelMelee",nameOf(6603,"Attack")
 end
 local function iconOf(a)
     if a.t=="spell" then
@@ -201,18 +241,7 @@ local function iconOf(a)
         return (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(a.v)) or (GetItemIcon and GetItemIcon(a.v)) or QUESTION
     elseif a.t=="bind" then return BINDICON[a.v] or "Interface/Icons/INV_Misc_Gear_01"
     end
-    -- Smart attack: the wand or ranged weapon's picture when one is
-    -- equipped, else the main hand's
-    if a.t=="macro" and (a.smart or a.name=="Smart attack") then
-        for _,slot in ipairs({18,16}) do
-            local link=GetInventoryItemLink and GetInventoryItemLink("player",slot)
-            local cls,sub=link and C_Item and C_Item.GetItemInfoInstant and select(6,C_Item.GetItemInfoInstant(link))
-            if link and cls==2 and (sub==19 or sub==2 or sub==3 or sub==18 or sub==16) then
-                return GetInventoryItemTexture("player",slot)
-            end
-        end
-        return GetInventoryItemTexture and GetInventoryItemTexture("player",16) or "Interface\\Icons\\Ability_SteelMelee"
-    end
+    if a.t=="macro" and (a.smart or a.name=="Smart attack") then return smartIcon() end
     if a.icon then return a.icon end
     -- /click on one of the game's buttons: that button's own picture
     local frame=tostring(a.v or ""):match("^/click%s+([%w_]+)")
@@ -231,6 +260,7 @@ local function iconOf(a)
     return QUESTION
 end
 local function titleOf(a)
+    if a and a.t=="macro" and (a.smart or a.name=="Smart attack") then return (select(2,smartIcon())) end
     -- a radar: who (or what) it would act on now
     if a.radar and C.radar then
         local _,label,target=C.radar.info(a.radar)
@@ -591,6 +621,17 @@ function view:update(force)
         for _,sl in pairs(self.slots) do
             if sl.icon then tint(sl) end
             if sl.act and sl.act.t=="spell" then setOn(sl,spellOn(sl.act.v)) end
+            -- Smart attack's picture follows what it will do
+            local a=sl.act
+            if sl.icon and a and a.t=="macro" and (a.smart or a.name=="Smart attack") then
+                local tex,label=smartIcon()
+                if tex~=sl.smartTex then sl.smartTex=tex; sl.icon:SetTexture(tex) end
+                if label~=sl.smartLabel then
+                    sl.smartLabel=label
+                    if sl.name then sl.name:SetText(label) end
+                    if sl.text then sl.text:SetText(label) end
+                end
+            end
         end
     end
     if not force and sig==self.sig then return end
