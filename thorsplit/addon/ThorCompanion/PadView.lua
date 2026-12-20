@@ -366,7 +366,7 @@ end
 -- What the game's own button draws right now (the native controller UI's
 -- art): its SpecialActionIcon for Jump / Back / Inspect and Interact's
 -- context picture (attack, wand, loot...), else its spell icon.
-function P_mirror(btn)
+local function P_mirror(btn)
     if not btn then return end
     for _,t in ipairs({btn.SpecialActionIcon,btn.icon or btn.Icon}) do
         if type(t)=="table" and t.IsShown and t:IsShown() then
@@ -390,7 +390,6 @@ function P_mirror(btn)
     end
 end
 local mirror=P_mirror
-P_mirror=nil
 C.padMirror=mirror
 C.padHeldLayer=function(applied) return heldLayer(applied) end
 local FACENAME={A="Jump",B="Back",X="Interact",Y="Inspect"}

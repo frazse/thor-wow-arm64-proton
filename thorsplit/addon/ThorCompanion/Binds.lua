@@ -395,7 +395,8 @@ local function replaceRanks(newId,found)
     if P and P.apply and #found.binds>0 then P.apply() end
     C.refresh()
 end
-StaticPopupDialogs=StaticPopupDialogs or {}
+-- (only our own key is added: assigning the StaticPopupDialogs global
+-- itself taints every game popup and, through them, the gamepad UI)
 StaticPopupDialogs.THORCOMPANION_NEWRANK={
     text="You learned %s.\nUse it in place of the older rank (%s)?",
     button1=YES or "Yes",button2=NO or "No",

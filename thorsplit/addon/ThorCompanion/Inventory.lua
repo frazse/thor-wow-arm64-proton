@@ -784,8 +784,10 @@ local opener=CreateFrame("Frame")
 for _,e in ipairs({"MERCHANT_SHOW","BANKFRAME_OPENED","MAIL_SHOW","TRADE_SHOW","AUCTION_HOUSE_SHOW"}) do pcall(opener.RegisterEvent,opener,e) end
 opener:SetScript("OnEvent",function()
     if C.db and C.db.gameBags=="show" then return end
+    -- (the game's bags are left as they are: closing them from here ran
+    -- the game's window code as ours and tainted the gamepad UI's
+    -- window controls and Interact)
     C_Timer.After(0,function()
-        if CloseAllBags then pcall(CloseAllBags) end
         if C.selectPage then pcall(C.selectPage,"bags",true) end
     end)
 end)

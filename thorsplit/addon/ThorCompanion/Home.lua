@@ -521,13 +521,15 @@ local function gameSwing(kind)
     return type(f)=="table" and f.StatusBar and f or nil
 end
 -- the game's bars held see-through while ours show them
+-- (state kept in our own table: nothing is written onto the game's frames)
+local swingHooked,swingBusy={},{}
 local function hideGameSwing(f)
-    if f.thorAlphaHook then return end
-    f.thorAlphaHook=true
+    if swingHooked[f] then return end
+    swingHooked[f]=true
     pcall(f.SetAlpha,f,0)
     pcall(hooksecurefunc,f,"SetAlpha",function(self,a)
-        if self.thorBusy or a==0 then return end
-        self.thorBusy=true; pcall(self.SetAlpha,self,0); self.thorBusy=false
+        if swingBusy[self] or a==0 then return end
+        swingBusy[self]=true; pcall(self.SetAlpha,self,0); swingBusy[self]=nil
     end)
 end
 local swingSetup
