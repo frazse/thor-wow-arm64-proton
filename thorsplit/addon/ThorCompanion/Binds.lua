@@ -138,8 +138,42 @@ local function macros()
     for i=first+1,first+(char or 0) do add(i,"Character") end
     return out
 end
+-- Smart attack: a wand first (Shoot), else melee, and the ranged weapon
+-- when the target is too far for melee (a ranged attack fails when you're
+-- too close, so melee carries on there). Built from what this character
+-- knows and the game's own names for the weapon types.
+local function smartAttack()
+    local function known(id) return (IsPlayerSpell and IsPlayerSpell(id)) or (IsSpellKnown and IsSpellKnown(id)) end
+    local function weapon(sub) return (GetItemSubClassInfo and GetItemSubClassInfo(2,sub)) or nil end
+    local lines={"#showtooltip"}
+    local wands,shoot=weapon(19),known(5019) and spellName(5019)
+    if wands and shoot then
+        lines[#lines+1]="/cast [equipped:"..wands..",harm,nodead] !"..shoot
+        lines[#lines+1]="/stopmacro [equipped:"..wands.."]"
+    end
+    lines[#lines+1]="/startattack [harm,nodead]"
+    -- the ranged attack each weapon type uses: Auto Shot (hunter), or the
+    -- Shoot Bow / Gun / Crossbow and Throw that others learn
+    local ranged={}
+    local auto=known(75) and spellName(75)
+    for _,w in ipairs({{2,2480},{3,7918},{18,7919},{16,2764}}) do
+        local name=weapon(w[1])
+        local spell=(w[1]~=16 and auto) or (known(w[2]) and spellName(w[2]))
+        if name and spell then ranged[#ranged+1]="[equipped:"..name..",harm,nodead] !"..spell end
+    end
+    if #ranged>0 then lines[#lines+1]="/cast "..table.concat(ranged,"; ") end
+    local text=table.concat(lines,"\n")
+    if #text>255 then
+        -- (too long for a macro: drop Throw, the least used)
+        lines[#lines]=lines[#lines]:gsub(";%s*%[equipped:[^%]]*%][^;]*$","")
+        text=table.concat(lines,"\n")
+    end
+    return {t="macro",v=text,name="Smart attack",icon="Interface\\Icons\\Ability_SteelMelee"}
+end
+C.smartAttack=smartAttack
 local function extras()
     local out={}
+    out[#out+1]=smartAttack()
     local R=C.radar
     for _,w in ipairs({"rez","dispel","quest"}) do
         local a=R and R.action(w)
