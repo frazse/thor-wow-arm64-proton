@@ -470,7 +470,7 @@ local function attempt(f,name)
 end
 function C.syncMinimapDock(enabled)
     if not holder then return end
-    -- The OpenMap MiniMap mode is gone; a saved choice becomes native.
+    -- (an old saved MiniMap mode becomes native)
     if C.db and C.db.minimapMode=="openmap" then C.db.minimapMode="native" end
     -- With /thorcompanion homemap world Home uses the continent map instead.
     local on=enabled and C.db and nativeMode(C.db.minimapMode) and C.db.homeMap~="world"

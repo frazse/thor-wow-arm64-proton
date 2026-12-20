@@ -335,6 +335,7 @@ function mapPage:build(frame)
         elseif not C.zoomNativeWorldMap(-1) then self.map:changeZoom(1/1.4) end
     end)
     control("Center",84,94,function()
+        C.mapFocus=nil
         self.map:reset(); self.focusRevision=(self.focusRevision or 0)+1
         if self.worldOn then self.world:frameZone(self.world:zoneFor(C.playerMap()),true); self.world:paint() end
     end)
@@ -355,8 +356,8 @@ function mapPage:placeControls()
         prev=b
     end
 end
--- OpenMap controller view has its own footer and zoom. Use the spare
--- paging row here too, leaving eight units clear of the dashboard tabs.
+-- Fill mode (a map that shows its own zone and position): the tab's own
+-- lines and buttons make room, leaving eight units clear of the tabs.
 -- A docked map ("docked") shows the zone and position itself: drop the
 -- tab's own two lines and give the map their room, keeping the buttons.
 function mapPage:fullMap(full)
@@ -381,6 +382,40 @@ end
 -- The continent map (default; /thorcompanion mapsource native for the
 -- game's own map). It shows the whole zone you are in, eases to the next
 -- zone when you cross into it, and Center frames your zone again.
+-- A place to show instead of following you (Quests > Show on map):
+-- C.mapFocus={map=<zone map id>,x=,y= (percent of that map),title=}.
+-- Center goes back to following you.
+local function zoneToContinent(map,x,y,cid)
+    if not (C_Map and C_Map.GetWorldPosFromMapPos and C_Map.GetMapPosFromWorldPos and CreateVector2D) then return end
+    local ok,u,v=pcall(function()
+        local c,world=C_Map.GetWorldPosFromMapPos(map,CreateVector2D(x/100,y/100))
+        if not (c and world) then return end
+        local _,pos=C_Map.GetMapPosFromWorldPos(c,world,cid)
+        if not pos then return end
+        local a,b=pos:GetXY()
+        return a*100,b*100
+    end)
+    if ok then return C.number(u),C.number(v) end
+end
+function C.showOnMap(map,x,y,title)
+    C.mapFocus={map=map,x=x or 50,y=y or 50,title=title,fresh=true}
+    if C.selectPage then pcall(C.selectPage,"map") end
+end
+function mapPage:focusMarker(w,gx,gy,title)
+    local t=self.focusPin
+    if not t then
+        t=w.art:CreateTexture(nil,"OVERLAY",nil,7)
+        t:SetTexture("Interface/GossipFrame/ActiveQuestIcon")
+        t:SetSize(24,24)
+        self.focusPin=t
+    end
+    local nx,ny=w:normalized(gx,gy)
+    if not (nx and ny and nx>=0 and nx<=100 and ny>=0 and ny<=100) then t:Hide() return end
+    local aw,ah=w.art:GetWidth(),w.art:GetHeight()
+    t:ClearAllPoints()
+    t:SetPoint("CENTER",w.art,"TOPLEFT",nx*aw/100,-ny*ah/100)
+    t:Show()
+end
 function mapPage:worldMap(id)
     local w=self.world
     if not self.worldOn then
@@ -392,7 +427,33 @@ function mapPage:worldMap(id)
     end
     self:fullMap("docked")
     for _,button in ipairs(self.mapControls) do button:Show() end
+    local f=C.mapFocus
     local cid=C.continentOf(id)
+    local fcid=f and C.continentOf(f.map)
+    if f and fcid then
+        -- a quest's place: its continent, framed with you if you're there
+        w:setMap(fcid)
+        local gx,gy=zoneToContinent(f.map,f.x,f.y,fcid)
+        local px,py
+        if cid==fcid then px,py=C.playerPosition(fcid) end
+        w.playerZone=w:zoneFor(id)
+        w.goalZone=w:zoneFor(f.map)
+        local zones={}
+        if w.playerZone and cid==fcid then zones[1]=w.playerZone end
+        if w.goalZone and w.goalZone~=zones[1] then zones[#zones+1]=w.goalZone end
+        w.extraZones=zones
+        local snap=f.fresh; f.fresh=nil
+        w:aim(px,py,gx,gy,true,snap)
+        w:update()
+        C.renderMapOverlays(w,fcid)
+        w.markerState=nil
+        w:player()
+        if gx and gy then self:focusMarker(w,gx,gy,f.title) end
+        w:setInfo((f.title or "Quest").."  ·  Center: back to you")
+        self.shownZone=nil
+        return
+    end
+    if self.focusPin then self.focusPin:Hide() end
     w:setMap(cid)
     local zone=cid and w:zoneFor(id)
     w.playerZone=zone

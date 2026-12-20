@@ -495,7 +495,7 @@ function guide:layout()
     self.right:SetSize(rw,PAGE_H)
     self.zone:SetWidth(rw-12)
     -- A docked map shows the zone itself, so the zone line goes and the
-    -- map buttons move up; OpenMap's controller view has no buttons here.
+    -- map buttons move up.
     local top=4
     self.zone:SetShown(not self.dockedMap)
     if not self.dockedMap then top=38 end

@@ -70,34 +70,11 @@ local function guideChrome()
         -- Native pin-placement control is an overlay, not a data-provider pin.
         if overlay.SetActive and overlay.ActiveTexture then hide(overlay) end
     end
-    local om=_G.OpenMap
-    if om and type(om.GetModule)=="function" then
-        local ok,mod=pcall(om.GetModule,om,"worldmap")
-        if ok and mod and type(mod.padRoots)=="table" then
-            for i,frame in ipairs(mod.padRoots) do
-                if frame.GetParent and frame:GetParent()==f then
-                    if frame.main and frame.arrow and frame.favs then hide(frame) end
-                    if frame==_G.OpenMapMenu and i>=4 then
-                        -- Panel.lua registers toggle, tray arrow, favorites and menu together.
-                        for j=i-3,i do
-                            local button=mod.padRoots[j]
-                            if button.GetParent and button:GetParent()==f then hide(button) end
-                        end
-                    end
-                end
-            end
-        end
-    end
 
     -- Some addons recreate their independent toolbar and legend when a
     -- guide step changes or the camera redraws. Discover these widgets by
     -- their actual UI roles, not by walking the map's pin/route layers.
-    local api=_G.OpenMapAPI
     local canvas
-    if api and type(api.GetPadMap)=="function" then
-        local ok,value=pcall(api.GetPadMap)
-        if ok then canvas=value end
-    end
     local sc=f.ScrollContainer
     local nativeCanvas=sc and sc.Child
     local padView=canvas and canvas.GetParent and canvas:GetParent()
@@ -269,13 +246,6 @@ function C.setWorldMapMode(mode)
     C.db.worldMapMode=mode; failure=nil
     return true
 end
-local function holdOpenMap()
-    local api=_G.OpenMapAPI
-    if not state.hold and api and type(api.HoldWindow)=="function" then
-        local ok=pcall(api.HoldWindow,OWNER,true)
-        if ok then state.hold=api.HoldWindow end
-    end
-end
 local function centered(f,rel)
     local p,r,rp,x,y=f:GetPoint()
     return f:GetNumPoints()==1 and p=="CENTER" and r==rel and rp=="CENTER"
@@ -364,7 +334,6 @@ local function attempt()
     state=old
     local moved,err=pcall(function()
         clip:SetSize(box:GetWidth(),box:GetHeight())
-        holdOpenMap()
         -- WorldMapFrame is declared frameBuffer="true" in Blizzard's XML.
         -- Its independent compositor can retain the original viewport when
         -- the map is moved outside UIParent's primary-screen rectangle.
@@ -391,57 +360,8 @@ local function attempt()
     restore()
     return false,tostring(err)
 end
-local function openMapKind()
-    local api=_G.OpenMapAPI
-    if api and type(api.Showing)=="function" then
-        local ok,kind=pcall(api.Showing)
-        if ok and (kind=="stitched" or kind=="pad") then return kind end
-    end
-end
-function C.worldMapProvider()
-    local kind=openMapKind()
-    return kind and "OpenMap" or "Native",kind
-end
-local function padModule()
-    local om=_G.OpenMap
-    if om and type(om.GetModule)=="function" then
-        local ok,mod=pcall(om.GetModule,om,"worldmap")
-        if ok and mod and type(mod.ShowNow)=="function" and type(mod.FitZoom)=="function"
-            and type(mod.ViewHalfExtents)=="function" then return mod end
-    end
-end
--- The controller view has its own world coordinates and camera. Never pan
--- the hidden Blizzard canvas or modify OpenMap's input scripts.
-local function guideCamera(tracking)
-    local api,mod=_G.OpenMapAPI,padModule()
-    if not mod or not api or not api.WorldFromMap then return end
-    local function world(id,x,y)
-        if not (id and x and y) then return end
-        local u,v=api.WorldFromMap(id,x/100,y/100)
-        return C.number(u),C.number(v)
-    end
-    local pu,pv=world(tracking.playerMap,tracking.px,tracking.py)
-    local tu,tv=world(tracking.targetMap,tracking.tx,tracking.ty)
-    local id=pu and pv and tracking.playerMap or tu and tv and tracking.targetMap
-    if not id then return end
-    local fit=C.number(mod.FitZoom(id))
-    if not fit or fit<=0 then return end
-    local z=fit*2.5
-    local u,v=pu or tu,pv or tv
-    local mode=pu and pv and "Following player" or "Objective"
-    if pu and pv and tu and tv then
-        local hu,hv=mod.ViewHalfExtents(1)
-        hu,hv=C.number(hu),C.number(hv)
-        if not hu or not hv or hu<=0 or hv<=0 then return end
-        local dx,dy=math.abs(pu-tu),math.abs(pv-tv)
-        -- Both endpoints stay within 80% of the visible width/height.
-        z=math.min(z,dx>0 and 1.6*hu/dx or z,dy>0 and 1.6*hv/dy or z)
-        u,v=(pu+tu)/2,(pv+tv)/2
-        mode="Player + goal"
-    end
-    mod.ShowNow(u,v,math.max(1,z))
-    return mode
-end
+function C.worldMapProvider() return "Native",nil end
+
 -- Native map camera for the Guide. Objective: the zoom that keeps the
 -- player and the goal just inside the map box, measured in screen units,
 -- so the map zooms in as the goal gets near and out as it gets far.
@@ -519,9 +439,8 @@ function C.invalidateWorldMapCamera()
 end
 function C.worldMapCameraTick()
     if not state then return end
-    local kind=openMapKind()
     if activeSlot~=slots.guide or combat() or not C.nativeWorldMapActive()
-        or C.db.worldMapFollow==false or kind=="stitched" then
+        or C.db.worldMapFollow==false then
         pendingCamera=nil; state.cam=nil; return
     end
     -- Let a finger/mouse drag finish, and leave a hand-set view alone for
@@ -535,43 +454,23 @@ function C.worldMapCameraTick()
     local request=pendingCamera
     if request and request.owner==state then
         pendingCamera=nil
-        if kind=="pad" then
-            local ok,mode=pcall(guideCamera,request.tracking)
-            state.cameraMode=ok and mode or nil
-        else
-            local ok,target,mode=pcall(cameraTarget,request.tracking)
-            if ok and target then
-                state.cam=state.cam or {}
-                state.cam.target=target
-                state.cameraMode=mode
-            else state.cameraMode=nil end
-        end
+        local ok,target,mode=pcall(cameraTarget,request.tracking)
+        if ok and target then
+            state.cam=state.cam or {}
+            state.cam.target=target
+            state.cameraMode=mode
+        else state.cameraMode=nil end
         if state.cameraMode then state.cameraKey=request.key end
     elseif request then pendingCamera=nil end
-    if kind~="pad" and state.cam then
+    if state.cam then
         if not pcall(animateCamera) then state.cam=nil end
     end
 end
 local function focus(id,x,y,zoom,key)
     local f=state.f
-    local kind=openMapKind()
-    key=key..":"..tostring(kind)
+    key=key..":native"
     if state.key==key then return true end
     local ok,err=pcall(function()
-        -- OpenMap's controller view deliberately leaves Blizzard's map
-        -- alone. Its public API does not expose a controller-view pan.
-        if kind=="pad" then return end
-        local api=_G.OpenMapAPI
-        if kind=="stitched" and api.WorldFromMap and api.ShowWorld then
-            local u,v=api.WorldFromMap(id,(x or 50)/100,(y or 50)/100)
-            local l,t=api.WorldFromMap(id,0,0)
-            local r,b=api.WorldFromMap(id,1,1)
-            u,v,l,t,r,b=C.number(u),C.number(v),C.number(l),C.number(t),C.number(r),C.number(b)
-            if u and v and l and t and r and b then
-                local extent=math.max(math.abs(r-l),math.abs(b-t))
-                if extent>0 and api.ShowWorld(u,v,math.max(1,(zoom or 1)/extent)) then return end
-            end
-        end
         if f:GetMapID()~=id then f:SetMapID(id) end
         if f:GetMapID()~=id then error("map ID rejected") end
         if f.ResetZoom then f:ResetZoom(true) end
@@ -610,7 +509,6 @@ function C.syncWorldMap(id,x,y,zoom,key,surface,tracking)
         if not f:IsShown() then
             failure="native window closed"; restore(); return false
         end
-        holdOpenMap()
         local viewportChanged=state.w~=box:GetWidth() or state.h~=box:GetHeight()
         local ok,placed,moved=pcall(placeWindow)
         if not ok or not placed then
@@ -642,7 +540,7 @@ function C.syncWorldMap(id,x,y,zoom,key,surface,tracking)
     local active=focus(id,x,y,zoom,key) and C.nativeWorldMapActive()
     if active then
         pcall(guideChrome)
-        if activeSlot==slots.guide and tracking and C.db.worldMapFollow~=false and openMapKind()~="stitched" then
+        if activeSlot==slots.guide and tracking and C.db.worldMapFollow~=false then
             local cameraKey=key..":"..tostring(tracking.playerMap)..":"..
                 tostring(tracking.px and math.floor(tracking.px*4))..":"..
                 tostring(tracking.py and math.floor(tracking.py*4))
@@ -660,18 +558,6 @@ function C.zoomNativeWorldMap(delta)
     if not C.nativeWorldMapActive() then return false end
     if combat() then return true end
     if state and GetTime then state.handUntil=GetTime()+4 end
-    local api=_G.OpenMapAPI
-    local kind=openMapKind()
-    if kind=="stitched" and api.GetView and api.ShowWorld then
-        local ok,u,v,z=pcall(api.GetView)
-        if ok and C.number(u) and C.number(v) and C.number(z) then
-            local moved,yes=pcall(api.ShowWorld,u,v,math.max(1,z*(delta>0 and 1.4 or 1/1.4)))
-            if moved and yes then return true end
-        end
-    elseif kind=="pad" then
-        -- No public programmatic pad-view zoom. Touch/scroll on the actual map.
-        return true
-    end
     local f=state.f
     local fn=delta>0 and f.ZoomIn or f.ZoomOut
     if fn then pcall(fn,f) end

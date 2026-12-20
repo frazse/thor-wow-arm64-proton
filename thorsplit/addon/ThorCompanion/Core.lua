@@ -99,7 +99,6 @@ local function selectPage(id,automatic)
     end
     if id=="home" then
         if C.syncMinimapDock then C.syncMinimapDock(true) end
-        if C.requestControllerRefresh then C.requestControllerRefresh() end
     end
     refresh()
     return true
@@ -220,7 +219,6 @@ local function sync()
     local candidate=_G.ThorSplitBottom
     if not db or not db.enabled or not candidate or not candidate:IsVisible() then
         if root then root:Hide() end
-        if C.syncControllerDock then C.syncControllerDock(false) end
         if C.syncMinimapDock then C.syncMinimapDock(false) end
         if C.releaseWorldMap then C.releaseWorldMap() end
         releaseNative()
@@ -229,7 +227,6 @@ local function sync()
     local w,h=candidate:GetWidth(),candidate:GetHeight()
     if not w or not h or w<1 or h<1 then
         if root then root:Hide() end
-        if C.syncControllerDock then C.syncControllerDock(false) end
         if C.syncMinimapDock then C.syncMinimapDock(false) end
         if C.releaseWorldMap then C.releaseWorldMap() end
         releaseNative()
@@ -245,7 +242,6 @@ local function sync()
     if page~="guide" and page~="map" and C.releaseWorldMap then C.releaseWorldMap() end
     if dirty then dirty=false; refresh() end
     updateNative()
-    if C.syncControllerDock then C.syncControllerDock(true) end
 end
 local subscribedPS
 local function subscribePolestar()
@@ -326,7 +322,6 @@ events:SetScript("OnEvent",function(_,event,name)
     if event=="ADDON_LOADED" or event=="PLAYER_ENTERING_WORLD" then subscribePolestar() end
     if event=="PLAYER_REGEN_DISABLED" or event=="PLAYER_REGEN_ENABLED" then
         syncCombat()
-        if C.requestControllerRefresh then C.requestControllerRefresh() end
     end
     if event=="MAP_EXPLORATION_UPDATED" then
         C.explorationRevision=C.explorationRevision+1
@@ -343,7 +338,6 @@ events:SetScript("OnUpdate",function(_,dt)
         if liveElapsed>=1/30 then
             local interval=liveElapsed
             liveElapsed=liveElapsed%(1/30)
-            if C.syncControllerDock and root and root:IsVisible() then C.syncControllerDock(true) end
             local p=modules[page]
             if root and root:IsVisible() and p and p.live and p.frame:IsVisible() then
                 local ok=pcall(p.live,p,interval)
@@ -432,15 +426,10 @@ SlashCmdList.THORCOMPANION=function(arg)
         if mode=="status" or not mode then say(C.minimapDockStatus()); return end
         local ok,msg=C.setMinimapMode(mode)
         if ok then dirty=true; sync(); say(C.minimapDockStatus()) else say(msg) end
-    elseif cmd=="cfreset" and C.resetControllerLayout then
-        local mode=(arg or ""):lower():match("^%s*%S+%s+(%S+)")
-        if mode and mode~="compact" and mode~="cross" then say("cfreset compact | cfreset cross"); return end
-        local ok,msg=C.resetControllerLayout(mode)
-        if not ok then say(msg) end
     elseif modules[cmd] then
         db.enabled=true; dirty=true; sync()
         db.page=cmd
         if root then selectPage(cmd) end
-    else say("on | off | home | map | guide | quests | bags | character | cfreset compact/cross | pad | mapsource world/native | homemap native/world | fog on/off/r g b | minimap native/plain/fit/custom/status | worldmap native/custom/status/debug | combat on/off/status") end
+    else say("on | off | home | map | guide | quests | bags | character | pad | mapsource world/native | homemap native/world | fog on/off/r g b | minimap native/plain/fit/custom/status | worldmap native/custom/status/debug | combat on/off/status") end
 end
 

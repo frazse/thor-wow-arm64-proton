@@ -1,6 +1,6 @@
 -- An independent touchscreen inventory. Only explicitly clicked, unprotected
 -- pickup/split operations are performed here. Use/equip remains in the game's
--- bags (or ControllerForever's replacement), not on the shared canvas.
+-- bags, not on the shared canvas.
 local _, C = ...
 local inv={index=1,pages=1,filter=1,sort=1,query="",amount=1,offset=0}
 local filters={"All","Gear","Usable","Quest","Trade","Junk","Other","Empty"}

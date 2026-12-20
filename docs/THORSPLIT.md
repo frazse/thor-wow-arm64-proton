@@ -600,12 +600,9 @@ textures, base artwork is retained. Mouseover-only overlays are omitted.
   Home's zoom controls call the body's wheel handler. Set its shape and
   optional historical gathering overlays in /omm. Use /thorcompanion
   minimap plain to switch back after disabling OpenMap MiniMap.
-- Install the two separately downloaded addon ZIPs from a desktop:
-  `bash scripts/install-openmap-remote.sh` (defaults to the attached
-  versions in ~/Downloads and host armada@azuATM). Supply explicit ZIP
-  arguments or THOR_HOST / THOR_WOW_DIR overrides as needed. Existing
-  addon folders are backed up outside AddOns; SavedVariables are left
-  alone. Neither third-party addon is bundled in this repository.
+- (Installed then with scripts/install-openmap-remote.sh, since replaced
+  by scripts/install-addon-remote.sh for any addon ZIP. OpenMap is no
+  longer used by ThorCompanion.)
 
 ### 0.5 alpha.18 — persistent Home minimap and clean Guide map
 

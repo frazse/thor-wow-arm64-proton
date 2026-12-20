@@ -141,28 +141,6 @@ local function nativePins(id)
     return out
 end
 
--- Read saved pins from the separately installed OpenMap. It stores
--- normalized zone coordinates, unlike Polestar's percentages.
-local function openMapPins(id,out)
-    local om=_G.OpenMap
-    local mod=om and read(om.GetModule,om,"worldmap")
-    local db=mod and mod.db
-    if not db or db.pinsHidden or not db.pins then return end
-    local colors={{1,1,1,1},{1,.38,.32,1},{.5,.95,.4,1},{.45,.72,1,1},{.82,.55,1,1}}
-    for _,pin in ipairs(rows(db.pins.list)) do
-        if #out>=512 then break end
-        local zone=C.number(pin.map)
-        local x,y=coords(pin.x,pin.y)
-        if zone and x and y then
-            if zone~=id then x,y=remap(zone,pin.x,pin.y,id) end
-            if x and y then
-                out[#out+1]={map=id,x=x,y=y,atlas="Waypoint-MapPin-Untracked",
-                    texture="Interface/Minimap/Ping/ping5",color=colors[C.number(pin.color)] or colors[1],size=18}
-            end
-        end
-    end
-end
-
 -- Some third-party map addons register icons with HereBeDragons. Its
 -- current library keeps registrations in these tables. Feature detect the
 -- optional bridge; do not move icons, run callbacks or hook the library.
@@ -329,7 +307,6 @@ function C.mapExtraPins(m,id,viewportOnly)
     m.extraMapId=id
     -- Failure of one optional integration must never hide the dashboard.
     m.nativePins=read(nativePins,id) or {}
-    pcall(openMapPins,id,m.nativePins)
     pcall(addonPins,id,m.nativePins,m.compact)
     m.gatherPins=read(gatheringPins,m,id) or {}
     return m.nativePins,m.gatherPins

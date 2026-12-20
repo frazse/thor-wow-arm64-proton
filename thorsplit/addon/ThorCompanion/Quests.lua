@@ -351,10 +351,47 @@ function quests:current()
     for _,q in ipairs(self.all or {}) do if (q.id or q.index)==self.sel then return q end end
 end
 function quests:say(msg) self.message=msg; C.refresh() end
+-- zone name (as the log heads its quests) -> zone map id
+local zoneIds
+local function zoneId(name)
+    if not zoneIds then
+        zoneIds={}
+        local zoneType=(Enum and Enum.UIMapType and Enum.UIMapType.Zone) or 3
+        for _,cont in ipairs({1414,1415,1945,113,1455}) do
+            local ok,kids=pcall(C_Map.GetMapChildrenInfo,cont,zoneType,true)
+            for _,k in ipairs(ok and kids or {}) do
+                if k.name and not zoneIds[k.name] then zoneIds[k.name]=k.mapID end
+            end
+        end
+    end
+    return zoneIds[name]
+end
+-- where the game's map marks the quest (its objective or turn-in) on a map
+local function questSpot(questID,map)
+    if not (questID and map) then return end
+    if QL and QL.GetQuestsOnMap then
+        local ok,list=pcall(QL.GetQuestsOnMap,map)
+        for _,p in ipairs(ok and list or {}) do
+            if p.questID==questID and C.number(p.x) and C.number(p.y) then return p.x*100,p.y*100 end
+        end
+    end
+end
 function quests:showMap()
     local q=self:current(); if not q then return end
     selectQuest(q)
-    if C.selectPage then pcall(C.selectPage,"map") end
+    local here=C.playerMap and C.playerMap()
+    local map=zoneId(q.zone)
+    local x,y=questSpot(q.id,map)
+    -- (not marked in its log zone: maybe on the one you're in)
+    if not x and here then
+        local hx,hy=questSpot(q.id,here)
+        if hx then map,x,y=here,hx,hy end
+    end
+    if not map then
+        if C.selectPage then pcall(C.selectPage,"map") end
+        return self:say("No map for "..q.zone..".")
+    end
+    if C.showOnMap then C.showOnMap(map,x or 50,y or 50,q.title..(x and "" or " (zone)")) end
 end
 function quests:track()
     local q=self:current(); if not q then return end

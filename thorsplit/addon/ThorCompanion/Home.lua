@@ -1,15 +1,11 @@
--- Home is an ordinary addon panel. The optional dock moves only CF's
--- non-secure picture holder and mirrors the six separate secure buttons.
--- Native action frames and bindings stay put.
+-- Home is an ordinary addon panel: health / power / XP, our controller
+-- bar's picture (PadView), the cast and swing row, the Polestar step and
+-- the map.
 local _, C = ...
 local home={}
 local function combat() return InCombatLockdown and InCombatLockdown() end
 local function safe(f)
     return f and not (f.IsForbidden and f:IsForbidden()) and not (f.IsProtected and f:IsProtected())
-end
-local function cf()
-    local a=_G.ControllerForever
-    return a and a.PadDisplay,a and a.RowBar,a and a.RuleBar
 end
 local function call(fn,...)
     if type(fn)~="function" then return end
@@ -136,380 +132,6 @@ local function updateXP(b)
     b.restText:SetText(rested>0 and string.format("Rested +%.1f%%%s",rested/max*100,resting and " · resting" or "") or (resting and "Resting" or ""))
     b.questText:SetText(pending and pending>0 and string.format("Turn-ins +%.1f%%%s",pending/max*100,xp+pending>=max and " · level up" or "") or "")
 end
--- These six live outside the compact picture holder. Never reparent or
--- reposition their secure action buttons. Mirror their artwork and suppress
--- only the original presentation, not the controller bindings.
-local extraKeys={{"L3","L3"},{"LB","LB"},{"SE","View"},{"ST","Start"},{"RB","RB"},{"R3","R3"}}
-local function copyIcon(dst,src)
-    local atlas=call(src.GetAtlas,src)
-    local file=call(src.GetTexture,src)
-    if C.readable(atlas) and type(atlas)=="string" and atlas~="" then
-        if dst.mirrorAtlas~=atlas then
-            call(dst.SetAtlas,dst,atlas)
-            dst.mirrorAtlas,dst.mirrorFile=atlas,nil
-        end
-    elseif C.readable(file) and (type(file)=="string" or type(file)=="number") then
-        if dst.mirrorFile~=file or dst.mirrorAtlas then
-            dst:SetTexture(file)
-            dst.mirrorAtlas,dst.mirrorFile=nil,file
-        end
-    elseif dst.mirrorAtlas or dst.mirrorFile then
-        dst:SetTexture(nil)
-        dst.mirrorAtlas,dst.mirrorFile=nil,nil
-    end
-    local r,g,b,a=call(src.GetVertexColor,src)
-    if C.number(r) and C.number(g) and C.number(b) then
-        dst:SetVertexColor(r,g,b,C.number(a) or 1)
-    else dst:SetVertexColor(1,1,1,1) end
-    dst:SetAlpha(C.number(call(src.GetAlpha,src)) or 1)
-    local desaturated=call(src.IsDesaturated,src)
-    if C.readable(desaturated) and type(desaturated)=="boolean" then
-        call(dst.SetDesaturated,dst,desaturated)
-    end
-    dst:SetShown(call(src.IsShown,src)~=false)
-end
-local watched={}
-local function suppressExtra(slot)
-    local old=slot.original
-    if not old then return end
-    if C.number(call(old.f.GetAlpha,old.f))~=0 then
-        old.suppressing=true
-        call(old.f.SetAlpha,old.f,0)
-        old.suppressing=nil
-    end
-end
-local function watchExtra(source,slot)
-    if watched[source] or not hooksecurefunc then return end
-    watched[source]=pcall(hooksecurefunc,source,"SetAlpha",function(_,alpha)
-        local old=slot.original
-        if not old or old.f~=source or old.suppressing then return end
-        local n=C.number(alpha)
-        if n then
-            old.alpha=n
-            if n>0 then suppressExtra(slot) end
-        end
-    end)
-end
-local function releaseExtra(slot)
-    local old=slot.original
-    if not old then return end
-    if combat() then return end
-    slot.original=nil -- disable our alpha post-hook before restoring
-    call(old.f.SetAlpha,old.f,old.alpha)
-    if old.mouse~=nil then call(old.f.EnableMouse,old.f,old.mouse) end
-    slot.start,slot.duration=nil,nil
-    call(slot.cooldown.Clear,slot.cooldown)
-    slot.frame:Hide()
-end
-local function syncExtras(on)
-    if not home.extras then return end
-    for _,slot in ipairs(home.extras) do
-        local source=on and _G["ControllerForeverShoulder"..slot.key]
-        if source and (call(source.IsForbidden,source) or not source.icon) then source=nil end
-        if slot.original and slot.original.f~=source then releaseExtra(slot) end
-        if source and (not slot.original or slot.original.f==source) then
-            local shown=call(source.IsShown,source)
-            if not slot.original and shown and not combat() then
-                local alpha=C.number(call(source.GetAlpha,source))
-                -- Wait for CF to leave its own hidden Trigger Bar state.
-                if alpha and alpha>0 then
-                    local mouse=call(source.IsMouseEnabled,source)
-                    slot.original={f=source,alpha=alpha}
-                    if C.readable(mouse) and type(mouse)=="boolean" then slot.original.mouse=mouse end
-                    watchExtra(source,slot)
-                end
-            end
-            if slot.original then
-                -- CF can update the action on any modifier change, even in combat.
-                if shown and home.dock:IsVisible() then
-                    copyIcon(slot.icon,source.icon)
-                    local start,duration
-                    if source.cooldown then start,duration=call(source.cooldown.GetCooldownTimes,source.cooldown) end
-                    start,duration=C.number(start),C.number(duration)
-                    if start and duration and duration>0 then
-                        if slot.start~=start or slot.duration~=duration then
-                            call(slot.cooldown.SetCooldown,slot.cooldown,start/1000,duration/1000)
-                        end
-                    elseif slot.duration then call(slot.cooldown.Clear,slot.cooldown) end
-                    slot.start,slot.duration=start,duration
-                end
-                -- Respect CF's requested dim/hidden state (e.g. hold sets).
-                slot.frame:SetAlpha(slot.original.alpha)
-                slot.frame:SetShown(shown==true)
-                suppressExtra(slot)
-                if not combat() and call(source.IsMouseEnabled,source) then call(source.EnableMouse,source,false) end
-            end
-        elseif not slot.original then slot.frame:Hide() end
-    end
-end
-local function restore()
-    syncExtras(false)
-    local state=home.attached
-    if not state then return end
-    if combat() or not safe(state.f) then return end
-    local f=state.f
-    state.restoring=true
-    local ok=pcall(function()
-        f:SetParent(state.parent)
-        f:SetScale(state.scale)
-        f:ClearAllPoints()
-        for _,p in ipairs(state.points) do f:SetPoint(unpack(p)) end
-        if state.strata then f:SetFrameStrata(state.strata) end
-        if state.level then f:SetFrameLevel(state.level) end
-        if state.visualAlpha~=nil then f:SetAlpha(state.visualAlpha) end
-    end)
-    if ok then
-        home.attached=nil
-        home.wasCFVisible=false
-        local pd=cf()
-        if pd then pd.placed=nil; call(pd.redrawSoon) end
-    else state.restoring=false end
-end
--- Persist the original layout across reloads while docked. Only the
--- visual settings we touch are restored, never binding or per-slot data.
-local options={
-    {"compact","setCompact"}, {"compactInline","setCompactInline"},
-    {"compactSymbolsOn","setCompactSymbols"}, {"compactEmptyOn","setCompactEmpty"},
-    {"compactNameOn","setCompactName"}, {"compactFadeSaved","setCompactFade"},
-}
-local function saveSettings(pd,row,rule)
-    local result={layout=call(pd.layout),arrangement=call(pd.arrangement),symbols=rule and call(rule.symbolSetting)}
-    for _,pair in ipairs(options) do
-        local v=call(row[pair[1]])
-        if type(v)=="boolean" then result[pair[1]]=v end
-    end
-    return result
-end
-local function restoreSettings()
-    if not C.db or not C.db.cfPrevious or combat() or home.attached then return end
-    local pd,row,rule=cf()
-    if not pd or not row then return end
-    local settings=C.db.cfPrevious
-    if settings.layout then call(pd.setLayout,settings.layout) end
-    if settings.arrangement then call(pd.setArrangement,settings.arrangement) end
-    if rule and settings.symbols then call(rule.setPadStyle,settings.symbols) end
-    for _,pair in ipairs(options) do
-        local v=settings[pair[1]]
-        if type(v)=="boolean" then call(row[pair[2]],v) end
-    end
-    C.db.cfPrevious=nil; C.db.cfDockVersion=nil
-    call(pd.redrawSoon)
-end
--- CF has two different "compact" modes: the compact Trigger Bar is
--- still a row layout; Compact Mode = On is the native D-pad/ABXY crosses.
-local function setMode(pd,mode)
-    if type(pd.setMode)=="function" then call(pd.setMode,mode=="cross" and "ff" or "on")
-    else call(pd.setLayout,mode=="cross" and "cross" or "compact") end
-    call(pd.setArrangement,"standard")
-    pd.placed,pd.spotStamp=nil,nil
-    call(pd.redrawSoon)
-end
-local function configureDock(pd,row,rule)
-    if combat() then return end
-    -- Alpha.2 saved the layout but did not change these two options.
-    -- Preserve their current values when migrating an existing dock.
-    local prev=C.db.cfPrevious
-    if prev then
-        if prev.arrangement==nil then prev.arrangement=call(pd.arrangement) end
-        if prev.symbols==nil and rule then prev.symbols=call(rule.symbolSetting) end
-    end
-    setMode(pd,"compact")
-    if rule and call(rule.symbolSetting)=="hidden" then call(rule.setPadStyle,"auto") end
-    C.db.cfDockVersion=3
-end
-function C.resetControllerLayout(mode)
-    if combat() then return false,"Leave combat to change ControllerForever." end
-    local pd,row=cf()
-    if not pd or not row then return false,"ControllerForever not loaded." end
-    -- Explicit recovery for alpha.1, which did not save the old layout.
-    C.db.dockCF=false; restore(); restoreSettings()
-    if home.attached then return false,"Could not restore the visual holder." end
-    call(row.setCompact,false)
-    setMode(pd,mode)
-    C.refresh()
-    return true
-end
--- Measure the eight genuine compact visual slots in local holder
--- coordinates. rowRect is retained by CF even after leaving Trigger Bar
--- mode, so it must never be used to size a compact cross.
-local function compactBounds(pd,holder)
-    if not pd.placed or not pd.spotStamp then return end
-    local cluster=call(pd.clusterFrame,"top")
-    if not cluster or cluster:GetParent()~=holder then return end
-    local cp,cr,crp,cx,cy=cluster:GetPoint()
-    local cs=C.number(cluster:GetScale())
-    if cp~="CENTER" or cr~=holder or crp~="CENTER" or not cs or cs<=0 then return end
-    cx,cy=C.number(cx) or 0,C.number(cy) or 0
-    local l,r,b,t
-    for i=1,8 do
-        local slot=_G["ControllerForeverPad"..i]
-        if not slot or slot:GetParent()~=cluster then return end
-        local p,rel,rp,x,y=slot:GetPoint()
-        local k=C.number(slot:GetScale())
-        local w,h=C.number(slot:GetWidth()),C.number(slot:GetHeight())
-        if p~="CENTER" or rel~=cluster or rp~="CENTER" or not k or k<=0 or not w or w<=0 or not h or h<=0 then return end
-        x,y=(C.number(x) or 0)*k*cs+cx*cs,(C.number(y) or 0)*k*cs+cy*cs
-        w,h=w*k*cs,h*k*cs
-        l=math.min(l or x-w/2,x-w/2); r=math.max(r or x+w/2,x+w/2)
-        b=math.min(b or y-h/2,y-h/2); t=math.max(t or y+h/2,y+h/2)
-    end
-    return {l-4,r+4,b-4,t+4}
-end
--- CF reanchors its ordinary visual holder during place(), including while
--- running. A synchronous post-hook keeps it docked before the next render.
--- No secure buttons, attributes, or CF layout functions are replaced.
-local watchedHolders=setmetatable({},{__mode="k"})
-local function visualWanted(pd,rule)
-    if not home.dock or not home.dock:IsVisible() then return false end
-    if call(pd.isEnabled)==false or (rule and call(rule.isPaused)==true)
-        or (rule and call(rule.isGamepadOn)==false) then return false end
-    return true
-end
--- CF copies the original gamepad actionbar's alpha into its ordinary
--- picture holder on each redraw. Keep our detached visual visible on Home,
--- but never change the underlying native secure bar's alpha or bindings.
-local function keepPictureVisible(state,pd,rule)
-    if not state or state.restoring or state.visualApplying or not safe(state.f)
-        or not visualWanted(pd,rule) then return end
-    local f=state.f
-    state.visualApplying=true
-    local a=C.number(call(f.GetAlpha,f))
-    if a and a<.05 then pcall(f.SetAlpha,f,1) end
-    -- Do not show cached buttons if CF intentionally paused. On the active
-    -- dashboard, an ordinary hidden picture can be recovered independently.
-    local native=_G.GamepadMainActionBarFrame
-    if (not native or call(native.IsVisible,native)==true) and not f:IsShown() then pcall(f.Show,f) end
-    state.visualApplying=false
-end
-function C.requestControllerRefresh()
-    home.refreshCF=true
-end
-local function recoverPicture(state,pd,rule)
-    if not visualWanted(pd,rule) then
-        home.wasCFVisible=false
-        return
-    end
-    local transition=home.refreshCF or not home.wasCFVisible
-    home.wasCFVisible=true
-    local native=_G.GamepadMainActionBarFrame
-    local cluster=call(pd.clusterFrame,"top")
-    local missing=not state.f:IsShown() or (cluster and not cluster:IsShown())
-        or (C.number(call(state.f.GetAlpha,state.f)) or 1)<.05
-    if transition or (missing and not home.cfWasMissing) then
-        home.recoveryBudget=3; home.recoveryWait=0
-    end
-    home.cfWasMissing=missing
-    home.refreshCF=false
-    -- CF's own safe helper restores the native bar only when gamepad is
-    -- enabled, not paused, not editing, and outside combat.
-    local attempt=transition or (missing and (home.recoveryBudget or 0)>0 and (home.recoveryWait or 0)<=0)
-    if attempt and not combat() and native and not native:IsShown()
-        and (not rule or call(rule.isGameWindowOpen)~=true) then call(pd.showBarNow) end
-    if attempt then
-        home.recoveryBudget=math.max(0,(home.recoveryBudget or 0)-1)
-        home.recoveryWait=15 -- 30 Hz dock loop: at most twice a second
-        pd.spotStamp=nil
-        call(pd.redrawSoon)
-        -- Redraw just the currently selected visual set now; CF owns all
-        -- secure actions and its normal deferred full redraw.
-        call(pd.setNow)
-    else home.recoveryWait=math.max(0,(home.recoveryWait or 0)-1) end
-    keepPictureVisible(state,pd,rule)
-end
-local function anchorDock(state)
-    if state.restoring or state.applying or not state.target or not safe(state.f) or not safe(home.dock) then return true end
-    local f,t=state.f,state.target
-    state.applying=true
-    local ok=pcall(function()
-        if f:GetParent()~=home.dock then
-            if combat() then return end
-            f:SetParent(home.dock)
-        end
-        if math.abs(f:GetScale()-t.scale)>.001 then f:SetScale(t.scale) end
-        local p,rel,rp,x,y=f:GetPoint()
-        if f:GetNumPoints()~=1 or p~="CENTER" or rel~=home.dock or rp~="CENTER" or x~=t.cx or y~=t.cy then
-            f:ClearAllPoints(); f:SetPoint("CENTER",home.dock,"CENTER",t.cx,t.cy)
-        end
-    end)
-    state.applying=false
-    return ok
-end
-local function watchHolder(f)
-    if watchedHolders[f] or not hooksecurefunc then return end
-    local ok=pcall(hooksecurefunc,f,"SetPoint",function()
-        local state=home.attached
-        if state and state.f==f and C.db and C.db.dockCF then anchorDock(state) end
-    end)
-    if ok then
-        watchedHolders[f]=true
-        pcall(hooksecurefunc,f,"SetAlpha",function(_,alpha)
-            local state=home.attached
-            if state and state.f==f and C.db and C.db.dockCF and not state.restoring and not state.visualApplying then
-                local a=C.number(alpha)
-                if a then state.visualAlpha=a end
-                local pd,_,rule=cf()
-                if pd then keepPictureVisible(state,pd,rule) end
-            end
-        end)
-    end
-end
-function C.syncControllerDock(enabled)
-    if C.pad and C.pad.applied then enabled=false end
-    if not home.dock then return end
-    local pd,row,rule=cf()
-    local on=enabled and C.db and C.db.dockCF
-    local f=_G.ControllerForeverPadDisplay
-    if on and pd and row and C.db.cfDockVersion~=3 and not combat() then configureDock(pd,row,rule) end
-    if not on or not pd or not row or not safe(f) or call(pd.layout)~="compact" then
-        restore()
-        if C.db and not C.db.dockCF then restoreSettings() end
-        return
-    end
-    if home.attached then recoverPicture(home.attached,pd,rule) end
-    if combat() then
-        if home.attached then syncExtras(true) end
-        return
-    end
-    if home.attached and home.attached.f~=f then restore() end
-    local rect=compactBounds(pd,f)
-    if not rect then
-        if home.attached then syncExtras(true) end
-        return
-    end
-    local w,h=rect[2]-rect[1],rect[4]-rect[3]
-    if w<=0 or h<=0 or not (f.GetParent and f.GetNumPoints and f.SetParent) then return end
-    local scale=math.min(1.7,home.dock:GetWidth()/w,home.dock:GetHeight()/h)
-    if not home.attached then
-        local points={}
-        for i=1,f:GetNumPoints() do points[i]={f:GetPoint(i)} end
-        home.attached={f=f,parent=f:GetParent(),points=points,scale=f:GetScale(),
-            strata=f.GetFrameStrata and f:GetFrameStrata(),level=f.GetFrameLevel and f:GetFrameLevel(),visualAlpha=C.number(call(f.GetAlpha,f))}
-    end
-    local state=home.attached
-    if state.f~=f then return end
-    state.target={scale=scale,cx=-(rect[1]+rect[2])/2,cy=-(rect[3]+rect[4])/2}
-    watchHolder(f)
-    local anchored=anchorDock(state)
-    local ok=anchored and pcall(function()
-        if f.GetFrameStrata and f:GetFrameStrata()~="HIGH" then f:SetFrameStrata("HIGH") end
-        if f.GetFrameLevel and f:GetFrameLevel()<home.dock:GetFrameLevel()+2 then f:SetFrameLevel(home.dock:GetFrameLevel()+2) end
-    end)
-    if ok then home.dockText:Hide(); syncExtras(true); keepPictureVisible(state,pd,rule) end
-    if not ok then
-        C.db.dockCF=false
-        restore()
-    end
-end
-local function toggleDock()
-    if combat() then home.dockText:SetText("Leave combat to change the controller dock."); return end
-    if C.db.dockCF then C.db.dockCF=false; restore(); restoreSettings(); C.refresh(); return end
-    local pd,row,rule=cf()
-    if not (pd and row and pd.setLayout) then return end
-    if not C.db.cfPrevious then C.db.cfPrevious=saveSettings(pd,row,rule) end
-    configureDock(pd,row,rule)
-    C.db.dockCF=true
-    C.refresh()
-end
 -- Swing timers: the game times swings itself (its own swing bars,
 -- SwingTimerMainHandFrame / OffHand / Ranged, switched on by the
 -- showSwingTimer setting). Its bars are only read and kept see-through;
@@ -543,6 +165,17 @@ end
 C.swingSetup=setupSwing
 function home:build(frame)
     self.health=bar(frame,0,0,285,26)
+    -- rested: the game's own "zzz" in the health bar's top-left corner
+    -- while you're somewhere that gives rested XP (inn, city)
+    local rest=CreateFrame("Frame",nil,self.health.f)
+    rest:SetSize(26,26); rest:SetPoint("TOPLEFT",self.health.f,"TOPLEFT",-6,8)
+    rest:SetFrameLevel(self.health.f:GetFrameLevel()+5)
+    local zzz=rest:CreateTexture(nil,"OVERLAY")
+    zzz:SetAllPoints(rest)
+    zzz:SetTexture("Interface/CharacterFrame/UI-StateIcon")
+    zzz:SetTexCoord(0,.5,0,.421875)
+    rest:Hide()
+    self.rested=rest
     self.power=bar(frame,291,0,285,26)
     local mana=CreateFrame("StatusBar",nil,self.power.f)
     mana:SetPoint("BOTTOMLEFT",self.power.f,"BOTTOMLEFT",0,0)
@@ -555,40 +188,8 @@ function home:build(frame)
     mana:Hide()
     self.power.mana=mana
     self.dock=box(frame,0,-33,576,151)
-    self.dockText=label(self.dock,12,-51,552,18)
     self.extraRow=box(frame,0,-187,576,46)
     if C.newPadView then self.padView=C.newPadView(self.dock,self.extraRow) end
-    self.extras={}
-    for i,entry in ipairs(extraKeys) do
-        local slot=CreateFrame("Frame",nil,self.extraRow)
-        slot:SetSize(92,46); slot:SetPoint("TOPLEFT",(i-1)*96+2,0)
-        local disc=CreateFrame("Frame",nil,slot)
-        disc:SetSize(38,38); disc:SetPoint("LEFT",3,0)
-        local icon=disc:CreateTexture(nil,"ARTWORK")
-        icon:SetAllPoints(disc)
-        if disc.CreateMaskTexture and icon.AddMaskTexture then
-            local mask=disc:CreateMaskTexture()
-            mask:SetTexture("Interface/CharacterFrame/TempPortraitAlphaMask","CLAMPTOBLACKADDITIVE","CLAMPTOBLACKADDITIVE")
-            mask:SetAllPoints(icon); icon:AddMaskTexture(mask)
-            disc.mask=mask
-        end
-        local rim=disc:CreateTexture(nil,"OVERLAY")
-        rim:SetAllPoints(disc)
-        local _,_,rule=cf()
-        if not (rule and rule.ringAtlas and pcall(rim.SetAtlas,rim,rule.ringAtlas)) then
-            rim:SetTexture("Interface/Buttons/UI-Quickslot2")
-        end
-        local cd=CreateFrame("Cooldown",nil,disc,"CooldownFrameTemplate")
-        cd:SetAllPoints(icon); cd:EnableMouse(false)
-        call(cd.SetDrawEdge,cd,false)
-        call(cd.SetSwipeTexture,cd,"Interface/CharacterFrame/TempPortraitAlphaMask")
-        call(cd.SetUseCircularEdge,cd,true)
-        local key=C.label(slot,14)
-        key:SetPoint("LEFT",disc,"RIGHT",3,0)
-        slot:Hide()
-        self.extras[i]={key=entry[1],frame=slot,icon=icon,cooldown=cd}
-        key:SetText(entry[2])
-    end
     -- Cast bar: the spell's icon, then the bar across the rest of the row,
     -- with how much it has been pushed back (+0.5s) on the right.
     local castIcon=CreateFrame("Frame",nil,frame)
@@ -707,6 +308,7 @@ function home:live(dt)
     if self.padOn then self.padView:update(false) end
     local h,m=call(UnitHealth,"player"),call(UnitHealthMax,"player")
     updateBar(self.health,h,m,"Health",healthColor())
+    if self.rested then self.rested:SetShown(IsResting and IsResting() and true or false) end
     local power,token=call(UnitPowerType,"player")
     power=C.number(power)
     local color=powerColors[C.text(token)] or {.4,.48,.72}
@@ -864,17 +466,12 @@ function home:goalList(view)
     end
 end
 function home:refresh()
-    -- Our controller bar, when it runs, in place of ControllerForever's
+    -- our controller bar's picture, while it runs
     local ours=self.padView and C.pad and C.pad.applied and true or false
     if self.padView then
         if self.padOn~=ours then self.padOn=ours; self.padView:SetShown(ours) end
         if ours then self.padView:update(true) end
     end
-    local pd,row=cf()
-    local configured=C.db and C.db.dockCF
-
-    self.dockText:SetShown(not home.attached and not ours)
-    self.dockText:SetText(not pd and "ControllerForever not loaded" or configured and "Waiting for ControllerForever compact crosses" or "Dock ControllerForever's compact bar here")
     local p=_G.Polestar
     local e=p and p.Engine
     local t="No active Polestar guide"
