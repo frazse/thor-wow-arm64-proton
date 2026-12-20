@@ -217,6 +217,10 @@ local function gameTargetDebuffs(max)
     if pools and pools.EnumerateActive then
         pcall(function() for b in pools:EnumerateActive() do consider(b) end end)
     end
+    for i=1,16 do
+        local b=_G["TargetFrameDebuff"..i]
+        if b then consider(b) end
+    end
     if #found==0 then
         local function walk(f,depth)
             if depth>3 then return end
@@ -231,8 +235,34 @@ local function gameTargetDebuffs(max)
     return out
 end
 C.gameTargetDebuffs=gameTargetDebuffs
+-- By aura instance: the IDs are given out in combat, and each aura's data
+-- and its duration object are passed on to the icon and cooldown widgets
+-- without being read.
+local function byInstance(max,log)
+    local U=C_UnitAuras
+    if not (U and U.GetUnitAuraInstanceIDs and U.GetAuraDataByAuraInstanceID) then return nil end
+    local ok,ids=pcall(U.GetUnitAuraInstanceIDs,"target","HARMFUL|PLAYER")
+    if log then log("instanceIDs ok="..tostring(ok).." "..tostring(ok and type(ids)=="table" and #ids or ids)) end
+    if not ok or type(ids)~="table" then return nil end
+    local out={}
+    for _,id in ipairs(ids) do
+        if #out>=max then break end
+        local okD,a=pcall(U.GetAuraDataByAuraInstanceID,"target",id)
+        local okT,icon=false,nil
+        if okD and a then okT,icon=pcall(function() return a.icon end) end
+        local okR,dur=false,nil
+        if U.GetAuraDuration then okR,dur=pcall(U.GetAuraDuration,"target",id) end
+        if log then log(("  id data=%s icon=%s duration=%s"):format(tostring(okD and a~=nil),tostring(okT),tostring(okR and dur~=nil))) end
+        if okD and a then out[#out+1]={instance=true,icon=okT and icon or nil,durationObject=okR and dur or nil,data=a} end
+    end
+    return out
+end
 function C.targetDebuffs(max)
-    if InCombatLockdown and InCombatLockdown() then return gameTargetDebuffs(max) end
+    if InCombatLockdown and InCombatLockdown() then
+        local list=byInstance(max)
+        if list and #list>0 then return list end
+        return gameTargetDebuffs(max)
+    end
     local out={}
     for i=1,40 do
         if #out>=max then break end
@@ -275,6 +305,7 @@ function C.targetAurasLog()
             say(filter.." "..i.." "..table.concat(fields," "))
         end
     end
+    byInstance(8,say)
     local n=#C.targetDebuffs(8)
     say("card would show "..n.." (mirrored from the game's target frame: "..#gameTargetDebuffs(8)..")")
     local tf=_G.TargetFrame
@@ -338,7 +369,17 @@ register("target",{title="Target",
         local shown=#list
         for i,a in ipairs(list) do
             local f=o.auras[i]
-            if a.mirror then
+            if a.instance then
+                if a.icon then pcall(f.icon.SetTexture,f.icon,a.icon) end
+                local okS=false
+                if a.durationObject and f.cd.SetCooldownFromDurationObject then
+                    okS=pcall(f.cd.SetCooldownFromDurationObject,f.cd,a.durationObject)
+                end
+                if not okS then
+                    okS=pcall(function() f.cd:SetCooldown(a.data.expirationTime-a.data.duration,a.data.duration) end)
+                end
+                if not okS then f.cd:Clear() end
+            elseif a.mirror then
                 local m=a.mirror
                 pcall(function() f.icon:SetTexture(m.icon:GetTexture()) end)
                 local okS=m.cd and pcall(function()
