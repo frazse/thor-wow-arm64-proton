@@ -271,11 +271,22 @@ function quests:build(frame)
     if self.dTitle.SetMaxLines then self.dTitle:SetMaxLines(2) end
     self.dSub=label(d,11,{.62,.69,.75},DETW-16); self.dSub:SetPoint("TOPLEFT",self.dTitle,"BOTTOMLEFT",0,-3)
     self.dObjs={}
+    -- what to do, in the quest's own words (its short objective line)
+    self.dGoal=label(d,12,{.93,.86,.62},DETW-16)
+    if self.dGoal.SetWordWrap then self.dGoal:SetWordWrap(true) end
+    if self.dGoal.SetMaxLines then self.dGoal:SetMaxLines(3) end
     for i=1,5 do
         local l=label(d,12,{.86,.9,.93},DETW-70); local rgt=label(d,12,{.86,.9,.93},60)
         rgt:SetJustifyH("RIGHT")
+        -- (long objectives wrap onto a second line)
+        if l.SetWordWrap then l:SetWordWrap(true) end
+        if l.SetMaxLines then l:SetMaxLines(2) end
         self.dObjs[i]={l,rgt}
     end
+    -- the quest's story text, in the room left above the buttons
+    self.dStory=label(d,11,{.66,.71,.76},DETW-16)
+    if self.dStory.SetWordWrap then self.dStory:SetWordWrap(true) end
+    self.dStory:SetJustifyV("TOP")
     self.dRewardHead=label(d,11,{.62,.69,.75},DETW-16)
     self.dRewards={}
     for i=1,6 do
@@ -441,7 +452,7 @@ function quests:detail()
         self.dSub:SetText("")
         for _,o in ipairs(self.dObjs) do o[1]:Hide(); o[2]:Hide() end
         for _,b in ipairs(self.dRewards) do b:Hide() end
-        self.dRewardHead:Hide(); self.dScore:Hide()
+        self.dRewardHead:Hide(); self.dScore:Hide(); self.dGoal:Hide(); self.dStory:Hide()
         self.status:SetText(self.message or "")
         return
     end
@@ -451,8 +462,16 @@ function quests:detail()
     if rw.xp and rw.xp>0 then sub[#sub+1]=rw.xp.." XP" end
     if rw.money and rw.money>0 then sub[#sub+1]=money(rw.money) end
     self.dSub:SetText(table.concat(sub," · "))
-    -- objectives
+    -- the quest's texts (story, then what to do), from the game
+    selectQuest(q)
+    local story,goal=call(GetQuestLogQuestText,q.index)
+    if not story and not goal then story,goal=call(GetQuestLogQuestText) end
+    story,goal=txt(story),txt(goal)
     local anchor=self.dSub
+    self.dGoal:ClearAllPoints(); self.dGoal:SetPoint("TOPLEFT",anchor,"BOTTOMLEFT",0,-6)
+    self.dGoal:SetText(goal); self.dGoal:SetShown(goal~="")
+    if goal~="" then anchor=self.dGoal end
+    -- objectives
     for i,o in ipairs(self.dObjs) do
         local ob=q.objs[i]
         if ob then
@@ -492,6 +511,17 @@ function quests:detail()
     end
     self.dScore:ClearAllPoints(); self.dScore:SetPoint("TOPLEFT",self.dRewardHead,"BOTTOMLEFT",0,-40)
     self.dScore:SetText(bestText or ""); self.dScore:SetShown(bestText~=nil)
+    -- story text: whatever fits between the last line and the buttons
+    local below=(bestText and self.dScore) or (#items>0 and self.dRewards[1]) or anchor
+    self.dStory:ClearAllPoints()
+    self.dStory:SetPoint("TOPLEFT",d,"TOPLEFT",8,0)
+    self.dStory:SetPoint("TOP",below,"BOTTOM",0,-8)
+    self.dStory:SetPoint("BOTTOMRIGHT",d,"BOTTOMRIGHT",-8,88)
+    if self.dStory.SetMaxLines then
+        local h=(self.dStory:GetHeight() or 0)
+        self.dStory:SetMaxLines(math.max(0,math.floor(h/13)))
+    end
+    self.dStory:SetText(story); self.dStory:SetShown(story~="")
     -- actions
     self.trackLabel:SetText(watched(q) and "Untrack" or "Track")
     local confirming=self.confirm==(q.id or q.index)
