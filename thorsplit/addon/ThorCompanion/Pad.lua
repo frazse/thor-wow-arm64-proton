@@ -358,7 +358,7 @@ else
     end
     -- nothing of ours here: Start / Select press the game's own button
     -- down and up with the key (its Start menu); LB / RB do nothing
-    local ib=self:GetAttribute("inputbtn")
+    local ib=self:GetAttribute("inputbtn") or (layer~="bare" and self:GetAttribute("inputbtnmod")) or nil
     if ib then
         self:SetAttribute("useOnKeyDown",down and true or false)
         self:SetAttribute("type","macro")
@@ -658,6 +658,9 @@ function P.apply()
             b:SetAttribute("own",ownKey)
             b:SetAttribute("tapkey",shoulder and key or nil)
             b:SetAttribute("inputbtn",(key=="ST" or key=="SE") and inputButton(P.KEYS[key]) or nil)
+            -- LB / RB with LT / RT held and nothing of ours there: the
+            -- game's own button (LT+LB: its pet command shortcut...)
+            b:SetAttribute("inputbtnmod",shoulder and inputButton(P.KEYS[key]) or nil)
             -- the game's own binding for the key (none: it handles the key itself)
             local own=GetBindingAction and GetBindingAction(P.KEYS[key],false)
             if own and own:match("^CLICK ThorPad_") then own=nil end
