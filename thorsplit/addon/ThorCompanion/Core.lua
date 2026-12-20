@@ -399,6 +399,8 @@ SlashCmdList.THORCOMPANION=function(arg)
         if mode=="world" then db.homeMap="world" elseif mode=="native" then db.homeMap=nil end
         if mode then dirty=true; sync() end
         say("Home minimap: "..(db.homeMap=="world" and "world (ThorCompanion's continent map)" or "native (the game's minimap)"))
+    elseif cmd=="card" and C.cardCommand then
+        C.cardCommand((arg or ""):match("^%s*%S+%s*(.-)%s*$"))
     elseif cmd=="hide" and C.hideCommand then
         C.hideCommand((arg or ""):match("^%s*%S+%s*(.-)%s*$"))
     elseif cmd=="bagcheck" and C.bagCheck then

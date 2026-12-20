@@ -106,16 +106,18 @@ function C.newPadView(dock,row)
     holder:SetAllPoints(dock)
     holder:SetFrameLevel(dock:GetFrameLevel()+3)
     self.holder=holder
-    local step=SIZE+4
     for key,pos in pairs(CROSS) do
         local s=slot(holder,SIZE,LABEL[key])
-        local cx=(key=="Up" or key=="Down" or key=="Left" or key=="Right") and 150 or 426
-        s.f:SetPoint("CENTER",holder,"TOPLEFT",cx+pos[1]*step,-66+pos[2]*step)
+        s.pos=pos
+        s.dpad=(key=="Up" or key=="Down" or key=="Left" or key=="Right")
         self.slots[key]=s
     end
+    -- the crosses' centres: slid in or out by the cards (Cards.lua)
+    self.dcx,self.fcx=150,426
+    self:placeCrosses(self.dcx,self.fcx)
     self.state=C.label(holder,14,{.62,.78,.9})
     self.state:SetPoint("TOP",holder,"TOP",0,-8)
-    self.state:SetWidth(170)
+    self.state:SetWidth(96)
     self.layer=C.label(holder,20,{.9,.8,.55})
     self.layer:SetFont(STANDARD_TEXT_FONT,20,"OUTLINE")
     self.layer:SetPoint("CENTER",holder,"CENTER",0,-6)
@@ -135,6 +137,26 @@ function C.newPadView(dock,row)
     end
     holder:Hide(); band:Hide()
     return self
+end
+local STEP=SIZE+4
+function view:placeCrosses(dcx,fcx)
+    for _,s in pairs(self.slots) do
+        if s.pos then
+            local cx=s.dpad and dcx or fcx
+            s.f:ClearAllPoints()
+            s.f:SetPoint("CENTER",self.holder,"TOPLEFT",cx+s.pos[1]*STEP,-66+s.pos[2]*STEP)
+        end
+    end
+end
+-- ease the crosses toward where the cards want them (a quick slide)
+function view:slide(dt)
+    local want=C.cardCrosses and {C.cardCrosses()} or {150,426}
+    local wd,wf=want[1] or 150,want[2] or 426
+    if self.dcx==wd and self.fcx==wf then return end
+    local k=math.min(1,(dt or .016)*12)
+    local function step(a,b) local n=a+(b-a)*k; if math.abs(b-n)<.5 then n=b end return n end
+    self.dcx,self.fcx=step(self.dcx,wd),step(self.fcx,wf)
+    self:placeCrosses(self.dcx,self.fcx)
 end
 function view:SetShown(on)
     self.holder:SetShown(on); self.band:SetShown(on)
@@ -488,6 +510,10 @@ local CONDNAME={F="Friendly target",H="Hostile",N=""}
 -- Redraws when what is held, the form, the target or the party changed
 -- (force: also every refresh, for cooldowns and health).
 function view:update(force)
+    local now=GetTime()
+    self:slide(self.lastSlide and now-self.lastSlide or .016)
+    self.lastSlide=now
+    if C.cardsTick then C.cardsTick(self) end
     local P=C.pad
     if not (P and P.applied) then return end
     local p=P.profile()
