@@ -427,6 +427,8 @@ function inv:build(frame)
     if self.itemName.SetMaxLines then self.itemName:SetMaxLines(2) end
     self.itemTag=text(detail,7,-42,158,13)
     self.itemInfo=text(detail,7,-60,158,13)
+    -- (below the tag line, which can wrap to a second line)
+    self.itemInfo:ClearAllPoints(); self.itemInfo:SetPoint("TOPLEFT",self.itemTag,"BOTTOMLEFT",0,-5)
     if self.itemInfo.SetMaxLines then self.itemInfo:SetMaxLines(7) end
     self.status=text(detail,7,-146,158,12)
     if self.status.SetMaxLines then self.status:SetMaxLines(1) end
@@ -648,7 +650,12 @@ function inv:refresh()
         if slotName and slotName~="" then parts[#parts+1]=slotName end
         if o.sub and o.sub~="" then
             -- red when you lack the skill for it (as the game's tooltip shows)
-            local _,typeRed=C.bagItemUsable and C.bagItemUsable(o.bag,o.slot,o.sub)
+            -- (two results: called on its own, "x and f()" keeps only the first)
+            local typeRed=false
+            if C.bagItemUsable then
+                local _,red=C.bagItemUsable(o.bag,o.slot,o.sub)
+                typeRed=red
+            end
             parts[#parts+1]=typeRed and ("|cffff3030"..o.sub.."|r") or o.sub
         end
         local il=C.itemLevel and o.link and C.itemLevel(o.link)
@@ -660,7 +667,7 @@ function inv:refresh()
             local low=minLevel>(UnitLevel("player") or 1)
             parts[#parts+1]=low and ("|cffff3030req "..minLevel.."|r") or ("req "..minLevel)
         end
-        if #parts>0 then tagText=table.concat(parts,"  ·  ") end
+        if #parts>0 then tagText=table.concat(parts," · ") end
     end
     self.itemTag:SetText(tagText)
     local tr,tg,tb=unpack(tagColors[o and category(o) or 7])
