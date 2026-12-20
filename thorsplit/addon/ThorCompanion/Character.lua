@@ -209,9 +209,35 @@ local function polestarGear()
         if ok and can then return G end
     end
 end
--- true / false, and its gain (points, %); nil when Polestar can't say
+-- Forever Leveling BiS's public API (ForeverLevelingBiS_API), asked
+-- directly: the gain of a bag item for your main spec, as its bag arrows
+-- and tooltip give it. Nothing of that addon is copied here.
+local function flbGain(link)
+    local F=_G.ForeverLevelingBiS_API
+    if type(F)~="table" or type(F.GetGain)~="function" or (tonumber(F.version) or 1)<4 then return end
+    local ok,gain,loading=pcall(F.GetGain,link,nil,{carried=true})
+    if not ok or loading or type(gain)~="number" then return end
+    local min=tonumber(F.UPGRADE_GAIN) or 0.05
+    return gain>=min,gain
+end
+function C.gearScoredBy()
+    local F=_G.ForeverLevelingBiS_API
+    if type(F)=="table" and type(F.GetGain)=="function" then
+        local label
+        if type(F.GetSpec)=="function" then
+            local ok,spec=pcall(F.GetSpec)
+            if ok and type(spec)=="string" then label=spec:sub(1,1):upper()..spec:sub(2) end
+        end
+        return "Scored by Forever Leveling BiS"..(label and (" ("..label..")") or "")
+    end
+    return C.polestarScoredBy and C.polestarScoredBy() or nil
+end
+-- true / false, and its gain (points, %); nil when neither can say
 function C.gearScore(link)
-    local G=link and polestarGear()
+    if not link then return nil end
+    local up,gain=flbGain(link)
+    if up~=nil then return up,gain,nil end
+    local G=polestarGear()
     if not G then return nil end
     local ok,up,delta,pct=pcall(G.IsUpgrade,link)
     if not ok or up==nil then return nil end
@@ -219,7 +245,7 @@ function C.gearScore(link)
     return up and true or false,delta,type(pct)=="number" and pct or nil
 end
 -- "Scored by ... (spec)" for the compare panel, nil without Polestar's scoring
-function C.gearScoredBy()
+function C.polestarScoredBy()
     local G=polestarGear()
     if not (G and type(G.ScoredFor)=="function") then return nil end
     local ok,t=pcall(G.ScoredFor,false)
