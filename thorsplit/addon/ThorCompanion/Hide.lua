@@ -19,25 +19,77 @@ local GROUPS={
     pet={"PetFrame"},
     -- (the minimap: only while it isn't docked on Home, where it's shown)
     minimap={"MinimapCluster"},
+    -- the game's windows that have a page on the second screen (kept open,
+    -- since closing one ends the talk with the NPC - only see-through)
+    vendor={"MerchantFrame"},
+    trainer={"ClassTrainerFrame","TrainerFrame"},
+    talk={"GossipFrame","QuestFrame"},
+    mail={"MailFrame","OpenMailFrame"},
+    trade={"TradeFrame"},
+    flights={"TaxiFrame","FlightMapFrame"},
+    loot={"LootFrame"},
+    professions={"ProfessionsFrame","TradeSkillFrame","CraftFrame"},
+    books={"SpellBookFrame","PlayerSpellsFrame","TalentFrame","PlayerTalentFrame","ClassTalentFrame"},
+    -- popups the Rolls and Group cards answer
+    rolls={"GroupLootContainer","GroupLootFrame1","GroupLootFrame2","GroupLootFrame3","GroupLootFrame4"},
+    requests={"ReadyCheckFrame","StaticPopup1","StaticPopup2","StaticPopup3","StaticPopup4"},
+    -- frames the second screen shows too, off unless chosen
+    target={"TargetFrame","TargetFrameToT","FocusFrame"},
+    party={"PartyFrame","PartyMemberFrame1","PartyMemberFrame2","PartyMemberFrame3","PartyMemberFrame4","CompactPartyFrame"},
+    raid={"CompactRaidFrameContainer","CompactRaidFrameManager"},
+    chat={"GeneralDockManager","ChatFrameMenuButton","ChatFrameChannelButton","QuickJoinToastButton",
+        "ChatFrameToggleVoiceDeafenButton","ChatFrameToggleVoiceMuteButton"},
+    tracker={"ObjectiveTrackerFrame","QuestWatchFrame","WatchFrame","QuestTimerFrame"},
 }
-local ORDER={"pad","player","xp","auras","swing","pet","minimap"}
+for i=1,10 do
+    GROUPS.chat[#GROUPS.chat+1]="ChatFrame"..i
+    GROUPS.chat[#GROUPS.chat+1]="ChatFrame"..i.."Tab"
+    GROUPS.chat[#GROUPS.chat+1]="ChatFrame"..i.."ButtonFrame"
+end
+local ORDER={"pad","player","xp","auras","swing","pet","minimap",
+    "vendor","trainer","talk","mail","trade","flights","loot","professions","books","rolls","requests",
+    "target","party","raid","chat","tracker"}
+-- (these start shown; the rest start hidden)
+local DEFAULT_SHOWN={target=true,party=true,raid=true,chat=true,tracker=true}
+-- the popups the Group card answers; other popups (deleting an item...) stay
+local REQUESTS={PARTY_INVITE=true,PARTY_INVITE_XREALM=true,CONFIRM_SUMMON=true,CONFIRM_SUMMON_SCENARIO=true,
+    CONFIRM_SUMMON_STARTING_AREA=true,RESURRECT=true,RESURRECT_NO_SICKNESS=true,RESURRECT_NO_TIMER=true}
+-- a frame hidden only some of the time
+local FRAMEWHEN={}
+for i=1,4 do FRAMEWHEN["StaticPopup"..i]=function(f) local ok,w=pcall(function() return f.which end) return ok and REQUESTS[w] end end
 local NAMES={pad="the game's controller bar",player="the player frame",xp="the XP / reputation bar",auras="buffs and debuffs",
-    swing="the game's swing timers",pet="the pet frame",minimap="the minimap (while it isn't on Home)"}
+    swing="the game's swing timers",pet="the pet frame",minimap="the minimap (while it isn't on Home)",
+    vendor="the vendor window",trainer="the trainer window",talk="NPC chat and quest windows",mail="the mailbox",
+    trade="the trade window",flights="the flight map",loot="the loot window",professions="the profession window",
+    books="the spellbook and talents",rolls="the loot roll popups",requests="invite, ready check, summon and resurrect popups",
+    target="the target frame",party="the party frames",raid="the raid frames",chat="the chat window",tracker="the quest tracker"}
 -- a group that's hidden only some of the time
-local WHEN={minimap=function() return not (C.nativeMinimapActive and C.nativeMinimapActive()) end}
+local function cardSide(k) local c=C.db and C.db.cards return not c or c[k]~="off" end
+local WHEN={minimap=function() return not (C.nativeMinimapActive and C.nativeMinimapActive()) end,
+    -- (only while the card that answers them is on)
+    rolls=function() return cardSide("rolls") end,
+    requests=function() return cardSide("group") end,
+    -- (the chat box stays visible while you type)
+    chat=function()
+        local e=_G.ChatFrame1EditBox
+        local ok,typing=pcall(function() return e and e:IsShown() and e:HasFocus() end)
+        return not (ok and typing)
+    end}
 
 local function settings()
     C.db.hideGame=C.db.hideGame or {}
     local h=C.db.hideGame
-    for _,g in ipairs(ORDER) do if h[g]==nil then h[g]=true end end
+    for _,g in ipairs(ORDER) do if h[g]==nil then h[g]=not DEFAULT_SHOWN[g] end end
     return h
 end
 -- frame -> its group; the alpha the game last asked for (given back when shown again)
-local owner,gameAlpha,busy,hooked={},{},{},{}
+local owner,gameAlpha,busy,hooked,names={},{},{},{},{}
 local function wanted(f)
     local g=owner[f]
     if not (g and C.db and settings()[g]) then return false end
-    return not WHEN[g] or WHEN[g]()
+    if WHEN[g] and not WHEN[g]() then return false end
+    local fw=FRAMEWHEN[names and names[f] or ""]
+    return not fw or fw(f) and true or false
 end
 local function apply(f)
     if busy[f] then return end
@@ -45,8 +97,8 @@ local function apply(f)
     pcall(f.SetAlpha,f,wanted(f) and 0 or (gameAlpha[f] or 1))
     busy[f]=nil
 end
-local function take(f,group)
-    owner[f]=group
+local function take(f,group,name)
+    owner[f]=group; names[f]=name
     if not hooked[f] then
         hooked[f]=true
         local ok,a=pcall(f.GetAlpha,f)
@@ -56,6 +108,8 @@ local function take(f,group)
             gameAlpha[self]=a
             if wanted(self) and a~=0 then apply(self) end
         end)
+        -- (a popup reused for something else: decided again as it shows)
+        if f.HookScript then pcall(f.HookScript,f,"OnShow",function(self) apply(self) end) end
     end
     apply(f)
 end
@@ -65,7 +119,7 @@ local function scan()
     for group,names in pairs(GROUPS) do
         for _,name in ipairs(names) do
             local f=_G[name]
-            if type(f)=="table" and f.SetAlpha and f.GetAlpha then take(f,group) end
+            if type(f)=="table" and f.SetAlpha and f.GetAlpha then take(f,group,name) end
         end
     end
 end
