@@ -1165,12 +1165,13 @@ local function chatTick(view)
     p.glow:SetColorTexture(c[1],c[2],c[3],.6)
     p:ClearAllPoints()
     if side=="middle" then
-        -- (a thin pill in the gap between the two pads)
+        -- (a small button under the D-pad's Right and the face buttons'
+        -- X, in the corner gaps beside Down and B)
         local dcx,fcx=C.cardCrosses()
-        local gap=(fcx-60)-(dcx+60)
-        local w=math.max(10,math.min(18,gap-2))
-        p:SetSize(w,110)
-        p:SetPoint("TOPLEFT",d,"TOPLEFT",(dcx+60+fcx-60)/2-w/2,-20)
+        local w=math.max(48,math.min(120,(fcx-dcx)-52))
+        p:SetSize(w,28)
+        p:SetPoint("CENTER",d,"TOPLEFT",(dcx+fcx)/2,-110)
+        p.n:SetText("Chat "..chat.unread)
         return
     end
     -- (beside the rolls strip, when both are on: each takes half)
