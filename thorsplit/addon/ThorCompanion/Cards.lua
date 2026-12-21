@@ -1190,6 +1190,182 @@ function C.chatWide()
     return chat.open and cs and cs.side=="middle" or false
 end
 
+---------------------------------------------------------------------------
+-- Group card: party invites, ready checks, summons and resurrects waiting
+-- for an answer (Settings: right by default). It takes its side straight
+-- away - these time out - in combat too; a tap on its header tucks it into
+-- a blue strip on the card's inner edge, a tap on the strip brings it back.
+-- Answered on the game's own popup instead, it clears as well.
+---------------------------------------------------------------------------
+local group={list={},tucked=false}
+local function groupSide()
+    local s=settings()
+    local side=s.group or "right"
+    return (side=="left" or side=="right") and side or nil
+end
+local function addRequest(r)
+    for i=#group.list,1,-1 do if group.list[i].kind==r.kind then table.remove(group.list,i) end end
+    group.list[#group.list+1]=r
+    group.tucked=false
+end
+local function dropRequest(kind)
+    for i=#group.list,1,-1 do if group.list[i].kind==kind then table.remove(group.list,i) end end
+end
+local function gcall(fn,...) if type(fn)=="function" then pcall(fn,...) end end
+do
+    local ev=CreateFrame("Frame")
+    for _,e in ipairs({"PARTY_INVITE_REQUEST","PARTY_INVITE_CANCEL","GROUP_ROSTER_UPDATE","GROUP_JOINED",
+        "READY_CHECK","READY_CHECK_CONFIRM","READY_CHECK_FINISHED","CONFIRM_SUMMON","CANCEL_SUMMON",
+        "RESURRECT_REQUEST","PLAYER_ALIVE","PLAYER_UNGHOST"}) do pcall(ev.RegisterEvent,ev,e) end
+    ev:SetScript("OnEvent",function(_,event,a1,a2)
+        local now=GetTime()
+        if event=="PARTY_INVITE_REQUEST" then
+            addRequest({kind="invite",title="Party invite",text=(C.readable(a1) and a1 or "Someone").." invites you",
+                ends=now+60,len=60,yes="Accept",no="Decline",
+                accept=function() gcall(AcceptGroup) end,decline=function() gcall(DeclineGroup) end})
+        elseif event=="PARTY_INVITE_CANCEL" or ((event=="GROUP_ROSTER_UPDATE" or event=="GROUP_JOINED") and IsInGroup and IsInGroup()) then
+            dropRequest("invite")
+        elseif event=="READY_CHECK" then
+            local len=C.number(a2) or 35
+            local me=UnitName("player")
+            addRequest({kind="ready",title="Ready check",text=(C.readable(a1) and a1 or "Leader")..": ready?",
+                ends=now+len,len=len,yes="Ready",no="Not ready",dots=true,
+                answered=C.readable(a1) and a1==me or false,
+                accept=function() gcall(ConfirmReadyCheck,true) end,decline=function() gcall(ConfirmReadyCheck,false) end})
+        elseif event=="READY_CHECK_FINISHED" then
+            for _,r in ipairs(group.list) do if r.kind=="ready" then r.finished=now end end
+        elseif event=="CONFIRM_SUMMON" then
+            local S=C_SummonInfo
+            local who=S and S.GetSummonConfirmSummoner and S.GetSummonConfirmSummoner()
+            local where=S and S.GetSummonConfirmAreaName and S.GetSummonConfirmAreaName()
+            local left=C.number(S and S.GetSummonConfirmTimeLeft and S.GetSummonConfirmTimeLeft()) or 120
+            addRequest({kind="summon",title="Summon",text=(C.readable(who) and who or "Someone").." summons you",
+                sub=C.readable(where) and ("to "..where) or nil,ends=now+left,len=left,yes="Accept",no="Decline",
+                accept=function() gcall(S and S.ConfirmSummon) end,decline=function() gcall(S and S.CancelSummon) end})
+        elseif event=="CANCEL_SUMMON" then
+            dropRequest("summon")
+        elseif event=="RESURRECT_REQUEST" then
+            addRequest({kind="rez",title="Resurrect",text=(C.readable(a1) and a1 or "Someone").." wants to resurrect you",
+                ends=now+60,len=60,yes="Accept",no="Decline",
+                accept=function() gcall(AcceptResurrect) end,decline=function() gcall(DeclineResurrect) end})
+        elseif event=="PLAYER_ALIVE" or event=="PLAYER_UNGHOST" then
+            if not UnitIsDeadOrGhost("player") then dropRequest("rez") end
+        end
+    end)
+end
+-- the ready check's answers: { name, state ("ready", "notready", "waiting") }
+local function readyDots()
+    local out={}
+    local raid=IsInRaid and IsInRaid()
+    local n=raid and (GetNumGroupMembers() or 0) or ((GetNumSubgroupMembers and GetNumSubgroupMembers()) or 0)
+    local units={}
+    if raid then for i=1,n do units[#units+1]="raid"..i end
+    else units[1]="player"; for i=1,n do units[#units+1]="party"..i end end
+    for _,u in ipairs(units) do
+        local ok,st=pcall(GetReadyCheckStatus,u)
+        local nm=UnitName(u)
+        if ok and C.readable(st) and st and C.readable(nm) then out[#out+1]={nm,st} end
+    end
+    return out
+end
+local function buildGroup(dock)
+    local f=CreateFrame("Frame",nil,dock)
+    f:SetSize(150,H); f:SetFrameLevel(dock:GetFrameLevel()+15); f:EnableMouse(true)
+    C.fill(f,.08,.105,.14)
+    local head=CreateFrame("Button",nil,f); head:SetPoint("TOPLEFT",5,-3); head:SetSize(140,16)
+    head.t=text(head,11,{.52,.72,.92}); head.t:SetPoint("LEFT")
+    head.r=text(head,10,{.52,.72,.92}); head.r:SetPoint("RIGHT")
+    head:SetScript("OnClick",function() group.tucked=true end)
+    f.head=head
+    f.big=C.label(f,13,{1,1,1}); f.big:SetPoint("TOPLEFT",6,-22); f.big:SetWidth(138); f.big:SetJustifyH("LEFT")
+    if f.big.SetWordWrap then f.big:SetWordWrap(true) end
+    f.sub=text(f,10,{.55,.62,.68}); f.sub:SetPoint("TOPLEFT",6,-56); f.sub:SetWidth(138)
+    f.timer=f:CreateTexture(nil,"ARTWORK"); f.timer:SetColorTexture(.22,.54,.87,1); f.timer:SetPoint("TOPLEFT",6,-72); f.timer:SetHeight(3)
+    f.dots={}
+    for i=1,6 do
+        local col,row=(i-1)%2,math.floor((i-1)/2)
+        local d=f:CreateTexture(nil,"ARTWORK"); d:SetSize(8,8); d:SetPoint("TOPLEFT",6+col*70,-60-row*13)
+        local t=text(f,10,{.66,.71,.74}); t:SetPoint("LEFT",d,"RIGHT",3,0); t:SetWidth(56)
+        f.dots[i]={d=d,t=t}
+    end
+    f.yes=CreateFrame("Button",nil,f); f.yes:SetSize(67,32); f.yes:SetPoint("BOTTOMLEFT",5,14)
+    C.fill(f.yes,.16,.29,.18); f.yes.t=C.label(f.yes,12,{.75,.87,.59}); f.yes.t:SetPoint("CENTER")
+    f.no=CreateFrame("Button",nil,f); f.no:SetSize(67,32); f.no:SetPoint("BOTTOMRIGHT",-5,14)
+    C.fill(f.no,.27,.13,.12); f.no.t=C.label(f.no,12,{.97,.76,.76}); f.no.t:SetPoint("CENTER")
+    local function answer(yes)
+        local r=group.list[#group.list]
+        if not r then return end
+        if yes then r.accept() else r.decline() end
+        if r.dots then r.answered=true else dropRequest(r.kind) end
+    end
+    f.yes:SetScript("OnClick",function() answer(true) end)
+    f.no:SetScript("OnClick",function() answer(false) end)
+    f.more=text(f,10,{.55,.62,.68}); f.more:SetPoint("BOTTOMRIGHT",-6,2)
+    local p=CreateFrame("Button",nil,dock)
+    p:SetSize(18,H); p:SetFrameLevel(dock:GetFrameLevel()+13)
+    C.fill(p,.05,.17,.3)
+    p.glow=p:CreateTexture(nil,"OVERLAY"); p.glow:SetAllPoints(); p.glow:SetColorTexture(.22,.54,.87,.6)
+    local ag=p.glow:CreateAnimationGroup(); ag:SetLooping("BOUNCE")
+    local al=ag:CreateAnimation("Alpha"); al:SetFromAlpha(.15); al:SetToAlpha(1); al:SetDuration(.6)
+    ag:Play()
+    p.n=C.label(p,12,{1,1,1}); p.n:SetPoint("CENTER")
+    p:SetScript("OnClick",function() group.tucked=false end)
+    group.frame,group.peek=f,p
+end
+local function groupTick(view)
+    local now=GetTime()
+    -- (gone when timed out, or a finished ready check after a moment)
+    for i=#group.list,1,-1 do
+        local r=group.list[i]
+        if now>r.ends+1 or (r.finished and now-r.finished>3) then table.remove(group.list,i) end
+    end
+    -- (a summon answered on the game's popup)
+    for i=#group.list,1,-1 do
+        local r=group.list[i]
+        if r.kind=="summon" and C_SummonInfo and C_SummonInfo.GetSummonConfirmSummoner and not C_SummonInfo.GetSummonConfirmSummoner() then table.remove(group.list,i) end
+    end
+    local side=groupSide()
+    local r=group.list[#group.list]
+    if not group.frame then if not (side and r) then return end buildGroup(view.dock) end
+    local f,p=group.frame,group.peek
+    local shown=view.holder:IsShown() and side and r and true or false
+    f:SetShown(shown and not group.tucked)
+    p:SetShown(shown and group.tucked)
+    if not shown then group.tucked=false return end
+    local slot=SLOT[side]
+    if group.tucked then
+        p:ClearAllPoints()
+        p:SetPoint("TOPLEFT",view.dock,"TOPLEFT",side=="right" and slot.x-6 or slot.x+slot.w-12,-1)
+        p.n:SetText(#group.list>1 and #group.list or "!")
+        return
+    end
+    f:ClearAllPoints(); f:SetPoint("TOPLEFT",view.dock,"TOPLEFT",slot.x,-1)
+    f.head.t:SetText(r.title)
+    local left=math.max(0,r.ends-now)
+    f.head.r:SetText(r.finished and "done" or (left>=60 and string.format("%d:%02d",math.floor(left/60),left%60) or (math.ceil(left).."s")))
+    f.big:SetText(r.text)
+    f.sub:SetText(r.sub or "")
+    f.sub:SetShown(not r.dots)
+    f.timer:SetShown(not r.dots and not r.finished)
+    f.timer:SetWidth(math.max(1,138*left/(r.len or 60)))
+    local dots=r.dots and readyDots() or {}
+    for i,d in ipairs(f.dots) do
+        local x=dots[i]
+        if x then
+            local c=x[2]=="ready" and {.39,.6,.13} or (x[2]=="notready" and {.89,.29,.29} or {.37,.37,.37})
+            d.d:SetColorTexture(c[1],c[2],c[3],1); d.t:SetText(x[1]); d.d:Show(); d.t:Show()
+        else d.d:Hide(); d.t:Hide() end
+    end
+    local ask=not r.answered and not r.finished
+    f.yes:SetShown(ask); f.no:SetShown(ask)
+    f.yes.t:SetText(r.yes or "Accept"); f.no.t:SetText(r.no or "Decline")
+    f.more:SetText(#group.list>1 and ("+"..(#group.list-1).." more") or "")
+end
+function C.groupShowing()
+    local side=groupSide()
+    return group.frame and group.frame:IsShown() and side or nil
+end
+
 function C.rollsShowing()
     local mode,side=rollsMode(C.db and assigned() or nil)
     return mode=="full" and side or nil
@@ -1201,10 +1377,11 @@ function C.cardCrosses()
     if C.chatWide and C.chatWide() then return 66,510 end
     local a=assigned()
     local rs=C.rollsShowing and C.rollsShowing()
+    local gs=C.groupShowing and C.groupShowing()
     local function on(id) return id and CARDS[id] and CARDS[id].active() end
-    if rs and not a.center then
-        local l=on(a.left) or rs=="left"
-        local r=on(a.right) or rs=="right"
+    if (rs or gs) and not a.center then
+        local l=on(a.left) or rs=="left" or gs=="left"
+        local r=on(a.right) or rs=="right" or gs=="right"
         return l and 222 or 150,r and 354 or 426
     end
     if a.center then
@@ -1240,6 +1417,21 @@ function C.cardsTick(view)
     if rolls.peek then rolls.peek:SetHeight(H) end
     pcall(rollsTick,view)
     pcall(chatTick,view)
+    pcall(groupTick,view)
+    -- (the strips on one side share its edge, in equal parts)
+    for _,side in ipairs({"left","right"}) do
+        local strips={}
+        local function add(p,sd) if p and p:IsShown() and sd==side and p:GetWidth()<30 then strips[#strips+1]=p end end
+        add(rolls.peek,rollsSide()); add(chat.peek,C.db and chatSettings().side); add(group.peek,groupSide())
+        if #strips>1 then
+            local h=(H-(#strips-1)*2)/#strips
+            local x=side=="right" and SLOT.right.x-6 or SLOT.left.x+SLOT.left.w-12
+            for i,p in ipairs(strips) do
+                p:ClearAllPoints(); p:SetSize(18,h)
+                p:SetPoint("TOPLEFT",view.dock,"TOPLEFT",x,-1-(i-1)*(h+2))
+            end
+        end
+    end
     -- cards not in a slot any more
     for id,o in pairs(built) do
         if not inUse[id] then

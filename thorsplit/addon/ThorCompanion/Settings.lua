@@ -28,6 +28,7 @@ local ROWS={
     {label="Right in a group",choices=GROUPCARDS,get=function() return cardsDb().rightGroup or "same" end,set=function(v) cardsDb().rightGroup=v~="same" and v or nil end},
     {label="Middle",choices=MIDDLE,get=function() return cardsDb().center or "none" end,set=function(v) cardsDb().center=v end},
     {label="Loot rolls",choices={{"right","Right"},{"left","Left"},{"off","Off"}},get=function() return cardsDb().rolls or "right" end,set=function(v) cardsDb().rolls=v end},
+    {label="Group requests",choices={{"right","Right"},{"left","Left"},{"off","Off"}},get=function() return cardsDb().group or "right" end,set=function(v) cardsDb().group=v end},
     {label="Chat",choices={{"right","Right"},{"left","Left"},{"middle","Middle"},{"off","Off"}},
         get=function() local c=cardsDb().chat return c and c.side or "right" end,
         set=function(v) local d=cardsDb(); d.chat=d.chat or {side="right",whisper=true,party=true,raid=true,guild=false}; d.chat.side=v end},
