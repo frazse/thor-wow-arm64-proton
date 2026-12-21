@@ -548,6 +548,7 @@ function guide:layout()
     self.splitButton:SetShown(not self.expanded)
 end
 function guide:build(frame)
+    if C.findButtons then self.findButtons=C.findButtons(frame) end
     local left=CreateFrame("Frame",nil,frame)
     self.left=left
     left:SetPoint("TOPLEFT",0,0); left:SetSize(244,360)
@@ -650,6 +651,7 @@ function guide:row(i)
     return r
 end
 function guide:refresh()
+    if self.findButtons then self.findButtons() end
     local e=engine()
     local g=C.guideReady() and e.GetGuide()
     self.displayTitle=g and limit(g.title or g.id) or "Guide"
