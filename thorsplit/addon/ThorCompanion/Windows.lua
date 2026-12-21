@@ -374,3 +374,17 @@ end
 C.register("talents","Talents",talents,true)
 followFrame("talents",{"TalentFrame","PlayerTalentFrame","ClassTalentFrame","PlayerSpellsFrame.TalentsFrame"})
 redraw("CHARACTER_POINTS_CHANGED","PLAYER_TALENT_UPDATE","SPELLS_CHANGED")
+
+-- The Character tab's header: Talents and Spellbook open straight away,
+-- without the game's window (any tab takes you back)
+function C.windowButtons(frame)
+    for i,d in ipairs({{"Spellbook","spellbook"},{"Talents","talents"}}) do
+        local b,_,l=C.button(frame,d[1],96,26,function()
+            local cur=C.currentPage and C.currentPage()
+            if cur~=d[2] then back[d[2]]=cur end
+            if C.selectPage then C.selectPage(d[2],true) end
+        end)
+        b:SetPoint("BOTTOMRIGHT",frame,"TOPRIGHT",-(2-i)*100-50,14)
+        l:SetFont(STANDARD_TEXT_FONT,13,"")
+    end
+end

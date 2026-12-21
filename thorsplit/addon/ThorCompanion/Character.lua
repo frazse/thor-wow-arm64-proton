@@ -549,6 +549,7 @@ local function rowFrame(parent,w)
 end
 
 function char:build(frame)
+    if C.windowButtons then C.windowButtons(frame) end
     self.tabs={}
     local names={{"gear","Gear"},{"stats","Stats"},{"rep","Reputation"},{"skills","Skills"}}
     for i,v in ipairs(names) do
