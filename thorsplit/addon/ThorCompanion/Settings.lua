@@ -7,11 +7,11 @@ local LABELW,PILLW,ROWH=104,66,24
 
 local function combat() return InCombatLockdown and InCombatLockdown() end
 local SIDE={{"none","None"},{"pet","Pet"},{"party","Party"},{"target","Target"},{"cooldowns","Cooldowns"},
-    {"status","Status"},{"buffs","Buffs"},{"tick","Tick"},{"totems","Totems"}}
+    {"status","Status"},{"buffs","Buffs"},{"tick","Tick"},{"totems","Totems"},{"dungeon","Dungeon"}}
 local CARDS=SIDE
 local GROUPCARDS={{"same","Same"}}
 for _,c in ipairs(SIDE) do GROUPCARDS[#GROUPCARDS+1]=c end
-local MIDDLE={{"none","None"},{"target","Target"},{"cooldowns","Cooldowns"},{"raid","Raid"},{"status","Status"},{"buffs","Buffs"}}
+local MIDDLE={{"none","None"},{"target","Target"},{"cooldowns","Cooldowns"},{"raid","Raid"},{"status","Status"},{"buffs","Buffs"},{"dungeon","Dungeon"}}
 local HIDES={{"pad","Controller bar"},{"player","Player frame"},{"xp","XP bar"},{"auras","Buffs"},
     {"pet","Pet frame"},{"swing","Swing timers"},{"minimap","Minimap"}}
 

@@ -549,6 +549,7 @@ function guide:layout()
 end
 function guide:build(frame)
     if C.findButtons then self.findButtons=C.findButtons(frame) end
+    self.pageFrame=frame
     local left=CreateFrame("Frame",nil,frame)
     self.left=left
     left:SetPoint("TOPLEFT",0,0); left:SetSize(244,360)
@@ -652,6 +653,8 @@ function guide:row(i)
 end
 function guide:refresh()
     if self.findButtons then self.findButtons() end
+    -- (inside a dungeon the dungeon view covers the guide)
+    if C.dungeonGuide and self.pageFrame and C.dungeonGuide(self.pageFrame) then return end
     local e=engine()
     local g=C.guideReady() and e.GetGuide()
     self.displayTitle=g and limit(g.title or g.id) or "Guide"
