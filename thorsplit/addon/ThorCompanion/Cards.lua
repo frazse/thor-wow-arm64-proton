@@ -1165,8 +1165,12 @@ local function chatTick(view)
     p.glow:SetColorTexture(c[1],c[2],c[3],.6)
     p:ClearAllPoints()
     if side=="middle" then
-        -- (along the top of the middle)
-        p:SetSize(120,16); p:SetPoint("TOP",d,"TOPLEFT",SLOT.center.x+SLOT.center.w/2,-1)
+        -- (a thin pill in the gap between the two pads)
+        local dcx,fcx=C.cardCrosses()
+        local gap=(fcx-60)-(dcx+60)
+        local w=math.max(10,math.min(18,gap-2))
+        p:SetSize(w,110)
+        p:SetPoint("TOPLEFT",d,"TOPLEFT",(dcx+60+fcx-60)/2-w/2,-20)
         return
     end
     -- (beside the rolls strip, when both are on: each takes half)
@@ -1179,6 +1183,11 @@ local function chatTick(view)
     if both then rp:SetHeight(H/2-1) end
 end
 function C.chatOpen(v) chat.open=v end
+-- the chat open across the middle: side cards step aside, pads to the edges
+function C.chatWide()
+    local cs=C.db and chatSettings()
+    return chat.open and cs and cs.side=="middle" or false
+end
 
 function C.rollsShowing()
     local mode,side=rollsMode(C.db and assigned() or nil)
@@ -1188,6 +1197,7 @@ end
 -- where the crosses go: (D-pad centre, face buttons centre)
 function C.cardCrosses()
     if not C.db then return 150,426 end
+    if C.chatWide and C.chatWide() then return 66,510 end
     local a=assigned()
     local rs=C.rollsShowing and C.rollsShowing()
     local function on(id) return id and CARDS[id] and CARDS[id].active() end
@@ -1220,6 +1230,11 @@ function C.cardsTick(view)
             if on then pcall(def.update,o) end
         end
     end
+    -- (the wide chat: the side cards fade out of the way - secure ones only
+    -- see-through in combat, where they can't be hidden)
+    local wide=C.chatWide()
+    for _,o in pairs(built) do pcall(o.frame.SetAlpha,o.frame,wide and 0 or 1) end
+    if rolls.frame then rolls.frame:SetAlpha(wide and 0 or 1); rolls.peek:SetAlpha(wide and 0 or 1) end
     -- (the rolls strip back to full height; the chat strip halves it again)
     if rolls.peek then rolls.peek:SetHeight(H) end
     pcall(rollsTick,view)
