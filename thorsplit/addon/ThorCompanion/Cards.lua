@@ -1030,6 +1030,156 @@ local function rollsTick(view)
     end
     f.more:SetText(#list>3 and ("+"..(#list-3).." more") or "")
 end
+---------------------------------------------------------------------------
+-- Chat card: whispers, party, raid (and guild, if chosen) messages. A new
+-- message lights a strip on the card's side (or along the top, in the
+-- middle) with the unread count; a tap opens the chat over that side - or
+-- across the middle, wider - with Reply / Party / Raid buttons; a tap on
+-- its header hides it again.
+---------------------------------------------------------------------------
+local chat={open=false,unread=0,last=nil,lines={}}
+local KINDS={
+    WHISPER={"whisper",{1,.5,1},"W"},WHISPER_INFORM={"whisper",{1,.5,1},"To"},
+    BN_WHISPER={"whisper",{.25,.78,.92},"W"},BN_WHISPER_INFORM={"whisper",{.25,.78,.92},"To"},
+    PARTY={"party",{.67,.67,1},"P"},PARTY_LEADER={"party",{.46,.78,1},"P"},
+    RAID={"raid",{1,.5,0},"R"},RAID_LEADER={"raid",{1,.28,.04},"R"},RAID_WARNING={"raid",{1,.28,0},"RW"},
+    INSTANCE_CHAT={"party",{1,.5,0},"I"},INSTANCE_CHAT_LEADER={"party",{1,.28,.04},"I"},
+    GUILD={"guild",{.25,1,.25},"G"},OFFICER={"guild",{.25,.75,.25},"O"},
+}
+local function chatSettings()
+    local s=settings()
+    s.chat=s.chat or {side="right",whisper=true,party=true,raid=true,guild=false}
+    return s.chat
+end
+local function short(name)
+    local ok,n=pcall(function() return Ambiguate and Ambiguate(name,"short") or name end)
+    return ok and n or name
+end
+local function addLine(event,msg,author)
+    local k=KINDS[event:gsub("^CHAT_MSG_","")]
+    if not k then return end
+    local cs=chatSettings()
+    if not cs[k[1]] then return end
+    local who=C.readable(author) and short(author) or "?"
+    local text=C.readable(msg) and msg or "(hidden by the game)"
+    local line={kind=k[1],color=k[2],tag=k[3],who=who,text=text,mine=event:find("INFORM") or (C.readable(author) and short(author)==UnitName("player"))}
+    chat.lines[#chat.lines+1]=line
+    if #chat.lines>60 then table.remove(chat.lines,1) end
+    if k[1]=="whisper" and not event:find("INFORM") then chat.last=who end
+    if not line.mine and not chat.open then chat.unread=chat.unread+1; chat.newest=k[1] end
+    if chat.smf then chat.add(line) end
+end
+do
+    local ev=CreateFrame("Frame")
+    for e in pairs(KINDS) do pcall(ev.RegisterEvent,ev,"CHAT_MSG_"..e) end
+    ev:SetScript("OnEvent",function(_,event,msg,author) pcall(addLine,event,msg,author) end)
+end
+local function openChat(prefix)
+    pcall(function()
+        if ChatFrame_OpenChat then ChatFrame_OpenChat(prefix) end
+    end)
+end
+local function buildChat(dock)
+    local f=CreateFrame("Frame",nil,dock)
+    f:SetFrameLevel(dock:GetFrameLevel()+14)
+    f:EnableMouse(true)
+    C.fill(f,.085,.11,.135)
+    local head=CreateFrame("Button",nil,f); head:SetPoint("TOPLEFT",4,-2); head:SetPoint("TOPRIGHT",-4,-2); head:SetHeight(16)
+    head.t=text(head,11,{.85,.71,.35}); head.t:SetPoint("LEFT"); head.t:SetText("Chat  (tap to hide)")
+    head:SetScript("OnClick",function() chat.open=false end)
+    local smf=CreateFrame("ScrollingMessageFrame",nil,f)
+    smf:SetPoint("TOPLEFT",4,-20); smf:SetPoint("BOTTOMRIGHT",-4,32)
+    smf:SetFontObject(GameFontHighlightSmall)
+    smf:SetJustifyH("LEFT"); smf:SetFading(false); smf:SetMaxLines(120)
+    if smf.SetInsertMode then pcall(smf.SetInsertMode,smf,"BOTTOM") end
+    smf:EnableMouseWheel(true)
+    smf:SetScript("OnMouseWheel",function(self,d) if d>0 then self:ScrollUp() else self:ScrollDown() end end)
+    -- (drag to scroll as well)
+    smf:EnableMouse(true)
+    smf:SetScript("OnMouseDown",function(self) local _,y=GetCursorPosition(); self.dragY=y end)
+    smf:SetScript("OnMouseUp",function(self) self.dragY=nil end)
+    smf:SetScript("OnUpdate",function(self)
+        if not self.dragY then return end
+        local _,y=GetCursorPosition()
+        local step=14*(self:GetEffectiveScale() or 1)
+        while y-self.dragY>step do self:ScrollDown(); self.dragY=self.dragY+step end
+        while self.dragY-y>step do self:ScrollUp(); self.dragY=self.dragY-step end
+    end)
+    chat.smf=smf
+    function chat.add(l)
+        local name=l.mine and ("|cff9aa6b0"..l.tag.." "..l.who..":|r ") or (l.tag.." |cffffffff"..l.who..":|r ")
+        pcall(smf.AddMessage,smf,name..l.text,l.color[1],l.color[2],l.color[3])
+    end
+    for _,l in ipairs(chat.lines) do chat.add(l) end
+    f.btns={}
+    for i,v in ipairs({{"Reply",function() if chat.last then openChat("/w "..chat.last.." ") end end},
+            {"Party",function() openChat("/p ") end},{"Raid",function() openChat("/ra ") end}}) do
+        local b=CreateFrame("Button",nil,f); b:SetHeight(26)
+        b.bg=C.fill(b,.105,.13,.16)
+        b.t=C.label(b,11,{.85,.88,.9}); b.t:SetPoint("CENTER"); b.t:SetText(v[1])
+        b:SetScript("OnClick",v[2])
+        f.btns[i]=b
+    end
+    -- the strip
+    local p=CreateFrame("Button",nil,dock)
+    p:SetFrameLevel(dock:GetFrameLevel()+13)
+    p.bg=C.fill(p,.3,.16,.3)
+    p.glow=p:CreateTexture(nil,"OVERLAY"); p.glow:SetAllPoints(); p.glow:SetColorTexture(1,.5,1,.55)
+    local ag=p.glow:CreateAnimationGroup(); ag:SetLooping("BOUNCE")
+    local al=ag:CreateAnimation("Alpha"); al:SetFromAlpha(.15); al:SetToAlpha(1); al:SetDuration(.6)
+    ag:Play()
+    p.n=C.label(p,13,{1,.95,1}); p.n:SetPoint("CENTER")
+    p:SetScript("OnClick",function() chat.open=true end)
+    chat.frame,chat.peek=f,p
+end
+local function chatTick(view)
+    local cs=chatSettings()
+    local side=cs.side
+    if side~="left" and side~="right" and side~="middle" then
+        if chat.frame then chat.frame:Hide(); chat.peek:Hide() end
+        return
+    end
+    if not chat.frame then buildChat(view.dock) end
+    local f,p=chat.frame,chat.peek
+    local shown=view.holder:IsShown()
+    if chat.open then chat.unread=0 end
+    f:SetShown(shown and chat.open)
+    p:SetShown(shown and not chat.open and chat.unread>0)
+    local d=view.dock
+    if chat.open then
+        f:ClearAllPoints()
+        local w=side=="middle" and 300 or 150
+        f:SetSize(w,H)
+        local slot=side=="middle" and SLOT.center or SLOT[side]
+        f:SetPoint("TOPLEFT",d,"TOPLEFT",slot.x,-1)
+        local bw=(w-8-8)/3
+        for i,b in ipairs(f.btns) do
+            b:ClearAllPoints(); b:SetWidth(bw); b:SetPoint("BOTTOMLEFT",4+(i-1)*(bw+4),4)
+        end
+        f.btns[1]:SetAlpha(chat.last and 1 or .4)
+        return
+    end
+    if not p:IsShown() then return end
+    p.n:SetText(chat.unread)
+    local c=({whisper={1,.5,1},party={.67,.67,1},raid={1,.5,0},guild={.25,1,.25}})[chat.newest or "whisper"]
+    p.glow:SetColorTexture(c[1],c[2],c[3],.6)
+    p:ClearAllPoints()
+    if side=="middle" then
+        -- (along the top of the middle)
+        p:SetSize(120,16); p:SetPoint("TOP",d,"TOPLEFT",SLOT.center.x+SLOT.center.w/2,-1)
+        return
+    end
+    -- (beside the rolls strip, when both are on: each takes half)
+    local rp=rolls.peek
+    local both=rp and rp:IsShown() and (settings().rolls or "right")==side
+    local h=both and H/2-1 or H
+    p:SetSize(18,h)
+    local x=side=="right" and SLOT.right.x-6 or SLOT.left.x+SLOT.left.w-12
+    p:SetPoint("TOPLEFT",d,"TOPLEFT",x,both and -(H/2+1) or -1)
+    if both then rp:SetHeight(H/2-1) end
+end
+function C.chatOpen(v) chat.open=v end
+
 function C.rollsShowing()
     local mode,side=rollsMode(C.db and assigned() or nil)
     return mode=="full" and side or nil
@@ -1070,7 +1220,10 @@ function C.cardsTick(view)
             if on then pcall(def.update,o) end
         end
     end
+    -- (the rolls strip back to full height; the chat strip halves it again)
+    if rolls.peek then rolls.peek:SetHeight(H) end
     pcall(rollsTick,view)
+    pcall(chatTick,view)
     -- cards not in a slot any more
     for id,o in pairs(built) do
         if not inUse[id] then
