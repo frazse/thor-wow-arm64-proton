@@ -27,6 +27,7 @@ local ROWS={
     {label="Right",choices=CARDS,get=function() return cardsDb().right or "none" end,set=function(v) cardsDb().right=v end},
     {label="Right in a group",choices=GROUPCARDS,get=function() return cardsDb().rightGroup or "same" end,set=function(v) cardsDb().rightGroup=v~="same" and v or nil end},
     {label="Middle",choices=MIDDLE,get=function() return cardsDb().center or "none" end,set=function(v) cardsDb().center=v end},
+    {label="Loot rolls",choices={{"right","Right"},{"left","Left"},{"off","Off"}},get=function() return cardsDb().rolls or "right" end,set=function(v) cardsDb().rolls=v end},
     {head="Hide on the main screen"},
     {label="Hide",toggles=HIDES,get=function(k) return C.db.hideGame and C.db.hideGame[k]~=false end,
         set=function(k) C.db.hideGame=C.db.hideGame or {}; C.db.hideGame[k]=not (C.db.hideGame[k]~=false); if C.hideGameFrames then C.hideGameFrames() end end},

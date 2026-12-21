@@ -902,11 +902,150 @@ local function assigned()
     if right and right~="none" and CARDS[right] and not CARDS[right].center and right~=left then out.right=right end
     return out
 end
+---------------------------------------------------------------------------
+-- Rolls card: group loot rolls on one side (Settings: right by default).
+-- Out of combat it takes that side while a roll is open; in combat the card
+-- already there stays and the Rolls card peeks out beside it (a glowing
+-- strip with the count) - tap it to open the rolls over that card.
+---------------------------------------------------------------------------
+local rolls={expanded=false}
+local function rollsSide()
+    local s=settings()
+    local side=s.rolls or "right"
+    if side~="left" and side~="right" then return nil end
+    -- (a middle card holds the whole panel: rolls go over it on that side)
+    return side
+end
+-- "full", "peek" or nil
+local function rollsMode(a)
+    local side=rollsSide()
+    if not side or not C.lootRolls then return nil end
+    local list=C.lootRolls()
+    rolls.list=list
+    if #list==0 then rolls.expanded=false return nil end
+    local open=false
+    for _,r in ipairs(list) do if r.open then open=true end end
+    local id=a and (a[side] or a.center)
+    local busy=id and CARDS[id] and CARDS[id].active()
+    if not combat() or rolls.expanded or not busy then return "full",side end
+    if not open then return nil end
+    return "peek",side
+end
+local function buildRolls(dock)
+    local f=CreateFrame("Frame",nil,dock)
+    f:SetSize(150,H)
+    f:SetFrameLevel(dock:GetFrameLevel()+12)
+    f:EnableMouse(true)
+    C.fill(f,.085,.11,.135)
+    local head=CreateFrame("Button",nil,f); head:SetPoint("TOPLEFT",4,-2); head:SetSize(142,16)
+    head.t=text(head,11,{.85,.71,.35}); head.t:SetPoint("LEFT")
+    head.n=text(head,11,{.62,.69,.75}); head.n:SetPoint("RIGHT")
+    head:SetScript("OnClick",function() if combat() then rolls.expanded=false end end)
+    f.head=head
+    f.rows={}
+    for i=1,3 do
+        local r=CreateFrame("Frame",nil,f); r:SetSize(142,40); r:SetPoint("TOPLEFT",4,-20-(i-1)*42)
+        r.iconBtn=CreateFrame("Button",nil,r); r.iconBtn:SetSize(32,32); r.iconBtn:SetPoint("TOPLEFT",0,0)
+        r.border=C.fill(r.iconBtn,1,1,1)
+        r.icon=r.iconBtn:CreateTexture(nil,"ARTWORK"); r.icon:SetPoint("TOPLEFT",1,-1); r.icon:SetPoint("BOTTOMRIGHT",-1,1)
+        r.icon:SetTexCoord(.08,.92,.08,.92)
+        r.iconBtn:SetScript("OnClick",function() if r.id and C.openRollDetail then C.openRollDetail(r.id) end end)
+        r.btn={}
+        local x=35
+        for _,v in ipairs({{1,"Need",{.16,.29,.18},{.75,.87,.59}},{2,"Greed",{.29,.26,.13},{.98,.78,.46}},{0,"Pass",{.27,.13,.12},{.97,.76,.76}}}) do
+            local b=CreateFrame("Button",nil,r); b:SetSize(34,32); b:SetPoint("TOPLEFT",x,0); x=x+36
+            b.bg=C.fill(b,v[3][1],v[3][2],v[3][3])
+            b.t=C.label(b,10,v[4]); b.t:SetPoint("CENTER"); b.t:SetText(v[2])
+            b:SetScript("OnClick",function() if r.id and C.lootRoll then C.lootRoll(r.id,v[1]) end end)
+            r.btn[v[1]]=b
+        end
+        r.res=text(r,11,{.85,.88,.9}); r.res:SetPoint("TOPLEFT",37,-2); r.res:SetWidth(105)
+        r.res2=text(r,10,{.55,.62,.68}); r.res2:SetPoint("TOPLEFT",37,-17); r.res2:SetWidth(105)
+        r.timer=r:CreateTexture(nil,"ARTWORK"); r.timer:SetColorTexture(.78,.64,.35,1)
+        r.timer:SetPoint("TOPLEFT",0,-35); r.timer:SetHeight(2)
+        f.rows[i]=r
+    end
+    f.more=text(f,10,{.55,.62,.68}); f.more:SetPoint("BOTTOMRIGHT",-5,3)
+    -- the peek: a strip with a pulsing glow and the count
+    local p=CreateFrame("Button",nil,dock)
+    p:SetSize(18,H); p:SetFrameLevel(dock:GetFrameLevel()+12)
+    p.bg=C.fill(p,.36,.28,.1)
+    p.glow=p:CreateTexture(nil,"OVERLAY"); p.glow:SetAllPoints(); p.glow:SetColorTexture(.95,.78,.35,.55)
+    local ag=p.glow:CreateAnimationGroup(); ag:SetLooping("BOUNCE")
+    local al=ag:CreateAnimation("Alpha"); al:SetFromAlpha(.15); al:SetToAlpha(1); al:SetDuration(.6)
+    ag:Play(); p.anim=ag
+    p.n=C.label(p,13,{1,.95,.8}); p.n:SetPoint("CENTER")
+    p:SetScript("OnClick",function() rolls.expanded=true end)
+    rolls.frame,rolls.peek=f,p
+end
+local function rollsTick(view)
+    local a=assigned()
+    local mode,side=rollsMode(a)
+    if mode and not rolls.frame then buildRolls(view.dock) end
+    if not rolls.frame then return end
+    local f,p=rolls.frame,rolls.peek
+    local shown=view.holder:IsShown()
+    f:SetShown(shown and mode=="full")
+    p:SetShown(shown and mode=="peek")
+    if not mode then return end
+    local slot=SLOT[side]
+    if mode=="peek" then
+        -- (on the card's inner edge, about a tenth of it)
+        p:ClearAllPoints()
+        if side=="right" then p:SetPoint("TOPLEFT",view.dock,"TOPLEFT",slot.x-6,-1)
+        else p:SetPoint("TOPLEFT",view.dock,"TOPLEFT",slot.x+slot.w-12,-1) end
+        local n=0 for _,r in ipairs(rolls.list) do if r.open then n=n+1 end end
+        p.n:SetText(n)
+        return
+    end
+    f:ClearAllPoints(); f:SetPoint("TOPLEFT",view.dock,"TOPLEFT",slot.x,-1)
+    local list=rolls.list
+    local open=0 for _,r in ipairs(list) do if r.open then open=open+1 end end
+    f.head.t:SetText(combat() and rolls.expanded and "Rolls  (tap to hide)" or "Rolls")
+    f.head.n:SetText(open>0 and open or "")
+    for i,row in ipairs(f.rows) do
+        local e=list[i]
+        if e then
+            local r=e.roll
+            row.id=r.id
+            row.icon:SetTexture(e.icon)
+            local q=C.lootQuality and C.lootQuality(e.quality) or {1,1,1}
+            row.border:SetColorTexture(q[1],q[2],q[3],1)
+            for k,b in pairs(row.btn) do
+                local want=e.open and (k~=1 or e.canNeed) and (k~=2 or e.canGreed~=false)
+                b:SetShown(want and true or false)
+            end
+            -- (no Need: Greed takes its place)
+            if e.open and not e.canNeed then row.btn[2]:SetPoint("TOPLEFT",35,0); row.btn[2]:SetWidth(70); row.btn[0]:SetPoint("TOPLEFT",107,0)
+            else row.btn[2]:SetPoint("TOPLEFT",71,0); row.btn[2]:SetWidth(34); row.btn[0]:SetPoint("TOPLEFT",107,0) end
+            if e.open then row.res:SetText(""); row.res2:SetText("")
+            else
+                row.res:SetText((r.chose or "?")..(r.myRoll and (" roll "..r.myRoll) or ""))
+                row.res2:SetText(r.winner and ((r.winner=="You" and "You won") or (r.winner=="nobody" and "Everyone passed") or ("Won by "..r.winner)) or "Waiting for others")
+            end
+            row.timer:SetShown(e.open)
+            row.timer:SetWidth(math.max(1,142*e.left))
+            row:Show()
+        else row.id=nil; row:Hide() end
+    end
+    f.more:SetText(#list>3 and ("+"..(#list-3).." more") or "")
+end
+function C.rollsShowing()
+    local mode,side=rollsMode(C.db and assigned() or nil)
+    return mode=="full" and side or nil
+end
+
 -- where the crosses go: (D-pad centre, face buttons centre)
 function C.cardCrosses()
     if not C.db then return 150,426 end
     local a=assigned()
+    local rs=C.rollsShowing and C.rollsShowing()
     local function on(id) return id and CARDS[id] and CARDS[id].active() end
+    if rs and not a.center then
+        local l=on(a.left) or rs=="left"
+        local r=on(a.right) or rs=="right"
+        return l and 222 or 150,r and 354 or 426
+    end
     if a.center then
         if on(a.center) then return 66,510 end
         return 150,426
@@ -931,6 +1070,7 @@ function C.cardsTick(view)
             if on then pcall(def.update,o) end
         end
     end
+    pcall(rollsTick,view)
     -- cards not in a slot any more
     for id,o in pairs(built) do
         if not inUse[id] then

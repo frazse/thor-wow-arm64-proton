@@ -248,6 +248,7 @@ opener("talk",{"GOSSIP_SHOW","QUEST_GREETING","QUEST_DETAIL","QUEST_PROGRESS","Q
 -- Loot and rolls
 ---------------------------------------------------------------------------
 local loot={rolls={},open=false}
+local leaveDetail
 local LROWS=6
 function loot:build(frame)
     self.heading=C.label(frame,14,{.85,.71,.35}); self.heading:SetPoint("TOPLEFT",2,0)
@@ -297,8 +298,7 @@ function loot:build(frame)
     self.dBtn={}
     for j,v in ipairs({{1,"Need",{.16,.36,.2}},{2,"Greed",{.3,.27,.12}},{0,"Pass",{.25,.12,.12}}}) do
         local b,bg,l=C.button(d,v[2],190,40,function()
-            local roll=self.rolls[self.detail]
-            if roll then call(RollOnLoot,roll.id,v[1]); roll.chose=v[2] end
+            if self.detail then C.lootRoll(self.detail,v[1]) end
             self.detail=nil; C.refresh()
         end)
         b:SetPoint("TOPRIGHT",-8,-8-(j-1)*46)
@@ -306,7 +306,7 @@ function loot:build(frame)
         l:SetFont(STANDARD_TEXT_FONT,14,"")
         self.dBtn[v[1]]=b
     end
-    local bk=C.button(d,"< Back to the list",190,34,function() self.detail=nil; C.refresh() end)
+    local bk=C.button(d,"< Back",190,34,function() self.detail=nil; leaveDetail(); C.refresh() end)
     bk:SetPoint("BOTTOMRIGHT",-8,8)
     self.dFrame=d
     d:Hide()
@@ -434,22 +434,127 @@ tick:SetScript("OnUpdate",function(self,dt)
     self.t=0
     if next(loot.rolls) and C.currentPage and C.currentPage()=="loot" and C.refresh then C.refresh() end
 end)
-opener("loot",{"LOOT_OPENED","START_LOOT_ROLL"},{"LOOT_CLOSED","CANCEL_LOOT_ROLL","LOOT_ROLLS_COMPLETE"},
-    function(event,id,ms)
-        if event=="LOOT_OPENED" then loot.open=true
-        else
-            local len=(num(ms) or 60000)/1000
-            loot.rolls[id]={id=id,ends=GetTime()+len,len=len}
-        end
-    end,
-    function(event,id)
-        if event=="LOOT_CLOSED" then loot.open=false
-        elseif event=="CANCEL_LOOT_ROLL" and id then loot.rolls[id]=nil end
-        -- (stay while there's still a roll or the loot window)
-        local any=false
-        for rid,roll in pairs(loot.rolls) do if not roll.chose then any=true end end
-        return loot.open or any
+-- the loot window opens the page; rolls go to the Rolls card instead
+opener("loot",{"LOOT_OPENED"},{"LOOT_CLOSED"},
+    function() loot.open=true end,
+    function()
+        loot.open=false
+        -- (stay while a roll's details are open)
+        return loot.detail~=nil and loot.rolls[loot.detail]~=nil
     end)
+-- the full details of one roll on the Loot page (from the card's icon)
+function C.openRollDetail(id)
+    if not loot.rolls[id] then return end
+    loot.detail=id
+    local cur=C.currentPage and C.currentPage()
+    if cur~="loot" and not back.loot then back.loot=cur end
+    if C.selectPage then C.selectPage("loot",true) end
+end
+function leaveDetail()
+    if C.currentPage and C.currentPage()=="loot" and not loot.open and back.loot and C.selectPage then
+        C.selectPage(back.loot,true); back.loot=nil
+    end
+end
+
+---------------------------------------------------------------------------
+-- Rolls: kept here, shown by the Rolls card (Cards.lua). Results come from
+-- the game's loot messages ("Need Roll - 84 for [item] by You", "X won:
+-- [item]"), matched with the game's own wording.
+---------------------------------------------------------------------------
+local function pattern(fmt)
+    if type(fmt)~="string" then return nil end
+    local out=fmt:gsub("%%%d?%$?s","\1"):gsub("%%%d?%$?d","\2")
+    out=out:gsub("[%(%)%.%+%-%*%?%[%]%^%$%%]","%%%0")
+    out=out:gsub("\1","(.+)"):gsub("\2","(%%d+)")
+    return "^"..out.."$"
+end
+local function pat(name,english)
+    local p=pattern(_G[name])
+    return p or english
+end
+local P
+local function patterns()
+    if P then return P end
+    P={
+        need=pat("LOOT_ROLL_ROLLED_NEED","^Need Roll %- (%d+) for (.+) by (.+)$"),
+        greed=pat("LOOT_ROLL_ROLLED_GREED","^Greed Roll %- (%d+) for (.+) by (.+)$"),
+        de=pat("LOOT_ROLL_ROLLED_DE","^Disenchant Roll %- (%d+) for (.+) by (.+)$"),
+        youWon=pat("LOOT_ROLL_YOU_WON","^You won: (.+)$"),
+        won=pat("LOOT_ROLL_WON","^(.+) won: (.+)$"),
+        allPassed=pat("LOOT_ROLL_ALL_PASSED","^Everyone passed on: (.+)$"),
+    }
+    return P
+end
+local function itemName(link) return link and txt(link):match("%[(.-)%]") end
+local function rollFor(itemText)
+    local n=itemName(itemText) or itemText
+    local best
+    for _,r in pairs(loot.rolls) do
+        if r.name==n and (not best or (best.result and not r.result)) then best=r end
+    end
+    return best
+end
+local me=UnitName("player")
+local rev=CreateFrame("Frame")
+for _,e in ipairs({"START_LOOT_ROLL","CANCEL_LOOT_ROLL","CHAT_MSG_LOOT","PLAYER_LOGIN"}) do pcall(rev.RegisterEvent,rev,e) end
+rev:SetScript("OnEvent",function(_,event,a1,a2)
+    if event=="PLAYER_LOGIN" then me=UnitName("player") return end
+    if event=="START_LOOT_ROLL" then
+        local len=(num(a2) or 60000)/1000
+        local link=call(GetLootRollItemLink,a1)
+        local _,name=call(GetLootRollItemInfo,a1)
+        loot.rolls[a1]={id=a1,ends=GetTime()+len,len=len,link=link,name=txt(name) ~="" and txt(name) or itemName(link)}
+    elseif event=="CANCEL_LOOT_ROLL" then
+        local r=loot.rolls[a1]
+        -- (the roll is over: kept a few seconds if there's a result to show)
+        if r and (r.chose=="Pass" or not r.chose) then loot.rolls[a1]=nil
+        elseif r then r.over=GetTime() end
+        if loot.detail==a1 then loot.detail=nil; leaveDetail() end
+    elseif event=="CHAT_MSG_LOOT" then
+        local msg=txt(a1)
+        local p=patterns()
+        for kind,label in pairs({need="Need",greed="Greed",de="Disenchant"}) do
+            local n,item,who=msg:match(p[kind])
+            if n then
+                local r=rollFor(item)
+                if r and (who==me or who==YOU or who=="You") then r.myRoll=tonumber(n); r.chose=r.chose or label end
+                return
+            end
+        end
+        local item=msg:match(p.youWon)
+        if item then local r=rollFor(item); if r then r.winner="You"; r.over=r.over or GetTime() end return end
+        local who
+        who,item=msg:match(p.won)
+        if who and item then local r=rollFor(item); if r then r.winner=who; r.over=r.over or GetTime() end return end
+        item=msg:match(p.allPassed)
+        if item then local r=rollFor(item); if r then r.winner="nobody"; r.over=r.over or GetTime() end end
+    end
+end)
+-- the rolls to show, oldest first: { roll, icon, quality, canNeed, canGreed, left (0-1) }
+function C.lootRolls()
+    local now,out=GetTime(),{}
+    for id,r in pairs(loot.rolls) do
+        -- (results stay 8 s; a roll nobody reports on goes 10 s after its time)
+        if (r.over and now-r.over>8) or now>r.ends+10 then loot.rolls[id]=nil
+        else
+            local icon,name,_,quality,_,canNeed,canGreed=call(GetLootRollItemInfo,id)
+            out[#out+1]={roll=r,icon=icon or r.icon,quality=num(quality) or r.quality,canNeed=canNeed,canGreed=canGreed,
+                left=math.max(0,(r.ends-now)/r.len),open=not r.chose and now<r.ends}
+            r.icon=r.icon or icon; r.quality=r.quality or num(quality)
+        end
+    end
+    table.sort(out,function(a,b) return a.roll.ends<b.roll.ends end)
+    return out
+end
+function C.lootRoll(id,choice)
+    local r=loot.rolls[id]
+    if not r then return end
+    call(RollOnLoot,id,choice)
+    if choice==0 then loot.rolls[id]=nil
+    else r.chose=choice==1 and "Need" or (choice==2 and "Greed" or "Disenchant") end
+    if loot.detail==id then loot.detail=nil; leaveDetail() end
+end
+C.lootQuality=qcolor
 
 ---------------------------------------------------------------------------
 -- Flights
