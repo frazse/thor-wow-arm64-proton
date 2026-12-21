@@ -278,9 +278,38 @@ function loot:build(frame)
             r.btn[v[1]]=b
         end
         local index=i
-        r:SetScript("OnClick",function() local e=self.entries and self.entries[index]; if e and e.slot then call(LootSlot,e.slot) end; C.refresh() end)
+        r:SetScript("OnClick",function()
+            local e=self.entries and self.entries[index]
+            if e and e.slot then call(LootSlot,e.slot)
+            elseif e and e.roll then self.detail=e.roll.id end
+            C.refresh()
+        end)
         self.rows[i]=r
     end
+    -- a roll's full tooltip: stats, type, binding
+    local d=CreateFrame("Frame",nil,frame)
+    d:SetPoint("TOPLEFT",0,-22); d:SetPoint("BOTTOMRIGHT",0,20)
+    C.fill(d,.07,.1,.125)
+    self.dIcon=d:CreateTexture(nil,"ARTWORK"); self.dIcon:SetSize(40,40); self.dIcon:SetPoint("TOPLEFT",8,-8)
+    self.dIcon:SetTexCoord(.08,.92,.08,.92)
+    self.dUp=C.label(d,13,{.6,.87,.61}); self.dUp:SetPoint("TOPLEFT",56,-12); self.dUp:SetWidth(300); self.dUp:SetJustifyH("LEFT")
+    self.dText=textBox(d,350,250); self.dText.frame:SetPoint("TOPLEFT",8,-54)
+    self.dBtn={}
+    for j,v in ipairs({{1,"Need",{.16,.36,.2}},{2,"Greed",{.3,.27,.12}},{0,"Pass",{.25,.12,.12}}}) do
+        local b,bg,l=C.button(d,v[2],190,40,function()
+            local roll=self.rolls[self.detail]
+            if roll then call(RollOnLoot,roll.id,v[1]); roll.chose=v[2] end
+            self.detail=nil; C.refresh()
+        end)
+        b:SetPoint("TOPRIGHT",-8,-8-(j-1)*46)
+        bg:SetColorTexture(v[3][1],v[3][2],v[3][3],1)
+        l:SetFont(STANDARD_TEXT_FONT,14,"")
+        self.dBtn[v[1]]=b
+    end
+    local bk=C.button(d,"< Back to the list",190,34,function() self.detail=nil; C.refresh() end)
+    bk:SetPoint("BOTTOMRIGHT",-8,8)
+    self.dFrame=d
+    d:Hide()
     self.all=C.button(frame,"Loot all",120,34,function()
         for i=1,(num(call(GetNumLootItems)) or 0) do call(LootSlot,i) end
         C.refresh()
@@ -288,7 +317,67 @@ function loot:build(frame)
     self.all:SetPoint("BOTTOMRIGHT",0,22)
     self.status=C.label(frame,12,{.75,.8,.84}); self.status:SetPoint("BOTTOMLEFT",2,2); self.status:SetWidth(560); self.status:SetJustifyH("LEFT")
 end
+local tip
+local function tooltipLines(setup)
+    if not tip then
+        tip=CreateFrame("GameTooltip","ThorCompanionLootTip",UIParent,"GameTooltipTemplate")
+    end
+    tip:SetOwner(UIParent,"ANCHOR_NONE")
+    tip:ClearLines()
+    if not pcall(setup,tip) then return "" end
+    local out={}
+    for i=2,tip:NumLines() do
+        local l=_G["ThorCompanionLootTipTextLeft"..i]
+        local r=_G["ThorCompanionLootTipTextRight"..i]
+        local lt=l and txt(l:GetText()) or ""
+        local rt=r and r:IsShown() and txt(r:GetText()) or ""
+        if lt~="" or rt~="" then
+            local cr,cg,cb=1,1,1
+            if l then cr,cg,cb=l:GetTextColor() end
+            local hex=string.format("|cff%02x%02x%02x",math.floor((C.number(cr) or 1)*255),math.floor((C.number(cg) or 1)*255),math.floor((C.number(cb) or 1)*255))
+            out[#out+1]=hex..lt..(rt~="" and ("    "..rt) or "").."|r"
+        end
+    end
+    tip:Hide()
+    return table.concat(out,"\n")
+end
+-- "Mail · Chest  ·  Upgrade" for a link
+local function itemLine(link)
+    if not link then return "" end
+    local parts={}
+    local _,_,sub,loc=call(C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant,link)
+    if sub and txt(sub)~="" then parts[#parts+1]=txt(sub) end
+    if loc and loc~="" and _G[loc] then parts[#parts+1]=txt(_G[loc]) end
+    if C.gearScore then
+        local up=C.gearScore(link,true)
+        if up then parts[#parts+1]="|cff70d070Upgrade|r" end
+    end
+    return table.concat(parts," · ")
+end
 function loot:refresh()
+    -- a roll's details, while it's still open
+    local det=self.detail and self.rolls[self.detail]
+    if det and not det.chose then
+        self.dFrame:Show()
+        local id=det.id
+        local icon,name,_,quality,_,canNeed,canGreed=call(GetLootRollItemInfo,id)
+        local link=call(GetLootRollItemLink,id)
+        local c=qcolor(quality)
+        self.dIcon:SetTexture(icon)
+        local up=C.gearScore and link and C.gearScore(link,true)
+        self.dUp:SetText(up and "Upgrade for your spec" or (up==false and "|cffa0a0a0Not an upgrade|r" or ""))
+        local body=string.format("|cff%02x%02x%02x%s|r\n",c[1]*255,c[2]*255,c[3]*255,txt(name,"?"))..tooltipLines(function(t) t:SetLootRollItem(id) end)
+        if body~=self.lastDet then self.dText.set(body); self.lastDet=body end
+        self.dBtn[1]:SetShown(canNeed and true or false)
+        self.dBtn[2]:SetShown(canGreed~=false)
+        self.heading:SetText(math.ceil(det.ends-GetTime()).."s left to roll")
+        self.status:SetText("")
+        for _,r in ipairs(self.rows) do r:Hide() end
+        self.all:Hide()
+        return
+    end
+    self.detail=nil; self.lastDet=nil
+    self.dFrame:Hide()
     local e={}
     local now=GetTime()
     for id,roll in pairs(self.rolls) do
@@ -296,8 +385,9 @@ function loot:refresh()
         else
             local icon,name,count,quality,bop,canNeed,canGreed=call(GetLootRollItemInfo,id)
             if name then
+                local what=itemLine(call(GetLootRollItemLink,id))
                 e[#e+1]={roll=roll,icon=icon,name=txt(name),count=num(count),quality=num(quality),
-                    sub=roll.chose and ("You chose "..roll.chose) or ((bop and "Binds when picked up · " or "")..math.ceil(roll.ends-now).."s left"),
+                    sub=roll.chose and ("You chose "..roll.chose) or ((what~="" and (what.."  ·  ") or "")..(bop and "BoP · " or "")..math.ceil(roll.ends-now).."s · tap for stats"),
                     canNeed=canNeed,canGreed=canGreed,left=(roll.ends-now)/roll.len}
             end
         end
@@ -307,7 +397,9 @@ function loot:refresh()
         for i=1,(num(call(GetNumLootItems)) or 0) do
             local icon,name,count,_,quality,locked=call(GetLootSlotInfo,i)
             if name or icon then
-                e[#e+1]={slot=i,icon=icon,name=txt(name,"Coins"),count=num(count),quality=num(quality),sub=locked and "Can't loot" or "Tap to loot"}
+                local what=itemLine(call(GetLootSlotLink,i))
+                e[#e+1]={slot=i,icon=icon,name=txt(name,"Coins"),count=num(count),quality=num(quality),
+                    sub=(what~="" and (what.."  ·  ") or "")..(locked and "Can't loot" or "Tap to loot")}
             end
         end
     end
