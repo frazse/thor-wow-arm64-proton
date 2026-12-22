@@ -195,12 +195,17 @@ local function friendlyTarget()
     end)
     return ok and v==true
 end
+-- The tracking "buffs" (Find Herbs...) left out: on yourself they're
+-- always there and say nothing.
+local TRACKING={}
+for _,id in ipairs({2383,2580,2481,1494,5225,19878,19879,19880,19882,19883,19884,19885,5500,5502,43308}) do TRACKING[id]=true end
 -- your buffs on a friendly target, with their time (numbers shown)
 local function targetBuffs(o,w)
     local c=auraContainer(o.frame)
     if not c then return end
     local n=#o.auras
     local ok=pcall(c.AddAuraGroup,c,"tcTargetBuffs","HELPFUL|PLAYER",{maxFrameCount=n,sortMethod=sortMethod("Expiration"),
+        candidateFilters={excludeSpellIDs=TRACKING},
         layout={elementSpacing=4,groupSpacing=4,elementWidth=28,elementHeight=28,layoutIndex=1},
         initializeFrame=function(slot)
             -- (the layout's element size doesn't reach the slot: 0 wide)
