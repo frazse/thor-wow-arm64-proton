@@ -216,9 +216,18 @@ local function targetBuffs(o,w)
         end})
     if not ok then pcall(c.Hide,c) return end
     c:ClearAllPoints(); c:SetPoint("TOPLEFT",o.frame,"TOPLEFT",6,-68)
+    pcall(c.SetSize,c,w-12,28)
+    pcall(c.SetFrameLevel,c,o.frame:GetFrameLevel()+5)
     pcall(c.SetUnit,c,"target")
     c:SetAlpha(0); c:Show()
     o.buffs=c
+    C.targetBuffContainer=c
+end
+-- (the same unit token again may be taken as no change: off, then target)
+local function retarget(c)
+    if not c then return end
+    pcall(c.SetUnit,c,nil)
+    pcall(c.SetUnit,c,"target")
 end
 -- Your debuffs on the target. The "HARMFUL|PLAYER" filter first; if it
 -- finds nothing, every debuff checked for its caster; the old UnitAura
@@ -414,6 +423,17 @@ function C.targetAurasLog()
     byInstance(8,say)
     local n=#C.targetDebuffs(8)
     say("card would show "..n.." (mirrored from the game's target frame: "..#gameTargetDebuffs(8)..")")
+    local bc=C.targetBuffContainer
+    if bc then
+        local shown,total=0,0
+        for _,ch in ipairs({bc:GetChildren()}) do total=total+1; if ch:IsShown() then shown=shown+1 end end
+        local okU,u=pcall(function() return bc.GetUnit and bc:GetUnit() end)
+        say("buff container: shown="..tostring(bc:IsShown()).." alpha="..tostring(bc:GetAlpha()).." unit="..tostring(okU and u)
+            .." children="..total.." shown="..shown.." size="..tostring(bc:GetWidth()).."x"..tostring(bc:GetHeight()))
+        local mt={}
+        for k,v in pairs(getmetatable(bc) and getmetatable(bc).__index or {}) do if type(v)=="function" and (k:find("Aura") or k:find("Unit") or k:find("Group")) then mt[#mt+1]=k end end
+        table.sort(mt); say("container methods: "..table.concat(mt,","))
+    else say("buff container: none (made at build: AddAuraGroup failed or no AuraContainer)") end
     local tf=_G.TargetFrame
     say("TargetFrame="..tostring(tf~=nil).." visible="..tostring(tf and tf:IsVisible()).." pools="..tostring(tf and tf.auraPools~=nil))
     local keys={}
@@ -457,7 +477,7 @@ register("target",{title="Target",
         -- (a new target: the container told again, in case it keeps the old one)
         local ev=CreateFrame("Frame",nil,f)
         ev:RegisterEvent("PLAYER_TARGET_CHANGED")
-        ev:SetScript("OnEvent",function() if o.buffs then pcall(o.buffs.SetUnit,o.buffs,"target") end end)
+        ev:SetScript("OnEvent",function() retarget(o.buffs) end)
         return o
     end,
     update=function(o)
@@ -469,7 +489,12 @@ register("target",{title="Target",
         unitBar(o.hp,UnitHealth("target"),UnitHealthMax("target"))
         local friend=friendlyTarget()
         if friend then o.hp:SetStatusBarColor(.25,.75,.3,1) else o.hp:SetStatusBarColor(.75,.27,.22,1) end
-        if o.buffs then o.buffs:SetAlpha(friend and 1 or 0) end
+        if o.buffs then
+            o.buffs:SetAlpha(friend and 1 or 0)
+            -- (a friend newly shown: the container told once more)
+            if friend and not o.wasFriend then retarget(o.buffs) end
+        end
+        o.wasFriend=friend
         -- its cast (or channel)
         local name,_,_,start,finish=UnitCastingInfo("target")
         if not name then name,_,_,start,finish=UnitChannelInfo("target") end

@@ -430,8 +430,53 @@ function talents:undo()
     self.trait=nil
     C.refresh()
 end
--- the talent's description: read from a hidden tooltip
+-- A trait talent's text at one rank, as the game's tooltip has it (its
+-- numbers for that rank): the tooltip data for the entry, else our hidden
+-- tooltip filled the same way. nil: the client can't say.
+function talents:rankText(entry,rank)
+    local lines
+    local TI=rawget(_G,"C_TooltipInfo")
+    if TI and TI.GetTraitEntry then
+        local data=call(TI.GetTraitEntry,entry,rank)
+        if type(data)=="table" and type(data.lines)=="table" then
+            lines={}
+            for i,l in ipairs(data.lines) do
+                local s=type(l)=="table" and txt(l.leftText) or ""
+                if i>1 and s~="" then lines[#lines+1]=s end
+            end
+        end
+    end
+    if (not lines or #lines==0) and self.tip.AppendInfo then
+        local tip=self.tip
+        tip:SetOwner(UIParent,"ANCHOR_NONE"); tip:ClearLines()
+        if pcall(tip.AppendInfo,tip,"GetTraitEntry",entry,rank) and tip:NumLines()>0 then
+            lines={}
+            for i=2,tip:NumLines() do
+                local fs=_G["ThorCompanionTalentTipTextLeft"..i]
+                local s=fs and txt(fs:GetText()) or ""
+                if s~="" then lines[#lines+1]=s end
+            end
+        end
+        tip:Hide()
+    end
+    if not lines or #lines==0 then return nil end
+    -- (no "Rank 3/5" line: the rank is shown above)
+    local out={}
+    for _,s in ipairs(lines) do if not s:match("^Rank %d+ */ *%d+$") then out[#out+1]=s end end
+    return table.concat(out,"\n")
+end
+-- the talent's description: this rank's, and the next rank's
 function talents:describe(t)
+    if t.entry then
+        local now=t.rank>0 and self:rankText(t.entry,t.rank)
+        local nxt=t.rank<t.max and self:rankText(t.entry,t.rank+1)
+        if now or nxt then
+            local parts={}
+            if now then parts[#parts+1]=now end
+            if nxt then parts[#parts+1]=(now and "|cffd9b55aNext rank:|r\n" or "")..nxt end
+            return table.concat(parts,"\n\n")
+        end
+    end
     if t.spell then
         local d=C_Spell and C_Spell.GetSpellDescription and txt(call(C_Spell.GetSpellDescription,t.spell))
         if d and d~="" then return d end
