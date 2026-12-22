@@ -24,7 +24,8 @@ local MACROICON={
     {"InputFunctionBindingButton","Interface/Icons/INV_Misc_GroupNeedMore"},
 }
 local QUESTION="Interface/Icons/INV_Misc_QuestionMark"
-local function number(v) return C.number and C.number(v) or (type(v)=="number" and v or nil) end
+-- (nil for a secret value: C.number checks; never the value itself)
+local function number(v) return C.number(v) end
 
 local function slot(parent,size,label)
     local f=CreateFrame("Frame",nil,parent)
@@ -572,11 +573,18 @@ local function fill(s,a,combo,key,layer)
             if c then s.name:SetTextColor(c.r,c.g,c.b) end
             local dead=UnitIsDeadOrGhost(unit)
             s.icon:SetDesaturated(dead and true or false)
-            local hp,max=number(UnitHealth(unit)),number(UnitHealthMax(unit))
+            local rawHp,rawMax=UnitHealth(unit),UnitHealthMax(unit)
+            local hp,max=number(rawHp),number(rawMax)
             if hp and max and max>0 then
                 s.hp:SetMinMaxValues(0,max); s.hp:SetValue(hp)
                 if c then s.hp:SetStatusBarColor(c.r,c.g,c.b) end
                 s.hp:Show()
+            elseif not (hp and max) then
+                -- secret in combat: unreadable here, but the bar takes them as they are
+                if pcall(s.hp.SetMinMaxValues,s.hp,0,rawMax) and pcall(s.hp.SetValue,s.hp,rawHp) then
+                    if c then s.hp:SetStatusBarColor(c.r,c.g,c.b) end
+                    s.hp:Show()
+                end
             end
         else
             s.icon:SetTexture(nil); s.icon:SetColorTexture(.12,.14,.17,1)
