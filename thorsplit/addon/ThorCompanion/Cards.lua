@@ -12,6 +12,19 @@ C.registerCard=register
 
 local SLOT={left={x=4,w=150},right={x=422,w=150},center={x=138,w=300}}
 local H=148
+-- where a side's strip goes: on the card's inner edge while the crosses
+-- have stepped aside for a card there, else at the dock's outer edge (a
+-- strip left where the card was would sit over the face buttons)
+local function stripX(side)
+    local dcx,fcx=150,426
+    if C.cardCrosses then dcx,fcx=C.cardCrosses() end
+    if side=="right" then
+        if fcx<426 then return SLOT.right.x-6 end
+        return SLOT.right.x+SLOT.right.w-18
+    end
+    if dcx>150 then return SLOT.left.x+SLOT.left.w-12 end
+    return SLOT.left.x
+end
 local function combat() return InCombatLockdown and InCombatLockdown() end
 local function settings()
     C.db.cards=C.db.cards or {left="pet",right="target",center="none"}
@@ -992,8 +1005,7 @@ local function rollsTick(view)
     if mode=="peek" then
         -- (on the card's inner edge, about a tenth of it)
         p:ClearAllPoints()
-        if side=="right" then p:SetPoint("TOPLEFT",view.dock,"TOPLEFT",slot.x-6,-1)
-        else p:SetPoint("TOPLEFT",view.dock,"TOPLEFT",slot.x+slot.w-12,-1) end
+        p:SetPoint("TOPLEFT",view.dock,"TOPLEFT",stripX(side),-1)
         local n=0 for _,r in ipairs(rolls.list) do if r.open then n=n+1 end end
         p.n:SetText(n)
         return
@@ -1179,8 +1191,7 @@ local function chatTick(view)
     local both=rp and rp:IsShown() and (settings().rolls or "right")==side
     local h=both and H/2-1 or H
     p:SetSize(18,h)
-    local x=side=="right" and SLOT.right.x-6 or SLOT.left.x+SLOT.left.w-12
-    p:SetPoint("TOPLEFT",d,"TOPLEFT",x,both and -(H/2+1) or -1)
+    p:SetPoint("TOPLEFT",d,"TOPLEFT",stripX(side),both and -(H/2+1) or -1)
     if both then rp:SetHeight(H/2-1) end
 end
 function C.chatOpen(v) chat.open=v end
@@ -1335,7 +1346,7 @@ local function groupTick(view)
     local slot=SLOT[side]
     if group.tucked then
         p:ClearAllPoints()
-        p:SetPoint("TOPLEFT",view.dock,"TOPLEFT",side=="right" and slot.x-6 or slot.x+slot.w-12,-1)
+        p:SetPoint("TOPLEFT",view.dock,"TOPLEFT",stripX(side),-1)
         p.n:SetText(#group.list>1 and #group.list or "!")
         return
     end
@@ -1425,7 +1436,7 @@ function C.cardsTick(view)
         add(rolls.peek,rollsSide()); add(chat.peek,C.db and chatSettings().side); add(group.peek,groupSide())
         if #strips>1 then
             local h=(H-(#strips-1)*2)/#strips
-            local x=side=="right" and SLOT.right.x-6 or SLOT.left.x+SLOT.left.w-12
+            local x=stripX(side)
             for i,p in ipairs(strips) do
                 p:ClearAllPoints(); p:SetSize(18,h)
                 p:SetPoint("TOPLEFT",view.dock,"TOPLEFT",x,-1-(i-1)*(h+2))
