@@ -203,6 +203,8 @@ local function targetBuffs(o,w)
     local ok=pcall(c.AddAuraGroup,c,"tcTargetBuffs","HELPFUL|PLAYER",{maxFrameCount=n,sortMethod=sortMethod("Expiration"),
         layout={elementSpacing=4,groupSpacing=4,elementWidth=28,elementHeight=28,layoutIndex=1},
         initializeFrame=function(slot)
+            -- (the layout's element size doesn't reach the slot: 0 wide)
+            pcall(slot.SetSize,slot,28,28)
             pcall(slot.EnableMouse,slot,false)
             local icon=slot:CreateTexture(nil,"ARTWORK"); icon:SetAllPoints(); icon:SetTexCoord(.08,.92,.08,.92)
             pcall(slot.SetIcon,slot,icon)
@@ -228,6 +230,7 @@ local function retarget(c)
     if not c then return end
     pcall(c.SetUnit,c,nil)
     pcall(c.SetUnit,c,"target")
+    if c.UpdateAllAuras then pcall(c.UpdateAllAuras,c) end
 end
 -- Your debuffs on the target. The "HARMFUL|PLAYER" filter first; if it
 -- finds nothing, every debuff checked for its caster; the old UnitAura
@@ -794,17 +797,18 @@ local function buildRowAuras(b,unit)
     for i,h in ipairs(hots) do
         add(orbs,"tcHot"..i,"HELPFUL|PLAYER",{maxFrameCount=1,candidateFilters={includeSpellIDs=idSet(h.ids)},
             layout={elementSpacing=2,groupSpacing=2,elementWidth=10,elementHeight=10,layoutIndex=i},
-            initializeFrame=function(slot) pcall(dressOrb,slot,h.color) end})
+            initializeFrame=function(slot) pcall(slot.SetSize,slot,10,10); pcall(dressOrb,slot,h.color) end})
     end
     add(buffs,"tcBuffs","HELPFUL|PLAYER",{maxFrameCount=3,sortMethod=sortMethod("Expiration"),
         candidateFilters=#all>0 and {excludeSpellIDs=idSet(all)} or nil,
         layout={elementSpacing=2,groupSpacing=2,elementWidth=12,elementHeight=12,layoutIndex=1},
-        initializeFrame=function(slot) pcall(dressIcon,slot) end})
+        initializeFrame=function(slot) pcall(slot.SetSize,slot,12,12); pcall(dressIcon,slot) end})
     for i,kind in ipairs({"Magic","Curse","Disease","Poison"}) do
         local col=DISPELCOL[kind]
         add(disp,"tcDispel"..kind,"HARMFUL|RAID",{maxFrameCount=1,candidateFilters={includeDispelTypes={[kind]=true}},
             layout={elementSpacing=0,groupSpacing=0,elementWidth=1,elementHeight=1,layoutIndex=i},
             initializeFrame=function(slot)
+                pcall(slot.SetSize,slot,1,1)
                 pcall(slot.EnableMouse,slot,false)
                 -- (the edge hangs from the game's frame, round the whole row:
                 -- its colour, then a black line inside it, so it shows on
