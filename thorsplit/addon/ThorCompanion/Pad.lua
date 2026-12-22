@@ -307,13 +307,15 @@ for i=1,(self:GetAttribute("count") or 0) do
         end
     end
     -- Swimming: Jump is held to swim up, and a press of our button can't
-    -- be held, so the key with Jump of its own (A) goes back to the game's
-    -- binding while nothing of ours is on its plain layer and no trigger is
-    -- held (its LB / RB hold binds wait till you're out of the water).
+    -- be held (it clicks the game's input button down and up at once), so
+    -- A goes back to the game itself while nothing of ours is on its plain
+    -- layer and no trigger is held: no override binding at all, so the
+    -- game's own handling of the key, which holds (its LB / RB hold binds
+    -- wait till you're out of the water).
     if self:GetAttribute("pad-swim")=="1" and self:GetAttribute("pad-mod")~="1"
-        and b:GetAttribute("nativebind")=="JUMP" and not b:GetAttribute("r:bare:k") then
+        and b:GetAttribute("jumpkey") and not b:GetAttribute("r:bare:k") then
         local plain=b:GetAttribute("L:bare")
-        if plain then need[plain]=nil; cmd[plain]="JUMP" end
+        if plain then need[plain]=nil; cmd[plain]=nil end
     end
     -- A binding key of ours only while it has something to do in the
     -- current state; otherwise the game's own binding is left alone.
@@ -694,6 +696,9 @@ function P.apply()
             -- (Start / Select alone: unbound, the game opens its own menu)
             if key=="ST" or key=="SE" then own=nil end
             b:SetAttribute("nativebind",(own and own~="") and own or nil)
+            -- the key that jumps (and swims up when held): A, or whatever
+            -- key the game binds Jump to
+            b:SetAttribute("jumpkey",(key=="A" or own=="JUMP") or nil)
             -- the game's own button per layer, and a press of it
             local gi=idx[key]
             local nat=nativeClick(P.KEYS[key],key)
