@@ -312,7 +312,8 @@ for i=1,(self:GetAttribute("count") or 0) do
     -- layer and no trigger is held: no override binding at all, so the
     -- game's own handling of the key, which holds (its LB / RB hold binds
     -- wait till you're out of the water).
-    if self:GetAttribute("pad-swim")=="1" and self:GetAttribute("pad-mod")~="1"
+    -- (state driver values can come back as numbers: compare as text)
+    if tostring(self:GetAttribute("pad-swim"))=="1" and tostring(self:GetAttribute("pad-mod"))~="1"
         and b:GetAttribute("jumpkey") and not b:GetAttribute("r:bare:k") then
         local plain=b:GetAttribute("L:bare")
         if plain then need[plain]=nil; cmd[plain]=nil end
@@ -448,9 +449,9 @@ local function ensureHeader()
     header:SetAttribute("resolve",RESOLVE)
     header:SetAttribute("_onstate-pad",[[self:SetAttribute("pad-state",newstate) self:RunAttribute("resolve")]])
     header:SetAttribute("_onstate-padform",[[self:SetAttribute("pad-form",newstate) self:RunAttribute("resolve")]])
-    header:SetAttribute("_onstate-padswim",[[self:SetAttribute("pad-swim",newstate) self:RunAttribute("resolve")]])
+    header:SetAttribute("_onstate-padswim",[[self:SetAttribute("pad-swim",tostring(newstate)=="1" and "1" or "0") self:RunAttribute("resolve")]])
     header:SetAttribute("settrig",SETTRIG)
-    header:SetAttribute("_onstate-padmodkey",[[self:SetAttribute("trig-m",newstate=="1" and 1 or nil) self:RunAttribute("settrig")]])
+    header:SetAttribute("_onstate-padmodkey",[[self:SetAttribute("trig-m",tostring(newstate)=="1" and 1 or nil) self:RunAttribute("settrig")]])
     return header
 end
 P.header=function() return header end
@@ -1425,7 +1426,7 @@ function P.command(rest)
             local h=P.header()
             local b=_G.ThorPad_A
             local parts={"swimming="..tostring(IsSwimming and IsSwimming()),
-                "pad-swim="..tostring(h and h:GetAttribute("pad-swim")),
+                "pad-swim="..tostring(h and h:GetAttribute("pad-swim")).."("..type(h and h:GetAttribute("pad-swim"))..")",
                 "pad-mod="..tostring(h and h:GetAttribute("pad-mod")),
                 "pad-ui="..tostring(h and h:GetAttribute("pad-ui"))}
             if b then
