@@ -500,10 +500,12 @@ local function twoLines(fs)
 end
 local guide={index=1,pages=1,follow=false,splitIndex=2,headingSize=20}
 local splits={204,244,286}
--- Page height: down to eight units above the tabs. The goal list gets the
--- extra height over the old 360-unit page.
+-- Page height: down to eight units above the tabs.
 local PAGE_H=C.PAGE_H or 396
-local LIST_H=190+(PAGE_H-360)
+-- The goal list runs from below the step line to just above the step
+-- buttons; "While here" lines are rows at its end, so nothing is cut off.
+local LIST_TOP=68
+local function listHeight() return PAGE_H-LIST_TOP-46 end
 function guide:layout()
     local lw=splits[self.splitIndex]
     local rw=self.expanded and 576 or 570-lw
@@ -511,12 +513,11 @@ function guide:layout()
     self.left:SetSize(lw,PAGE_H)
     self.stepTitle:SetWidth(lw-16)
     self.step:SetWidth(lw-16)
-    self.here:SetWidth(lw-16)
-    self.here:ClearAllPoints()
-    self.here:SetPoint("TOPLEFT",8,-(68+LIST_H+6))
-    self.scroll:SetSize(lw-12,LIST_H)
-    self.content:SetSize(lw-12,LIST_H)
-    for _,q in ipairs(self.rows) do q[2]:SetWidth(lw-24) end
+    local lh=listHeight()
+    self.scroll:SetSize(lw-16,lh)
+    self.content:SetSize(lw-16,math.max(lh,self.content:GetHeight() or lh))
+    self.track:SetHeight(lh)
+    for _,q in ipairs(self.rows) do q[2]:SetWidth(lw-28) end
     for _,b in ipairs(self.stepButtons) do b:SetSize((lw-18)/2,34) end
     self.right:ClearAllPoints()
     self.right:SetPoint("TOPLEFT",self.frame,"TOPLEFT",self.expanded and 0 or lw+6,0)
@@ -556,21 +557,27 @@ function guide:build(frame)
     C.fill(left,.06,.065,.075)
     self.stepTitle=label(left,8,-6,228,18,{.9,.8,.55}); twoLines(self.stepTitle)
     self.step=label(left,8,-46,228,15,{.67,.76,.82})
-    -- The native ScrollFrame clips long goal text. Footer paging uses the
-    -- content height, so every line remains reachable rather than ellipsized.
+    -- The goal list scrolls by the pixel: drag it with a finger (on a row
+    -- too; a drag is not a tap) or turn the wheel. A thin bar on its right
+    -- shows where you are and that there is more.
     self.scroll=CreateFrame("ScrollFrame",nil,left)
-    self.scroll:SetPoint("TOPLEFT",6,-68)
-    self.scroll:SetSize(232,190)
+    self.scroll:SetPoint("TOPLEFT",6,-LIST_TOP)
+    self.scroll:SetSize(228,listHeight())
     self.content=CreateFrame("Frame",nil,self.scroll)
-    self.content:SetSize(232,190)
+    self.content:SetSize(228,listHeight())
     self.scroll:SetScrollChild(self.content)
+    self.offset=0
+    self.track=CreateFrame("Frame",nil,left)
+    self.track:SetPoint("TOPRIGHT",-4,-LIST_TOP); self.track:SetSize(4,listHeight())
+    C.fill(self.track,.12,.13,.15)
+    self.thumb=self.track:CreateTexture(nil,"ARTWORK")
+    self.thumb:SetColorTexture(.45,.62,.72,1); self.thumb:SetWidth(4)
     self.scroll:EnableMouseWheel(true)
-    self.scroll:SetScript("OnMouseWheel",function(_,d)
-        self.index=math.max(1,math.min(self.pages,self.index+(d>0 and -1 or 1)))
-        C.refresh()
-    end)
+    self.scroll:SetScript("OnMouseWheel",function(_,d) self:scrollTo(self.offset-d*48) end)
+    self.scroll:EnableMouse(true)
+    self.scroll:SetScript("OnMouseDown",function() self:dragStart() end)
+    self.scroll:SetScript("OnUpdate",function() self:dragMove() end)
     self.rows={}
-    self.here=label(left,8,-264,228,14,{.6,.87,.61}); twoLines(self.here)
     local prev=C.button(left,"< Step",108,34,function()
         local e=engine()
         if e and e.Prev then e.Prev(); C.refresh() end
@@ -632,14 +639,45 @@ function guide:build(frame)
     self.splitButton:SetPoint("BOTTOMRIGHT",-87,5)
     self:layout()
 end
+function guide:scrollTo(y)
+    local lh=listHeight()
+    local max=math.max(0,(self.contentH or lh)-lh)
+    self.offset=math.max(0,math.min(max,y or 0))
+    self.scroll:SetVerticalScroll(self.offset)
+    self.track:SetShown(max>0)
+    if max>0 then
+        local th=math.max(24,lh*lh/(self.contentH or lh))
+        self.thumb:ClearAllPoints()
+        self.thumb:SetPoint("TOPLEFT",0,-(lh-th)*(self.offset/max))
+        self.thumb:SetHeight(th)
+    end
+end
+local function cursorY(f)
+    local _,y=GetCursorPosition()
+    return y/((f:GetEffectiveScale()) or 1)
+end
+function guide:dragStart()
+    self.drag={y=cursorY(self.scroll),start=self.offset,moved=false}
+end
+function guide:dragMove()
+    local d=self.drag
+    if not d then return end
+    if not IsMouseButtonDown("LeftButton") then self.drag=nil return end
+    local dy=cursorY(self.scroll)-d.y
+    if math.abs(dy)>6 then d.moved=true end
+    if d.moved then self:scrollTo(d.start+dy) end
+end
 function guide:row(i)
     local r=self.rows[i]
     if r then return r end
     local row=CreateFrame("Button",nil,self.content)
     local bg=C.fill(row,.095,.105,.12)
-    local l=label(row,6,-5,220,16)
+    local l=label(row,6,-5,216,16)
     if l.SetWordWrap then l:SetWordWrap(true) end
+    row:SetScript("OnMouseDown",function() self:dragStart() end)
     row:SetScript("OnClick",function()
+        local d=self.drag
+        if d and d.moved then return end
         if row.goal and row.goal.map then
             self.follow=false
             self.selectedGoal=row.goal
@@ -663,6 +701,7 @@ function guide:refresh()
     local view=idx and e.GetStepView(idx,true)
     if idx~=self.lastStep or g~=self.lastGuide then
         self.index=1
+        self.offset=0
         self.lastStep,self.lastGuide=idx,g
         self.selectedGoal=nil
         if not self.follow then self.map:reset() end
@@ -681,45 +720,52 @@ function guide:refresh()
     -- go below the goals, as Polestar's guide frame shows them.
     local note=view and C.text(view.note)
     if note and note~="" then goals[#goals+1]={status="note",text=note} end
+    -- Polestar's "While here" list, every entry, at the end.
+    local here=view and e.GetWhileHereList and e.GetWhileHereList()
+    for _,h in ipairs(type(here)=="table" and here or {}) do
+        if type(h)=="table" then
+            local t=limit(h.text or h.title)
+            if t~="" then goals[#goals+1]={status="here",text="While here: "..t,map=h.map,x=h.x,y=h.y} end
+        end
+    end
     local lw=splits[self.splitIndex]
     local height=0
     for i,goal in ipairs(goals) do
         local r=self:row(i)
         r[1].goal=goal
         r[1]:Show()
-        r[2]:SetWidth(lw-24)
+        r[2]:SetWidth(lw-28)
         local current=goal.index==view.current
         -- ASCII prefixes also work with the client's limited game font.
-        local info=goal.status=="note"
+        local whileHere=goal.status=="here"
+        local info=goal.status=="note" or whileHere
         local prefix=info and "" or goal.status=="done" and "[Done] " or current and "> " or "- "
         local count=goal.countText and C.text(goal.countText) or questCount(goal)
         local message=prefix..limit(goal.text or goal.t)..(count and count~="" and ("  "..count) or "")
         -- A goal's own note (Polestar's goal.note), on the next line.
         local extra=not info and C.text(goal.note) or ""
         if extra~="" then message=message.."\n|cffc2b9a9"..limit(extra).."|r" end
+        -- the font before measuring, so the row fits its text
+        r[2]:SetFont(STANDARD_TEXT_FONT,goal.status=="note" and 13 or whileHere and 14 or 16,"")
         r[2]:SetText(message)
         local measured=r[2].GetStringHeight and r[2]:GetStringHeight()
         local rh=math.max(36,(measured and measured>0 and measured or 18)+12)
         r[1]:ClearAllPoints()
         r[1]:SetPoint("TOPLEFT",self.content,"TOPLEFT",0,-height)
-        r[1]:SetSize(lw-12,rh)
+        r[1]:SetSize(lw-16,rh)
         height=height+rh+4
         -- Instructions: a size smaller, in Polestar's dim text colour.
-        r[2]:SetFont(STANDARD_TEXT_FONT,info and 13 or 16,"")
-        if info then r[2]:SetTextColor(.76,.73,.66)
+        if whileHere then r[2]:SetTextColor(.6,.87,.61)
+        elseif info then r[2]:SetTextColor(.76,.73,.66)
         else r[2]:SetTextColor(goal.status=="done" and .55 or .92,goal.status=="done" and .8 or .94,.82) end
         if info then r[3]:SetColorTexture(.07,.075,.085,1)
         else r[3]:SetColorTexture(current and .15 or .095,current and .22 or .105,current and .26 or .12,1) end
     end
     for i=#goals+1,#self.rows do self.rows[i][1]:Hide(); self.rows[i][1].goal=nil end
-    local total=math.max(LIST_H,height)
-    self.content:SetSize(lw-12,total)
-    self.pages=self.expanded and 1 or math.max(1,math.ceil(total/LIST_H))
-    self.index=math.min(self.index,self.pages)
-    self.scroll:SetVerticalScroll(math.min((self.index-1)*LIST_H,total-LIST_H))
-    local here=view and e.GetWhileHereList and e.GetWhileHereList()
-    local first=here and here[1]
-    self.here:SetText(first and ("While here: "..limit(first.text or first.title)..(#here>1 and (" (+"..(#here-1)..")") or "")) or "")
+    local total=math.max(listHeight(),height)
+    self.contentH=total
+    self.content:SetSize(lw-16,total)
+    self:scrollTo(self.offset)
     local playerMap=C.playerMap()
     local target=ps() and ps().Nav and ps().Nav.GetTarget and ps().Nav.GetTarget()
     local waypoint=not target and view and e.GetWaypoint and e.GetWaypoint()
