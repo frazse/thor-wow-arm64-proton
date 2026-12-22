@@ -152,7 +152,7 @@ Forever Leveling BiS (FLB).
 
 ## Debug commands
 
-`/thorcompanion` followed by `window on|off|auto|reset`, `smart`, `targetauras`, `frames <text>`,
+`/thorcompanion` followed by `window on|off|auto|reset`, `procs on|off`, `smart`, `targetauras`, `frames <text>`,
 `pad windows`, `pad swim` (A's binding and jump state for 30 s), `bagcheck`, `hide <group> on|off`, `card <left|right|center>
 <id|none>`. Most write to the log in SavedVariables, so `/reload` before
 copying the file off the Thor.

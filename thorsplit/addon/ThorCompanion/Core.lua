@@ -554,6 +554,8 @@ SlashCmdList.THORCOMPANION=function(arg)
         C.hideCommand((arg or ""):match("^%s*%S+%s*(.-)%s*$"))
     elseif cmd=="frames" and C.framesLog then
         C.framesLog((arg or ""):match("^%s*%S+%s*(.-)%s*$"))
+    elseif cmd=="procs" and C.procsCommand then
+        C.procsCommand((arg or ""):match("^%s*%S+%s*(.-)%s*$"))
     elseif cmd=="targetauras" and C.targetAurasLog then
         C.targetAurasLog()
     elseif cmd=="smart" and C.smartLog then

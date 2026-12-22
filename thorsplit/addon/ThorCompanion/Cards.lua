@@ -1930,3 +1930,74 @@ function C.cardCommand(arg)
     print("|cff66ccffThorCompanion|r: cards left="..tostring(s.left).." right="..tostring(s.right).." center="..tostring(s.center)
         .."   (/thorcompanion card <left|right|center> <"..table.concat(ORDER,"|").."|none>)")
 end
+
+---------------------------------------------------------------------------
+-- Procs on the main screen: Clearcasting and the like, big, under the
+-- middle of the game's screen, with their time. Drawn by the game (an aura
+-- container on you, filtered to the proc spells), so in combat too.
+-- /thorcompanion procs on | off
+---------------------------------------------------------------------------
+local PROCS={
+    16870,16886,                               -- druid: Clearcasting, Nature's Grace
+    12536,                                     -- mage: Clearcasting
+    15271,34754,                               -- priest: Spirit Tap, Clearcasting (Holy Concentration)
+    16246,16257,16277,16278,16279,16280,       -- shaman: Clearcasting, Flurry
+    12880,14201,14202,14203,14204,             -- warrior: Enrage
+    12966,12967,12968,12969,12970,             -- warrior: Flurry
+    14143,14149,                               -- rogue: Remorseless
+    17941,34936,                               -- warlock: Shadow Trance, Backlash
+    6150,                                      -- hunter: Quick Shots
+    20050,20052,20053,20054,20055,             -- paladin: Vengeance
+}
+local procFrame
+local function buildProcs()
+    if procFrame or not auraContainer then return end
+    local holder=CreateFrame("Frame","ThorCompanionProcs",UIParent)
+    holder:SetSize(6*48,44)
+    holder:SetPoint("CENTER",UIParent,"CENTER",0,-150)
+    holder:SetFrameStrata("MEDIUM")
+    local c=auraContainer(holder)
+    if not c then return end
+    local ids={}
+    for _,id in ipairs(PROCS) do ids[id]=true end
+    local ok=pcall(c.AddAuraGroup,c,"tcProcs","HELPFUL",{maxFrameCount=6,sortMethod=sortMethod("Expiration"),
+        candidateFilters={includeSpellIDs=ids},
+        layout={elementSpacing=6,groupSpacing=6,elementWidth=42,elementHeight=42,layoutIndex=1},
+        initializeFrame=function(slot)
+            pcall(slot.SetSize,slot,42,42)
+            pcall(slot.EnableMouse,slot,false)
+            local rim=slot:CreateTexture(nil,"BACKGROUND"); rim:SetPoint("TOPLEFT",-2,2); rim:SetPoint("BOTTOMRIGHT",2,-2)
+            rim:SetColorTexture(.91,.76,.29,.9)
+            local icon=slot:CreateTexture(nil,"ARTWORK"); icon:SetAllPoints(); icon:SetTexCoord(.08,.92,.08,.92)
+            pcall(slot.SetIcon,slot,icon)
+            local okC,cd=pcall(CreateFrame,"Cooldown",nil,slot,"CooldownFrameTemplate")
+            if okC and cd then
+                cd:SetAllPoints(icon)
+                pcall(cd.SetReverse,cd,true); pcall(cd.SetDrawEdge,cd,false); pcall(cd.EnableMouse,cd,false)
+                pcall(cd.SetHideCountdownNumbers,cd,false)
+                pcall(slot.SetDurationCooldown,slot,cd)
+            end
+        end})
+    if not ok then pcall(c.Hide,c) return end
+    c:ClearAllPoints(); c:SetPoint("TOP",holder,"TOP",0,0)
+    pcall(c.SetSize,c,6*48,44)
+    pcall(c.SetUnit,c,"player")
+    c:Show()
+    procFrame=holder
+end
+local function syncProcs()
+    local on=C.db and C.db.mainProcs~=false
+    if on then buildProcs() end
+    if procFrame and not combat() then procFrame:SetShown(on) end
+end
+do
+    local f=CreateFrame("Frame")
+    f:RegisterEvent("PLAYER_LOGIN")
+    f:SetScript("OnEvent",function() syncProcs() end)
+end
+function C.procsCommand(arg)
+    arg=(arg or ""):lower()
+    if arg=="on" then C.db.mainProcs=nil elseif arg=="off" then C.db.mainProcs=false end
+    syncProcs()
+    print("|cff66ccffThorCompanion|r: procs on the main screen "..(C.db.mainProcs==false and "off" or "on").."  (/thorcompanion procs on | off)")
+end
