@@ -62,19 +62,32 @@ function C.register(id,title,panel,hidden)
         table.insert(order,pos,id)
     else order[#order+1]=id end
 end
+-- A page with secure buttons on it (the pet and party cards, the bag
+-- action) can't be shown or hidden in combat: the game refuses, and the
+-- page was left blank. Only changed when it may be.
+local function locked(f)
+    return InCombatLockdown and InCombatLockdown() and f.IsProtected and f:IsProtected() and true or false
+end
+local function setShown(f,v)
+    v=v and true or false
+    if f:IsShown()==v then return true end
+    if locked(f) then return false end
+    f:SetShown(v)
+    return true
+end
 local function refresh()
     if not root or not root:IsVisible() or not page then return end
     local panel=modules[page]
     local ok,err=pcall(panel.refresh,panel)
     if not ok then
-        panel.frame:Hide()
+        setShown(panel.frame,false)
         heading:SetText(panel.tabTitle.." — data unavailable")
         if panel.lastError~=tostring(err) then
             panel.lastError=tostring(err)
             say(panel.tabTitle.." data unavailable; "..panel.lastError)
         end
     else
-        panel.frame:Show()
+        setShown(panel.frame,true)
         heading:SetFont(STANDARD_TEXT_FONT,panel.headingSize or 26,"")
         heading:SetText(panel.displayTitle or panel.tabTitle)
         panel.lastError=nil
@@ -88,6 +101,12 @@ end
 C.refresh=refresh
 local function selectPage(id,automatic)
     if not modules[id] then return false end
+    -- (in combat, only between pages without secure buttons: see locked)
+    local from=page and modules[page]
+    if id~=page and ((from and from.frame and locked(from.frame)) or (modules[id].frame and locked(modules[id].frame))) then
+        if not automatic then say("Leave combat to change to that tab.") end
+        return false
+    end
     if not automatic then combatReturn=nil end
     if id~=page and C.releaseWorldMap then C.releaseWorldMap() end
     page=id
@@ -98,7 +117,7 @@ local function selectPage(id,automatic)
     close:Hide()
     nativeButton:SetShown(not isHome and nativeFrame~=nil)
     for name,p in pairs(modules) do
-        p.frame:SetShown(name==page)
+        setShown(p.frame,name==page)
         if buttons[name] then buttons[name][3]:SetTextColor(name==page and .49 or .89,name==page and .84 or .93,.96) end
     end
     if id=="home" then
@@ -130,9 +149,12 @@ function C.cancelOpen(id)
 end
 -- Temporary combat page is never written to SavedVariables. Manual tab
 -- navigation during combat takes precedence and cancels auto-return.
-local function syncCombat()
+-- event: PLAYER_REGEN_DISABLED comes just before the lockdown starts, the
+-- last moment the pages can still be switched, so Home is put up then.
+local function syncCombat(event)
     if not db then return end
     local active=InCombatLockdown and InCombatLockdown() or false
+    if event=="PLAYER_REGEN_DISABLED" then active=true elseif event=="PLAYER_REGEN_ENABLED" then active=false end
     if not active or db.combatHome==false then
         local back=combatReturn
         combatReturn,combatWasActive=nil,nil
@@ -141,7 +163,7 @@ local function syncCombat()
         combatWasActive=true
         if page and page~="home" then
             combatReturn=page
-            selectPage("home",true)
+            if not selectPage("home",true) then combatReturn=nil end
         end
     end
 end
@@ -448,7 +470,7 @@ events:SetScript("OnEvent",function(_,event,name)
     end
     if event=="ADDON_LOADED" or event=="PLAYER_ENTERING_WORLD" then subscribePolestar() end
     if event=="PLAYER_REGEN_DISABLED" or event=="PLAYER_REGEN_ENABLED" then
-        syncCombat()
+        syncCombat(event)
     end
     if event=="MAP_EXPLORATION_UPDATED" then
         C.explorationRevision=C.explorationRevision+1
