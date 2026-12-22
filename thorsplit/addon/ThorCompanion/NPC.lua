@@ -6,7 +6,7 @@
 --            the upgrade for your spec marked.
 --   Loot:    the loot window (one item, or all) and group rolls (Need /
 --            Greed / Pass with the time left).
---   Flights: the flight master's destinations and costs; Fly here.
+--   Flights: the flight master's map: its points, Polestar's pick, Fly here.
 local _,C=...
 local function txt(v,f) return C.text(v,f) end
 local function num(v) return C.number(v) end
@@ -582,32 +582,327 @@ C.lootQuality=qcolor
 ---------------------------------------------------------------------------
 -- Flights
 ---------------------------------------------------------------------------
-local flights
-flights=C.listPage({
-    read=function()
-        local out={}
-        local here
-        for i=1,(num(call(NumTaxiNodes)) or 0) do
-            local kind=txt(call(TaxiNodeGetType,i))
-            local name=txt(call(TaxiNodeName,i),"?")
-            if kind=="CURRENT" then here=name
-            elseif kind=="REACHABLE" then
-                local cost=num(call(TaxiNodeCost,i)) or 0
-                local town,zone=name:match("^(.-),%s*(.+)$")
-                out[#out+1]={key=i,index=i,name=town or name,sub=(zone or "").."  ·  "..money(cost),
-                    icon="Interface\\Icons\\Ability_Mount_Gryphon_01",cost=cost,
-                    info=name.."\n\nCost: "..money(cost)..((num(GetMoney()) or 0)<cost and "\n|cffe06050More than you have.|r" or "")}
+-- The flight master's map: the continent (the Map tab's own picture) with
+-- every flight point on it - where you are (blue), where you can fly
+-- (green), known but not from here (grey) - and the one Polestar's guide
+-- wants (gold, named). Tap a point for its cost and the route; Fly here.
+-- Polestar's choice is read at run time (Polestar.QoL.Flight, and its
+-- FLIGHT_MARK_CHANGED message), never copied.
+local MAPW,MAPH,SIDEX,SIDEW=392,326,400,176
+local flights={sel=nil,nodes={},bySlot={},mark=nil}
+local function psFlight()
+    local ps=_G.Polestar
+    return type(ps)=="table" and type(ps.QoL)=="table" and type(ps.QoL.Flight)=="table" and ps.QoL.Flight or nil
+end
+-- the slot Polestar wants: its own mark, else worked out from its step
+local function polestarSlot()
+    local F=psFlight()
+    if not F then return end
+    local slot=num(F.node)
+    if slot then return slot end
+    local dest,id=call(F.Destination)
+    if id then
+        local s,listed=call(F.SlotOf,id)
+        if s or listed then return num(s) end
+    end
+    if dest then return num(call(F.FindNode,dest)) end
+end
+-- every flight point of this map, at continent percent
+local function readNodes()
+    local nodes,bySlot={},{}
+    local count=num(call(NumTaxiNodes)) or 0
+    local mapID=num(call(GetTaxiMapID))
+    local cid=mapID and C.continentOf and C.continentOf(mapID) or mapID
+    -- (a taxi map below the continent: its rectangle on it)
+    local x0,x1,y0,y1=0,1,0,1
+    if mapID and cid and mapID~=cid and C_Map.GetMapRectOnMap then
+        local a,b,c,d=call(C_Map.GetMapRectOnMap,mapID,cid)
+        if num(a) and num(b) and num(c) and num(d) then x0,x1,y0,y1=a,b,c,d end
+    end
+    local list=mapID and C_TaxiMap and C_TaxiMap.GetAllTaxiNodes and call(C_TaxiMap.GetAllTaxiNodes,mapID)
+    if type(list)=="table" and #list>0 then
+        for _,n in ipairs(list) do
+            local slot=num(n.slotIndex)
+            local x,y
+            if n.position then
+                if n.position.GetXY then x,y=n.position:GetXY() else x,y=n.position.x,n.position.y end
+            end
+            x,y=num(x),num(y)
+            if x and y then
+                local e={slot=slot,x=(x0+x*(x1-x0))*100,y=(y0+y*(y1-y0))*100,name=txt(n.name,"?")}
+                nodes[#nodes+1]=e
+                if slot and slot>=1 and slot<=count then bySlot[slot]=e end
             end
         end
-        table.sort(out,function(a,b) return a.name<b.name end)
-        flights.here=here
-        return out
-    end,
-    actions={
-        {label="Fly here",color={.16,.36,.2},fn=function(e) call(TakeTaxiNode,e.index) return "Flying to "..e.name.."." end},
-    },
-    empty="No flights from here",
-    status=function() return flights.here and ("You're at "..flights.here..".") or "" end,
-})
+    else
+        -- (no C_TaxiMap: the old per-slot calls, taken as continent places)
+        for i=1,count do
+            local x,y=call(TaxiNodePosition,i)
+            x,y=num(x),num(y)
+            if x and y then
+                local e={slot=i,x=x*100,y=y*100,name=txt(call(TaxiNodeName,i),"?")}
+                nodes[#nodes+1]=e; bySlot[i]=e
+            end
+        end
+        cid=cid or (C.continentOf and C_Map.GetBestMapForUnit and C.continentOf(C_Map.GetBestMapForUnit("player")))
+    end
+    for slot,e in pairs(bySlot) do
+        e.kind=txt(call(TaxiNodeGetType,slot))
+        e.cost=num(call(TaxiNodeCost,slot)) or 0
+        e.name=txt(call(TaxiNodeName,slot),e.name)
+    end
+    for _,e in ipairs(nodes) do e.kind=e.kind or "NONE" end
+    return nodes,bySlot,cid
+end
+-- the hops from here to a slot: pairs of slots (or nil: one straight line)
+local function hops(slot)
+    local n=num(call(GetNumRoutes,slot))
+    if not (n and n>0 and TaxiGetNodeSlot) then return end
+    local out={}
+    for h=1,n do
+        local a,b=num(call(TaxiGetNodeSlot,slot,h,true)),num(call(TaxiGetNodeSlot,slot,h,false))
+        if not (a and b) then return end
+        out[#out+1]={a,b}
+    end
+    return out
+end
+local function sorted()
+    local list={}
+    for _,e in pairs(flights.bySlot) do if e.kind=="REACHABLE" then list[#list+1]=e end end
+    table.sort(list,function(a,b) return a.name<b.name end)
+    return list
+end
+local PIN={CURRENT={.3,.75,1},REACHABLE={.3,.85,.4},NONE={.45,.48,.5},DISTANT={.45,.48,.5}}
+
+function flights:build(frame)
+    local box=CreateFrame("Frame",nil,frame)
+    box:SetPoint("TOPLEFT",0,0); box:SetSize(MAPW,MAPH)
+    self.box=box
+    if C.newWorldCanvas then
+        self.world=C.newWorldCanvas(box,MAPW,MAPH)
+        self.world.noName=false
+    end
+    local art=self.world and self.world.art or box
+    -- (pins and lines over the map's art, clipped with it)
+    local over=CreateFrame("Frame",nil,art)
+    over:SetAllPoints(art); over:SetFrameLevel(art:GetFrameLevel()+5)
+    self.over=over
+    self.pins={}
+    self.lines={}
+    self.markName=C.label(over,13,{1,.85,.35}); self.markName:SetFont(STANDARD_TEXT_FONT,13,"OUTLINE")
+    self.selName=C.label(over,13,{1,1,1}); self.selName:SetFont(STANDARD_TEXT_FONT,13,"OUTLINE")
+    -- zoom and "fit" buttons in the map's corner
+    local function zb(t,x,fn)
+        local b,_,l=C.button(over,t,30,26,fn); b:SetPoint("BOTTOMRIGHT",x,4); l:SetFont(STANDARD_TEXT_FONT,15,"")
+        b:SetFrameLevel(over:GetFrameLevel()+4)
+    end
+    zb("+",-4,function() if self.world then self.world:zoomBy(1.4) end self:place() end)
+    zb("-",-38,function() if self.world then self.world:zoomBy(1/1.4) end self:place() end)
+    zb("All",-72,function() self:fit(true) end)
+    -- the side: where you are, the pick, Fly
+    local side=CreateFrame("Frame",nil,frame)
+    side:SetPoint("TOPLEFT",SIDEX,0); side:SetSize(SIDEW,MAPH)
+    C.fill(side,.07,.1,.125)
+    self.here=C.label(side,12,{.62,.78,.9}); self.here:SetPoint("TOPLEFT",8,-8); self.here:SetWidth(SIDEW-16)
+    self.name=C.label(side,16,{.95,.95,.95}); self.name:SetPoint("TOPLEFT",8,-46); self.name:SetWidth(SIDEW-16)
+    if self.name.SetMaxLines then self.name:SetMaxLines(2) end
+    self.info=C.label(side,12,{.75,.8,.84}); self.info:SetPoint("TOPLEFT",8,-90); self.info:SetWidth(SIDEW-16)
+    local fly,flyBg,flyL=C.button(side,"Fly here",SIDEW-16,40,function()
+        local e=self.sel and flights.bySlot[self.sel]
+        if not (e and e.kind=="REACHABLE") then return end
+        if (num(GetMoney()) or 0)<e.cost then self.msg="Not enough money." C.refresh() return end
+        call(TakeTaxiNode,e.slot)
+    end)
+    fly:SetPoint("BOTTOMLEFT",8,8); flyBg:SetColorTexture(.16,.36,.2,1); flyL:SetFont(STANDARD_TEXT_FONT,15,"")
+    self.fly,self.flyL=fly,flyL
+    local ps,_,psL=C.button(side,"Polestar's flight",SIDEW-16,30,function()
+        if flights.mark then self.sel=flights.mark; self:focus(flights.mark) end
+        C.refresh()
+    end)
+    ps:SetPoint("BOTTOMLEFT",8,56); psL:SetFont(STANDARD_TEXT_FONT,12,""); psL:SetTextColor(1,.85,.35)
+    self.ps=ps
+    -- step through the destinations (A to Z)
+    local function stepSel(d)
+        local list=sorted()
+        if #list==0 then return end
+        local at=0
+        for i,e in ipairs(list) do if e.slot==self.sel then at=i end end
+        at=(at-1+d)%#list+1
+        self.sel=list[at].slot
+        self:focus(self.sel)
+        C.refresh()
+    end
+    local pv,_,pl=C.button(side,"<",(SIDEW-20)/2,30,function() stepSel(-1) end)
+    pv:SetPoint("BOTTOMLEFT",8,92); pl:SetFont(STANDARD_TEXT_FONT,15,"")
+    local nx,_,nl=C.button(side,">",(SIDEW-20)/2,30,function() stepSel(1) end)
+    nx:SetPoint("BOTTOMRIGHT",-8,92); nl:SetFont(STANDARD_TEXT_FONT,15,"")
+    self.status=C.label(frame,12,{.75,.8,.84}); self.status:SetPoint("TOPLEFT",0,-MAPH-8); self.status:SetWidth(576)
+end
+-- the view: every point that matters (here, reachable, Polestar's)
+function flights:fit(snap)
+    local w=self.world
+    if not w then return end
+    local x0,x1,y0,y1
+    for _,e in pairs(flights.bySlot) do
+        if e.kind=="REACHABLE" or e.kind=="CURRENT" then
+            x0,x1=math.min(x0 or e.x,e.x),math.max(x1 or e.x,e.x)
+            y0,y1=math.min(y0 or e.y,e.y),math.max(y1 or e.y,e.y)
+        end
+    end
+    if not x0 then return end
+    local lw,lh=w:dims()
+    local M=34
+    local dx,dy=math.max((x1-x0)/100*lw,1),math.max((y1-y0)/100*lh,1)
+    local s=math.min((w.w-2*M)/dx,(w.h-2*M)/dy)
+    w.target=nil; w.handUntil=nil
+    w:setView((x0+x1)/2,(y0+y1)/2,math.min(s*lw/w.w,12))
+    w:paint(); self:place()
+end
+-- bring a point into view (the zoom as it is)
+function flights:focus(slot)
+    local w,e=self.world,flights.bySlot[slot]
+    if not (w and e) then return end
+    local l,t,sx,sy=w:bounds()
+    if e.x<l+sx*.1 or e.x>l+sx*.9 or e.y<t+sy*.1 or e.y>t+sy*.9 then
+        w.target={x=e.x,y=e.y,z=w.z}
+    end
+end
+local function pinButton(self,i)
+    local b=self.pins[i]
+    if b then return b end
+    b=CreateFrame("Button",nil,self.over)
+    b:SetFrameLevel(self.over:GetFrameLevel()+2)
+    b:RegisterForClicks("AnyUp")
+    b.ring=b:CreateTexture(nil,"ARTWORK",nil,1); b.ring:SetAllPoints(); b.ring:SetColorTexture(0,0,0,1)
+    b.dot=b:CreateTexture(nil,"ARTWORK",nil,2); b.dot:SetPoint("TOPLEFT",2,-2); b.dot:SetPoint("BOTTOMRIGHT",-2,2)
+    b:SetScript("OnClick",function(f) if f.slot then self.sel=f.slot; C.refresh() end end)
+    self.pins[i]=b
+    return b
+end
+local function line(self,i)
+    local l=self.lines[i]
+    if not l then
+        l=self.over:CreateLine(nil,"OVERLAY",nil,i%2==1 and 3 or 4)
+        self.lines[i]=l
+    end
+    return l
+end
+-- pins, names and the route at the view as it is now
+function flights:place()
+    local w=self.world
+    if not w then return end
+    local W,H=w.w,w.h
+    local function at(e)
+        local nx,ny=w:normalized(e.x,e.y)
+        if not nx then return end
+        return nx/100*W,ny/100*H
+    end
+    local i=0
+    self.markName:Hide(); self.selName:Hide()
+    for _,e in ipairs(flights.nodes) do
+        local px,py=at(e)
+        if px and px>=-8 and px<=W+8 and py>=-8 and py<=H+8 then
+            i=i+1
+            local b=pinButton(self,i)
+            local mark=e.slot and e.slot==flights.mark
+            local sel=e.slot and e.slot==self.sel
+            local size=(mark or sel) and 18 or (e.kind=="REACHABLE" or e.kind=="CURRENT") and 13 or 9
+            b:SetSize(size,size)
+            b:ClearAllPoints(); b:SetPoint("CENTER",self.over,"TOPLEFT",px,-py)
+            local c=mark and {1,.82,.25} or PIN[e.kind] or PIN.NONE
+            b.dot:SetColorTexture(c[1],c[2],c[3],1)
+            b.ring:SetColorTexture(sel and 1 or 0,sel and 1 or 0,sel and 1 or 0,1)
+            b.slot=(e.kind=="REACHABLE") and e.slot or nil
+            b:EnableMouse(b.slot~=nil)
+            b:Show()
+            if mark then
+                self.markName:ClearAllPoints(); self.markName:SetPoint("BOTTOM",self.over,"TOPLEFT",px,-py+11)
+                self.markName:SetText((e.name:match("^(.-),") or e.name)); self.markName:Show()
+            end
+            if sel and not mark then
+                self.selName:ClearAllPoints(); self.selName:SetPoint("BOTTOM",self.over,"TOPLEFT",px,-py+11)
+                self.selName:SetText((e.name:match("^(.-),") or e.name)); self.selName:Show()
+            end
+        end
+    end
+    for k=i+1,#self.pins do self.pins[k]:Hide() end
+    -- the route to the pick: its hops, else a straight line
+    local n=0
+    local function seg(a,b)
+        if not (a and b) then return end
+        local ax,ay=at(a); local bx,by=at(b)
+        if not (ax and bx) then return end
+        for j=1,2 do
+            n=n+1
+            local l=line(self,n)
+            l:SetStartPoint("TOPLEFT",self.over,ax,-ay); l:SetEndPoint("TOPLEFT",self.over,bx,-by)
+            l:SetThickness(j==1 and 5 or 2.5)
+            if j==1 then l:SetColorTexture(0,0,0,.8) else l:SetColorTexture(1,.9,.5,1) end
+            l:Show()
+        end
+    end
+    if self.sel and flights.bySlot[self.sel] then
+        local route=hops(self.sel)
+        if route then for _,h in ipairs(route) do seg(flights.bySlot[h[1]],flights.bySlot[h[2]]) end
+        else seg(flights.here,flights.bySlot[self.sel]) end
+    end
+    for k=n+1,#self.lines do self.lines[k]:Hide() end
+end
+function flights:refresh()
+    local nodes,bySlot,cid=readNodes()
+    flights.nodes,flights.bySlot=nodes,bySlot
+    flights.here=nil
+    for _,e in pairs(bySlot) do if e.kind=="CURRENT" then flights.here=e end end
+    flights.mark=polestarSlot()
+    if flights.mark and not (bySlot[flights.mark] and bySlot[flights.mark].kind=="REACHABLE") then flights.mark=nil end
+    if self.sel and not (bySlot[self.sel] and bySlot[self.sel].kind=="REACHABLE") then self.sel=nil end
+    if not self.sel and flights.mark then self.sel=flights.mark end
+    if self.world and cid then
+        self.world:setMap(cid)
+        if self.fresh then self.fresh=nil; self:fit(true) end
+        self.world:update()
+    end
+    self.here:SetText(flights.here and ("You're at\n|cffffffff"..flights.here.name.."|r") or "")
+    local e=self.sel and bySlot[self.sel]
+    if e then
+        local town,zone=e.name:match("^(.-),%s*(.+)$")
+        self.name:SetText(town or e.name)
+        local poor=(num(GetMoney()) or 0)<e.cost
+        local route=hops(e.slot)
+        self.info:SetText((zone and (zone.."\n") or "").."\nCost: "..money(e.cost)
+            ..(poor and "\n|cffe06050More than you have.|r" or "")
+            ..(route and #route>1 and ("\n"..#route.." hops") or "")
+            ..(e.slot==flights.mark and "\n\n|cffffd060Polestar's guide goes here.|r" or ""))
+        self.flyL:SetText("Fly here  ·  "..money(e.cost))
+        self.fly:Show()
+    else
+        self.name:SetText(#nodes>0 and "Tap a green point" or "No flights from here")
+        self.info:SetText(""); self.fly:Hide()
+    end
+    self.ps:SetShown(flights.mark~=nil and flights.mark~=self.sel)
+    self.status:SetText(self.msg or (#sorted().." destinations  ·  drag the map, wheel or +/- to zoom"))
+    self.msg=nil
+    self:place()
+end
+function flights:live(dt)
+    if not self.world then return end
+    self.world:live(dt)
+    self:place()
+end
 C.register("flights","Flights",flights,true)
-opener("flights",{"TAXIMAP_OPENED"},{"TAXIMAP_CLOSED"},function() flights.offset=0; flights.sel=nil end)
+opener("flights",{"TAXIMAP_OPENED"},{"TAXIMAP_CLOSED"},function() flights.sel=nil; flights.fresh=true end)
+-- Polestar marks its node a moment after the map opens
+do
+    local hooked
+    local function hook()
+        local ps=_G.Polestar
+        if hooked or type(ps)~="table" or type(ps.On)~="function" then return end
+        hooked=true
+        pcall(ps.On,"FLIGHT_MARK_CHANGED",function()
+            if C.currentPage and C.currentPage()=="flights" and C.refresh then C.refresh() end
+        end)
+    end
+    local ev=CreateFrame("Frame")
+    ev:RegisterEvent("PLAYER_LOGIN")
+    ev:SetScript("OnEvent",hook)
+end
