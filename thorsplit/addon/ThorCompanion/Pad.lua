@@ -1414,6 +1414,33 @@ function P.command(rest)
             if line~=last then last=line; say(string.format("%.1f ",t)..line) end
             if t>15 then f:SetScript("OnUpdate",nil); say("Done. /reload, then send the file"); logLines=nil end
         end)
+    elseif cmd=="swim" then
+        -- 30 s: A's state and bindings each time they change (swim, hold A)
+        startLog("swim")
+        local f=CreateFrame("Frame")
+        local t,last=0,nil
+        say("Get in the water and hold A for 30 s...")
+        f:SetScript("OnUpdate",function(_,dt)
+            t=t+dt
+            local h=P.header()
+            local b=_G.ThorPad_A
+            local parts={"swimming="..tostring(IsSwimming and IsSwimming()),
+                "pad-swim="..tostring(h and h:GetAttribute("pad-swim")),
+                "pad-mod="..tostring(h and h:GetAttribute("pad-mod")),
+                "pad-ui="..tostring(h and h:GetAttribute("pad-ui"))}
+            if b then
+                parts[#parts+1]="jumpkey="..tostring(b:GetAttribute("jumpkey")).." r:bare:k="..tostring(b:GetAttribute("r:bare:k"))
+                    .." L:bare="..tostring(b:GetAttribute("L:bare")).." nativebind="..tostring(b:GetAttribute("nativebind"))
+                for c=1,(b:GetAttribute("combos") or 0) do
+                    local combo=b:GetAttribute("combo"..c)
+                    parts[#parts+1]=tostring(combo).."="..tostring(GetBindingAction(combo,true)).."/"..tostring(GetBindingAction(combo,false))
+                end
+            else parts[#parts+1]="no ThorPad_A" end
+            parts[#parts+1]="PAD1 down="..tostring(IsKeyDown and IsKeyDown("PAD1"))
+            local line=table.concat(parts,"  ")
+            if line~=last then last=line; say(string.format("%.1f ",t)..line) end
+            if t>30 then f:SetScript("OnUpdate",nil); say("Done. /reload, then tell me"); logLines=nil end
+        end)
     elseif cmd=="windows" then
         -- in 3 s: every shown frame straight under the game's UI with a
         -- name (open the window that our binds get in the way of first)
