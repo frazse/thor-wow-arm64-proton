@@ -425,8 +425,14 @@ function C.targetAurasLog()
     say("card would show "..n.." (mirrored from the game's target frame: "..#gameTargetDebuffs(8)..")")
     local bc=C.targetBuffContainer
     if bc then
-        local shown,total=0,0
-        for _,ch in ipairs({bc:GetChildren()}) do total=total+1; if ch:IsShown() then shown=shown+1 end end
+        -- (a slot's shown state can be secret: counted apart)
+        local shown,total,secret=0,0,0
+        for _,ch in ipairs({bc:GetChildren()}) do
+            total=total+1
+            local ok=pcall(function() if ch:IsShown() then shown=shown+1 end end)
+            if not ok then secret=secret+1 end
+        end
+        shown=shown.." secret="..secret
         local okU,u=pcall(function() return bc.GetUnit and bc:GetUnit() end)
         say("buff container: shown="..tostring(bc:IsShown()).." alpha="..tostring(bc:GetAlpha()).." unit="..tostring(okU and u)
             .." children="..total.." shown="..shown.." size="..tostring(bc:GetWidth()).."x"..tostring(bc:GetHeight()))
@@ -996,16 +1002,24 @@ register("raid",{title="Raid",secure=true,center=true,visibility="[group:raid] s
 local longSpells,longAt
 local function longCooldowns()
     if longSpells and longAt and GetTime()-longAt<10 then return longSpells end
-    local out,seen={},{}
+    local out,seen,byName={},{},{}
     local SB=C_SpellBook
     local base=GetSpellBaseCooldown
+    -- (one icon a spell: its ranks share a name and a cooldown; the later
+    -- one in the spellbook, the higher rank, takes the place)
     local function add(id)
         id=C.number(id)
         if not id or seen[id] or not base then return end
         local ok,ms=pcall(base,id)
         if ok and C.number(ms) and ms>=20000 then
             seen[id]=true
-            out[#out+1]=id
+            local nm=C.text((C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)) or (GetSpellInfo and GetSpellInfo(id)) or "")
+            local at=nm~="" and byName[nm]
+            if at then out[at]=id
+            else
+                out[#out+1]=id
+                if nm~="" then byName[nm]=#out end
+            end
         end
     end
     if SB and SB.GetNumSpellBookSkillLines and SB.GetSpellBookItemInfo then
