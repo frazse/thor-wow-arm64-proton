@@ -2001,3 +2001,129 @@ function C.procsCommand(arg)
     syncProcs()
     print("|cff66ccffThorCompanion|r: procs on the main screen "..(C.db.mainProcs==false and "off" or "on").."  (/thorcompanion procs on | off)")
 end
+
+---------------------------------------------------------------------------
+-- Cooldowns on the main screen, under the procs: the spells on your pads
+-- (every layer: plain, LT, RT, LT + RT) with a cooldown of 20 s or more,
+-- for the form you're in. Which spells: from the binds, never from what
+-- the game hides in combat; the timers go straight to the swipes.
+-- /thorcompanion cooldowns on | off
+---------------------------------------------------------------------------
+local CDMAX,CDSIZE=10,34
+local baseCd={}
+local function longSpell(id)
+    if baseCd[id]~=nil then return baseCd[id] end
+    if not GetSpellBaseCooldown then return false end
+    local ok,ms=pcall(GetSpellBaseCooldown,id)
+    ms=ok and C.number(ms)
+    if ms==nil then return false end          -- (unreadable now: asked again later)
+    baseCd[id]=ms>=20000
+    return baseCd[id]
+end
+local function spellOfSlot(slot)
+    if not (slot and GetActionInfo) then return end
+    local kind,id=GetActionInfo(slot)
+    if kind=="spell" then return C.number(id) end
+end
+-- the long-cooldown spells on the pads now, in pad order, one a name
+local function padCooldownSpells()
+    local P=C.pad
+    if not (P and P.applied and P.profile) then return {} end
+    local p=P.profile()
+    local cond,form=P.condition(p),P.currentForm()
+    local out,seen={},{}
+    local bars=P.gameButtons and P.gameButtons()
+    for _,key in ipairs({"A","B","X","Y","Up","Down","Left","Right","LB","RB","L3","R3"}) do
+        for _,layer in ipairs(P.LAYERS) do
+            local a=P.resolve(p,key,layer,cond,form)
+            local id
+            if a and a.t=="spell" then id=C.number(tonumber(a.v)) end
+            if not a then
+                -- the game's own bar slot (or a form's bleed-through)
+                local slot=form~="none" and P.bleed and P.bleed[form] and P.bleed[form][key] and P.bleed[form][key][layer]
+                if not slot then
+                    local i=P.keyIndex and P.keyIndex()[key]
+                    local btn=bars and bars[layer] and i and bars[layer][i]
+                    slot=btn and P.slotOf(btn)
+                end
+                id=spellOfSlot(slot)
+            end
+            if id and longSpell(id) then
+                local nm=C.text((C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)) or "",tostring(id))
+                if not seen[nm] then seen[nm]=true; out[#out+1]=id end
+            end
+            if #out>=CDMAX then return out end
+        end
+    end
+    return out
+end
+local cdFrame
+local function buildCooldownRow()
+    if cdFrame then return end
+    local f=CreateFrame("Frame","ThorCompanionMainCooldowns",UIParent)
+    f:SetSize(CDMAX*(CDSIZE+4),CDSIZE)
+    f:SetPoint("CENTER",UIParent,"CENTER",0,-200)
+    f:SetFrameStrata("MEDIUM")
+    f.icons={}
+    for i=1,CDMAX do
+        local a=CreateFrame("Frame",nil,f)
+        a:SetSize(CDSIZE,CDSIZE)
+        local bg=a:CreateTexture(nil,"BACKGROUND"); bg:SetPoint("TOPLEFT",-1,1); bg:SetPoint("BOTTOMRIGHT",1,-1); bg:SetColorTexture(0,0,0,.85)
+        a.icon=a:CreateTexture(nil,"ARTWORK"); a.icon:SetAllPoints(); a.icon:SetTexCoord(.08,.92,.08,.92)
+        a.cd=CreateFrame("Cooldown",nil,a,"CooldownFrameTemplate"); a.cd:SetAllPoints()
+        pcall(a.cd.SetDrawEdge,a.cd,false); pcall(a.cd.SetHideCountdownNumbers,a.cd,false)
+        a:Hide()
+        f.icons[i]=a
+    end
+    local list,listAt={},0
+    f:SetScript("OnUpdate",function(self)
+        local now=GetTime()
+        if now-listAt>1 then
+            listAt=now
+            list=padCooldownSpells()
+            -- (centred: the row as wide as its icons)
+            local n=#list
+            for i,a in ipairs(self.icons) do
+                a:ClearAllPoints()
+                a:SetPoint("LEFT",self,"CENTER",(i-1)*(CDSIZE+4)-(n*(CDSIZE+4)-4)/2,0)
+                local id=list[i]
+                if id then
+                    a.icon:SetTexture((C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(id)) or "Interface/Icons/INV_Misc_QuestionMark")
+                    a.id=id; a:Show()
+                else a.id=nil; a:Hide() end
+            end
+        end
+        if (self.cdAt or 0)>now-.25 then return end
+        self.cdAt=now
+        for _,a in ipairs(self.icons) do
+            if a.id then
+                local ok,info=pcall(C_Spell.GetSpellCooldown,a.id)
+                if ok and type(info)=="table" then
+                    -- (the global cooldown isn't the spell's: no swipe for it)
+                    local gcd=false
+                    pcall(function() gcd=info.isOnGCD==true end)
+                    if not gcd then pcall(function() local d=info.duration; if d>0 and d<=1.5 then gcd=true end end) end
+                    if gcd then a.cd:Clear()
+                    elseif not pcall(a.cd.SetCooldown,a.cd,info.startTime,info.duration) then a.cd:Clear() end
+                end
+            end
+        end
+    end)
+    cdFrame=f
+end
+local function syncCooldownRow()
+    local on=C.db and C.db.mainCooldowns~=false
+    if on then buildCooldownRow() end
+    if cdFrame then cdFrame:SetShown(on) end
+end
+do
+    local f=CreateFrame("Frame")
+    f:RegisterEvent("PLAYER_LOGIN")
+    f:SetScript("OnEvent",function() syncCooldownRow() end)
+end
+function C.cooldownsCommand(arg)
+    arg=(arg or ""):lower()
+    if arg=="on" then C.db.mainCooldowns=nil elseif arg=="off" then C.db.mainCooldowns=false end
+    syncCooldownRow()
+    print("|cff66ccffThorCompanion|r: cooldowns on the main screen "..(C.db.mainCooldowns==false and "off" or "on").."  (/thorcompanion cooldowns on | off)")
+end
