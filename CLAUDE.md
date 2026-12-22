@@ -81,7 +81,11 @@ Forever Leveling BiS (FLB).
   own, from each Shoot that goes off and `UnitRangedDamage`.
 - **State driver values may arrive as numbers.** `RegisterStateDriver(h,"x","[swimming] 1; 0")`
   can hand `_onstate-x` the number 1, so `newstate=="1"` never matches.
-  Compare with `tostring(newstate)=="1"` (the swim-up Jump on A, alpha.176).
+  Compare with `tostring(newstate)=="1"`.
+- **Holding a game button through ours.** A press of our button can be
+  split: `/click <game button> LeftButton 1` on the key's down, and
+  `... 0` on its up (with `useOnKeyDown` false for the up). Start / Select
+  and A (Jump, so swimming and flying up work, alpha.177) do this.
 - **Input stack.** "Is a game window open" is read from
   `GamepadSharedUtility.InputBindingManager` (Pad.lua `gameWindowOpen`). Our
   binds stand aside then, through the header's `pad-ui` attribute.
@@ -140,6 +144,6 @@ Forever Leveling BiS (FLB).
 ## Debug commands
 
 `/thorcompanion` followed by `window on|off|auto|reset`, `smart`, `targetauras`, `frames <text>`,
-`pad windows`, `pad swim` (A's binding while swimming), `bagcheck`, `hide <group> on|off`, `card <left|right|center>
+`pad windows`, `pad swim` (A's binding and jump state for 30 s), `bagcheck`, `hide <group> on|off`, `card <left|right|center>
 <id|none>`. Most write to the log in SavedVariables, so `/reload` before
 copying the file off the Thor.

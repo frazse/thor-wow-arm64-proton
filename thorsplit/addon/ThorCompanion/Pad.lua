@@ -306,18 +306,6 @@ for i=1,(self:GetAttribute("count") or 0) do
             if not need[c] and not cmd[c] then cmd[c]=nb end
         end
     end
-    -- Swimming: Jump is held to swim up, and a press of our button can't
-    -- be held (it clicks the game's input button down and up at once), so
-    -- A goes back to the game itself while nothing of ours is on its plain
-    -- layer and no trigger is held: no override binding at all, so the
-    -- game's own handling of the key, which holds (its LB / RB hold binds
-    -- wait till you're out of the water).
-    -- (state driver values can come back as numbers: compare as text)
-    if tostring(self:GetAttribute("pad-swim"))=="1" and tostring(self:GetAttribute("pad-mod"))~="1"
-        and b:GetAttribute("jumpkey") and not b:GetAttribute("r:bare:k") then
-        local plain=b:GetAttribute("L:bare")
-        if plain then need[plain]=nil; cmd[plain]=nil end
-    end
     -- A binding key of ours only while it has something to do in the
     -- current state; otherwise the game's own binding is left alone.
     for c=1,(b:GetAttribute("combos") or 0) do
@@ -339,7 +327,20 @@ end
 -- game's own bar has on this key and layer.
 local PRESS=[[
 local own=self:GetAttribute("own")
-if not own and not down then return false end
+if not own and not down then
+    -- the jump key (A): the game's button was pressed down with the key
+    -- and is let go with it, so Jump is held (swim up, fly up)
+    local up=self:GetAttribute("jumpup")
+    if up then
+        self:SetAttribute("jumpup",nil)
+        self:SetAttribute("useOnKeyDown",false)
+        self:SetAttribute("type","macro")
+        self:SetAttribute("macrotext",up)
+        return
+    end
+    return false
+end
+if not own then self:SetAttribute("useOnKeyDown",true) end
 local lt,rt,lb,rb
 local pad=GetGamePadState and GetGamePadState()
 local held=pad and pad.buttons
@@ -422,6 +423,15 @@ if layer=="bare" and self:GetAttribute("menukey") and owner:GetAttribute("pad-mo
     owner:RunAttribute("settrig")
 end
 local nat=self:GetAttribute("native:"..layer) or self:GetAttribute("native")
+local natDown=self:GetAttribute("jumpkey") and layer=="bare"
+    and (self:GetAttribute("native:"..layer) and self:GetAttribute("nativedn:"..layer) or self:GetAttribute("nativedn"))
+if natDown then
+    -- down now, up on the release (above)
+    self:SetAttribute("jumpup",self:GetAttribute("native:"..layer) and self:GetAttribute("nativeup:"..layer) or self:GetAttribute("nativeup"))
+    self:SetAttribute("type","macro")
+    self:SetAttribute("macrotext",natDown)
+    return
+end
 if nat then
     self:SetAttribute("type","macro")
     self:SetAttribute("macrotext",nat)
@@ -449,7 +459,6 @@ local function ensureHeader()
     header:SetAttribute("resolve",RESOLVE)
     header:SetAttribute("_onstate-pad",[[self:SetAttribute("pad-state",newstate) self:RunAttribute("resolve")]])
     header:SetAttribute("_onstate-padform",[[self:SetAttribute("pad-form",newstate) self:RunAttribute("resolve")]])
-    header:SetAttribute("_onstate-padswim",[[self:SetAttribute("pad-swim",tostring(newstate)=="1" and "1" or "0") self:RunAttribute("resolve")]])
     header:SetAttribute("settrig",SETTRIG)
     header:SetAttribute("_onstate-padmodkey",[[self:SetAttribute("trig-m",tostring(newstate)=="1" and 1 or nil) self:RunAttribute("settrig")]])
     return header
@@ -702,16 +711,24 @@ function P.apply()
             b:SetAttribute("jumpkey",(key=="A" or own=="JUMP") or nil)
             -- the game's own button per layer, and a press of it
             local gi=idx[key]
-            local nat=nativeClick(P.KEYS[key],key)
+            local nat,natFrame=nativeClick(P.KEYS[key],key)
             b:SetAttribute("native",nat)
+            -- (the press split in two, for the jump key's hold)
+            local nb=natFrame and P.natives[key] and nat:match("^/click (%S+ %S+) 1")
+            b:SetAttribute("nativedn",nb and ("/click "..nb.." 1") or nil)
+            b:SetAttribute("nativeup",nb and ("/click "..nb.." 0") or nil)
             for _,layer in ipairs(P.LAYERS) do
                 local gb=gi and bars[layer] and bars[layer][gi]
                 if gb then
                     SecureHandlerSetFrameRef(b,"nb:"..layer,gb)
                     local name=gb:GetName()
                     b:SetAttribute("native:"..layer,name and ("/click "..name.." LeftButton 1\n/click "..name.." LeftButton 0") or nil)
+                    b:SetAttribute("nativedn:"..layer,name and ("/click "..name.." LeftButton 1") or nil)
+                    b:SetAttribute("nativeup:"..layer,name and ("/click "..name.." LeftButton 0") or nil)
                 else
                     b:SetAttribute("native:"..layer,nil)
+                    b:SetAttribute("nativedn:"..layer,nil)
+                    b:SetAttribute("nativeup:"..layer,nil)
                 end
                 local holdAny=false
                 for _,set in ipairs({"holdlb","holdrb","lbrb"}) do
@@ -787,7 +804,6 @@ function P.apply()
     RegisterStateDriver(h,"padform",table.concat(fparts,";"))
     h:SetAttribute("pad-mod","0")
     RegisterStateDriver(h,"padmodkey","[mod:shift][mod:ctrl][mod:alt] 1; 0")
-    RegisterStateDriver(h,"padswim","[swimming] 1; 0")
     h:Execute([[self:RunAttribute("resolve")]])
     P.applied={count=count,mods=mods,forms=forms,lt=li,rt=ri,lb=lbi,rb=rbi}
     if C.refresh then C.refresh() end
@@ -795,7 +811,7 @@ function P.apply()
 end
 function P.disable()
     if combat() then pending=true; return end
-    if header then UnregisterStateDriver(header,"pad"); UnregisterStateDriver(header,"padswim"); ClearOverrideBindings(header) end
+    if header then UnregisterStateDriver(header,"pad"); ClearOverrideBindings(header) end
     P.applied=nil
 end
 
@@ -1426,11 +1442,11 @@ function P.command(rest)
             local h=P.header()
             local b=_G.ThorPad_A
             local parts={"swimming="..tostring(IsSwimming and IsSwimming()),
-                "pad-swim="..tostring(h and h:GetAttribute("pad-swim")).."("..type(h and h:GetAttribute("pad-swim"))..")",
+                "jumpup="..tostring(b and b:GetAttribute("jumpup")),
                 "pad-mod="..tostring(h and h:GetAttribute("pad-mod")),
                 "pad-ui="..tostring(h and h:GetAttribute("pad-ui"))}
             if b then
-                parts[#parts+1]="jumpkey="..tostring(b:GetAttribute("jumpkey")).." r:bare:k="..tostring(b:GetAttribute("r:bare:k"))
+                parts[#parts+1]="jumpkey="..tostring(b:GetAttribute("jumpkey")).." dn="..tostring(b:GetAttribute("nativedn:bare") or b:GetAttribute("nativedn")).." r:bare:k="..tostring(b:GetAttribute("r:bare:k"))
                     .." L:bare="..tostring(b:GetAttribute("L:bare")).." nativebind="..tostring(b:GetAttribute("nativebind"))
                 for c=1,(b:GetAttribute("combos") or 0) do
                     local combo=b:GetAttribute("combo"..c)
