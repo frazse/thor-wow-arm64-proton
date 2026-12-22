@@ -720,13 +720,32 @@ local function buildRowAuras(b,unit)
             layout={elementSpacing=0,groupSpacing=0,elementWidth=1,elementHeight=1,layoutIndex=i},
             initializeFrame=function(slot)
                 pcall(slot.EnableMouse,slot,false)
-                -- (the edge hangs from the game's frame, round the whole row)
-                for _,pt in ipairs({{"TOPLEFT","TOPRIGHT",nil,3},{"BOTTOMLEFT","BOTTOMRIGHT",nil,3},{"TOPLEFT","BOTTOMLEFT",3},{"TOPRIGHT","BOTTOMRIGHT",3}}) do
-                    local t=slot:CreateTexture(nil,"OVERLAY")
-                    t:SetPoint(pt[1],b,pt[1]); t:SetPoint(pt[2],b,pt[2])
-                    if pt[3] then t:SetWidth(pt[3]) else t:SetHeight(pt[4]) end
-                    t:SetColorTexture(col[1],col[2],col[3],1)
+                -- (the edge hangs from the game's frame, round the whole row:
+                -- its colour, then a black line inside it, so it shows on
+                -- any class colour - a poison's green on a hunter's)
+                local function edge(inset,thick,r,g,bl,layer)
+                    for _,pt in ipairs({{"TOPLEFT","TOPRIGHT",1,-1,-1,-1},{"BOTTOMLEFT","BOTTOMRIGHT",1,1,-1,1},
+                            {"TOPLEFT","BOTTOMLEFT",1,-1,1,1,true},{"TOPRIGHT","BOTTOMRIGHT",-1,-1,-1,1,true}}) do
+                        local t=slot:CreateTexture(nil,"OVERLAY",nil,layer)
+                        t:SetPoint(pt[1],b,pt[1],pt[3]*inset,pt[4]*inset)
+                        t:SetPoint(pt[2],b,pt[2],pt[5]*inset,pt[6]*inset)
+                        if pt[7] then t:SetWidth(thick) else t:SetHeight(thick) end
+                        t:SetColorTexture(r,g,bl,1)
+                    end
                 end
+                edge(0,3,col[1],col[2],col[3],2)
+                edge(3,1,0,0,0,1)
+                -- the game's own mark for the kind, beside the auras
+                local mark=slot:CreateTexture(nil,"OVERLAY",nil,3)
+                mark:SetSize(16,16); mark:SetPoint("RIGHT",b,"RIGHT",-54,0)
+                local okA,set=false,false
+                if mark.SetAtlas then okA,set=pcall(mark.SetAtlas,mark,"RaidFrame-Icon-Debuff"..kind) end
+                if not okA or set==false then
+                    mark:SetTexture("Interface\\RaidFrame\\Raid-Icon-Debuff"..kind)
+                end
+                local back=slot:CreateTexture(nil,"OVERLAY",nil,2)
+                back:SetPoint("TOPLEFT",mark,"TOPLEFT",-1,1); back:SetPoint("BOTTOMRIGHT",mark,"BOTTOMRIGHT",1,-1)
+                back:SetColorTexture(0,0,0,.85)
             end})
     end
     if not ok then for _,c in ipairs({orbs,buffs,disp}) do pcall(c.Hide,c) end return false end
@@ -766,12 +785,14 @@ local function unitButton(parent,name,unit,w,h,small)
     b:SetSize(w,h)
     b:SetAttribute("type","target"); b:SetAttribute("unit",unit)
     b:RegisterForClicks("AnyUp"); b:SetAttribute("useOnKeyDown",false)
-    C.fill(b,.11,.14,.17)
+    -- (a black outline round each row: the frame's own edge, the bar 1 in)
+    C.fill(b,0,0,0,1)
     b.hp=CreateFrame("StatusBar",nil,b)
     b.hp:SetStatusBarTexture("Interface/Buttons/WHITE8X8")
     b.hp:SetPoint("TOPLEFT",1,-1); b.hp:SetPoint("BOTTOMRIGHT",-1,1)
     b.hp:SetMinMaxValues(0,1); b.hp:SetValue(0)
     b.hp:SetStatusBarColor(.2,.5,.3,.85)
+    local empty=b.hp:CreateTexture(nil,"BACKGROUND"); empty:SetAllPoints(); empty:SetColorTexture(.11,.14,.17,1)
     if b.SetClipsChildren then pcall(b.SetClipsChildren,b,true) end
     -- heals on their way: from the end of the health fill, the full width
     b.heal=CreateFrame("StatusBar",nil,b)
@@ -853,7 +874,7 @@ local function paintUnit(b,short)
         -- (the name stops before the icons)
         b.name:SetWidth(math.max(30,(b:GetWidth() or 100)-10-#list*16))
     end
-    if b.auras then b.name:SetWidth(math.max(30,(b:GetWidth() or 100)-10-48)) end
+    if b.auras then b.name:SetWidth(math.max(30,(b:GetWidth() or 100)-10-48-18)) end
     local st=""
     if UnitIsDeadOrGhost and UnitIsDeadOrGhost(u) then st="dead"
     elseif UnitIsConnected and not UnitIsConnected(u) then st="off" end
