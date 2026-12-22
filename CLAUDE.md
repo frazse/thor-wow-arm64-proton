@@ -79,6 +79,9 @@ Forever Leveling BiS (FLB).
 - **The game's swing bars** (`SwingTimer*Frame`, `showSwingTimer` CVar) are
   mirrored on Home. The game times nothing for wands, so the wand bar is our
   own, from each Shoot that goes off and `UnitRangedDamage`.
+- **State driver values may arrive as numbers.** `RegisterStateDriver(h,"x","[swimming] 1; 0")`
+  can hand `_onstate-x` the number 1, so `newstate=="1"` never matches.
+  Compare with `tostring(newstate)=="1"` (the swim-up Jump on A, alpha.176).
 - **Input stack.** "Is a game window open" is read from
   `GamepadSharedUtility.InputBindingManager` (Pad.lua `gameWindowOpen`). Our
   binds stand aside then, through the header's `pad-ui` attribute.
@@ -137,6 +140,6 @@ Forever Leveling BiS (FLB).
 ## Debug commands
 
 `/thorcompanion` followed by `window on|off|auto|reset`, `smart`, `targetauras`, `frames <text>`,
-`pad windows`, `bagcheck`, `hide <group> on|off`, `card <left|right|center>
+`pad windows`, `pad swim` (A's binding while swimming), `bagcheck`, `hide <group> on|off`, `card <left|right|center>
 <id|none>`. Most write to the log in SavedVariables, so `/reload` before
 copying the file off the Thor.
