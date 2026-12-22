@@ -63,14 +63,15 @@ local function isRed(c) return type(c)=="table" and (c.r or 0)>.9 and (c.g or 1)
 -- hidden tooltip of our own (the game's tooltip data doesn't always carry
 -- the colours).
 local scan
-local function tipLines(bag,slot)
+-- (method: SetBagItem (bag, slot) or SetInventoryItem ("player", slot))
+local function scanLines(method,...)
     if not scan then
         scan=CreateFrame("GameTooltip","ThorCompanionScanTip",UIParent,"GameTooltipTemplate")
         scan:SetOwner(UIParent,"ANCHOR_NONE")
     end
     scan:ClearLines()
     scan:SetOwner(UIParent,"ANCHOR_NONE")
-    local ok=pcall(scan.SetBagItem,scan,bag,slot)
+    local ok=pcall(scan[method],scan,...)
     if not ok then return end
     local out={}
     for i=2,scan:NumLines() do
@@ -85,6 +86,20 @@ local function tipLines(bag,slot)
     end
     scan:Hide()
     return out
+end
+local function tipLines(bag,slot) return scanLines("SetBagItem",bag,slot) end
+-- an item's tooltip as text with its colours, its name first
+local function itemText(o,lines)
+    local function hex(c) return string.format("|cff%02x%02x%02x",(c.r or 1)*255,(c.g or 1)*255,(c.b or 1)*255) end
+    local out={}
+    if o then
+        local q=o.quality and qcolor(o.quality) or {1,1,1}
+        out[1]=hex({r=q[1],g=q[2],b=q[3]})..(o.name or "?").."|r"
+    end
+    for _,l in ipairs(lines or {}) do
+        if l.text and l.text~="" then out[#out+1]=hex(l.c)..l.text.."|r" end
+    end
+    return table.concat(out,"\n")
 end
 -- The proficiency each armour / weapon type needs: its spell, known or
 -- not (by class and subclass ID, so it doesn't depend on the language).
@@ -572,11 +587,47 @@ function char:build(frame)
         self.rows[i]=r
     end
     -- list paging
-    self.upBtn=C.button(frame,"Prev",60,28,function() self.offset=math.max(0,self.offset-18); C.refresh() end)
+    self.upBtn=C.button(frame,"Prev",60,28,function() self.offset=math.max(0,self.offset-(self.per or 18)); C.refresh() end)
     self.upBtn:SetPoint("BOTTOMLEFT",0,0)
-    self.downBtn=C.button(frame,"Next",60,28,function() self.offset=self.offset+18; C.refresh() end)
+    self.downBtn=C.button(frame,"Next",60,28,function() self.offset=self.offset+(self.per or 18); C.refresh() end)
     self.downBtn:SetPoint("BOTTOMLEFT",66,0)
-    self.back=C.button(frame,"Back to gear",140,28,function() self.pick=nil; C.refresh() end)
+    -- picking a slot: the right column shows the items (the one tapped,
+    -- then what you wear there), scrolled with a drag or the wheel
+    local info=CreateFrame("ScrollFrame",nil,frame)
+    info:SetPoint("TOPLEFT",colW+10,-38); info:SetSize(colW,10*ROW-2)
+    C.fill(info,.06,.075,.09)
+    local body=CreateFrame("Frame",nil,info); body:SetSize(colW,10*ROW)
+    info:SetScrollChild(body)
+    local txt=C.label(body,12,{.85,.88,.9}); txt:SetPoint("TOPLEFT",6,-6); txt:SetWidth(colW-12); txt:SetJustifyH("LEFT")
+    if txt.SetWordWrap then txt:SetWordWrap(true) end
+    if txt.SetSpacing then txt:SetSpacing(2) end
+    local function scrollTo(y)
+        local max=math.max(0,(txt:GetStringHeight() or 0)+12-(10*ROW-2))
+        info:SetVerticalScroll(math.max(0,math.min(max,y)))
+    end
+    info:EnableMouseWheel(true)
+    info:SetScript("OnMouseWheel",function(_,d) scrollTo(info:GetVerticalScroll()-d*40) end)
+    info:EnableMouse(true)
+    local dragY,start
+    info:SetScript("OnMouseDown",function() local _,y=GetCursorPosition(); dragY=y/(info:GetEffectiveScale() or 1); start=info:GetVerticalScroll() end)
+    info:SetScript("OnMouseUp",function() dragY=nil end)
+    info:SetScript("OnUpdate",function()
+        if not dragY then return end
+        if not IsMouseButtonDown("LeftButton") then dragY=nil return end
+        local _,y=GetCursorPosition(); y=y/(info:GetEffectiveScale() or 1)
+        scrollTo(start+(y-dragY))
+    end)
+    self.info,self.infoText=info,txt
+    self.infoSet=function(text)
+        if text~=self.infoShown then
+            self.infoShown=text
+            txt:SetText(text or "")
+            body:SetHeight(math.max(10*ROW,(txt:GetStringHeight() or 0)+12))
+            info:SetVerticalScroll(0)
+        end
+    end
+    info:Hide()
+    self.back=C.button(frame,"Back to gear",140,28,function() self.pick=nil; self.look=nil; C.refresh() end)
     self.back:SetPoint("BOTTOMRIGHT",0,0)
     self.status=C.label(frame,14,{.75,.8,.84})
     self.status:SetPoint("BOTTOMLEFT",140,8); self.status:SetWidth(280)
@@ -587,14 +638,20 @@ function char:tapRow(i)
     if not item then return end
     if self.view~="gear" then return end
     if not self.pick then
-        if item.slot then self.pick=item.slot; self.offset=0; C.refresh() end
+        if item.slot then self.pick=item.slot; self.look=nil; self.offset=0; C.refresh() end
         return
     end
-    -- picking: the row's own secure /equipslot did the equipping
+    -- picking: the first tap shows the item; the second is the row's own
+    -- secure /equipslot (set on the row shown), which did the equipping
     if item.equipFrom then
+        if self.look~=item.equipFrom then
+            self.look=item.equipFrom
+            C.refresh()
+            return
+        end
         if combat() then return notice("Leave combat to change gear.") end
         notice("Equipping "..item.equipFrom.name)
-        self.pick=nil
+        self.pick=nil; self.look=nil
         C.refresh()
     end
 end
@@ -640,7 +697,8 @@ function char:refresh()
     elseif self.view=="rep" then items=reputations()
     else items=skills() end
     -- gear: two columns of ten; lists: two columns, paged
-    local per=gear and 20 or 18
+    local per=gear and (self.pick and 10 or 20) or 18
+    self.per=per
     if not gear or self.pick then
         self.offset=math.max(0,math.min(self.offset,math.max(0,#items-per)))
     else self.offset=0 end
@@ -663,8 +721,9 @@ function char:refresh()
         if not combat() then
             local o=it and it.equipFrom
             local id=o and o.link and o.link:match("item:(%d+)")
-            r:SetAttribute("type",(id and self.pick) and "macro" or nil)
-            r:SetAttribute("macrotext",(id and self.pick) and ("/equipslot "..self.pick.." item:"..id) or nil)
+            local armed=id and self.pick and o==self.look
+            r:SetAttribute("type",armed and "macro" or nil)
+            r:SetAttribute("macrotext",armed and ("/equipslot "..self.pick.." item:"..id) or nil)
         end
         if it then
             r:Show()
@@ -683,6 +742,8 @@ function char:refresh()
             end
             r.value:SetText(it.value or "")
             r.up:SetText(it.up or "")
+            -- (the item tapped while picking: lit, a second tap equips it)
+            if it.equipFrom and it.equipFrom==self.look then r.bg:SetColorTexture(.13,.27,.35,1) end
             if it.bar then
                 local c=it.color or {.3,.6,.9}
                 r.bar:SetColorTexture(c[1],c[2],c[3],.9)
@@ -695,9 +756,29 @@ function char:refresh()
     self.upBtn:SetShown(paged and self.offset>0)
     self.downBtn:SetShown(paged and self.offset+per<#items)
     self.back:SetShown(gear and self.pick~=nil)
+    -- the item details while picking
+    local picking=gear and self.pick~=nil
+    self.info:SetShown(picking)
+    if picking then
+        local parts={}
+        -- (the tapped item still in the list: it may have gone)
+        local look
+        for _,it in ipairs(items) do if it.equipFrom and it.equipFrom==self.look then look=it.equipFrom end end
+        self.look=look
+        if look then
+            parts[#parts+1]="|cff8fd18fSelected|r  (tap again to equip)\n"..itemText(look,tipLines(look.bag,look.slot))
+        end
+        local cur=equipped(self.pick)
+        if cur then
+            parts[#parts+1]="|cffd9b55aWearing|r\n"..itemText(cur,scanLines("SetInventoryItem","player",self.pick))
+        else
+            parts[#parts+1]="|cffd9b55aWearing|r\nNothing in this slot."
+        end
+        self.infoSet(table.concat(parts,"\n\n"))
+    end
     local msg=(self.msg and GetTime()<(self.msgUntil or 0)) and self.msg or nil
     if gear and self.pick and not msg then
-        for _,s in ipairs(SLOTS) do if s[1]==self.pick then msg="Pick an item for "..s[2]..(combat() and " (after combat)" or "") end end
+        for _,s in ipairs(SLOTS) do if s[1]==self.pick then msg=(self.look and "Tap it again to equip" or "Tap an item for "..s[2])..(combat() and " (after combat)" or "") end end
     elseif gear and not msg then
         msg="Tap a slot to swap it.  green + = better item in your bags"
     end
