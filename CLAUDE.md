@@ -1,0 +1,122 @@
+# Working on ThorCompanion (ThorSplit v2)
+
+Notes for Claude (or anyone) picking up work on the dual-screen WoW addon in
+this fork. Branch: `thorsplit-v2`. The addon lives in
+`thorsplit/addon/ThorCompanion`.
+
+## What it is
+
+ThorCompanion runs on the AYN Thor's second (bottom) screen while WoW Forever
+runs on the main one, with the game's controller UI. The goal is to replace
+the game's on-screen UI with the second screen: pads with our own binds,
+cards beside them, and pages that follow the game's windows.
+
+There must be no dependency on ControllerForever (CF), OpenMap or
+OpenMap_MiniMap. Polestar is allowed as an optional dependency, and so is
+Forever Leveling BiS (FLB).
+
+## Rules
+
+- **Write our own code.** The repo is MIT. CF is "All rights reserved",
+  KroGamepadBags, Polestar and DS-Forever are GPL-3, and FLB is "all rights
+  reserved". Read them for behaviour or public API only, and never copy
+  their code or data into the repo.
+- **Polestar and FLB only at run time.** Calling their functions while the
+  game runs is fine, and so is pointing at Polestar's logo texture by path.
+- **Don't redistribute FLB.** Never add it to the repo or to an install
+  script; the user installs it himself.
+- **Every change bumps the version:** `## Version: 0.5.0-alpha.N` in
+  `ThorCompanion.toc`. It was alpha.159 when this file was written.
+- **Check syntax before committing:** every edited Lua file must load.
+  `load()` through lupa works:
+  `python3 -I -c "from lupa import LuaRuntime; L=LuaRuntime(); c=L.eval('function(s) local f,e=load(s) return e end'); print(c(open('X.lua').read()) or 'OK')"`
+- **Commit as frazse:**
+  `git -c user.name=frazse -c user.email=djozyff@gmail.com commit`
+- **Push:** run `git ls-remote origin refs/heads/thorsplit-v2` first, then
+  `git -c push.negotiate=true push origin HEAD:thorsplit-v2`.
+- **Install on the Thor (the user does this):**
+  `cd ~/thor-wow-arm64-proton; git pull; ./scripts/install-thorsplit.sh`,
+  then `/reload` in the game.
+
+## The Thor
+
+- Host `armada@azuATM`, at 192.168.1.115.
+- SavedVariables with the debug log:
+  `.../_forever_/WTF/Account/GOKU91/SavedVariables/ThorCompanion.lua`.
+  The `ThorCompanionAccountDB.log` table is written on `/reload`.
+- Taint log: `_forever_/Logs/taint.log`. Turn it on with
+  `/console taintLog 1`; it's written on `/reload`.
+
+## What this client does (learned the hard way)
+
+- **Secret values in combat.** Use `C.readable`, `C.number` and `pcall`.
+  An unreadable number can still be passed straight to
+  `StatusBar:SetValue` or `SetCooldown`.
+- **Auras are closed in combat.** Every aura API errors there:
+  `GetAuraDataByIndex`, `GetUnitAuraInstanceIDs` ("Auras cannot be accessed
+  when secret while tainted"). The target card therefore times your own
+  casts instead, from each spell's description ("over 18 sec").
+- **Functions moved to C_*.** `C_Spell.IsAutoRepeatSpell`,
+  `C_Spell.IsCurrentSpell`, `C_Item.IsEquippedItemType`;
+  `GetItemSubClassInfo` returns nil here, so English names are the
+  fallback. The combat log (CLEU) isn't available to addons.
+- **Taint.** Never assign globals such as `StaticPopupDialogs`, never call
+  `CloseAllBags`, and never write fields onto Blizzard frames; keep state in
+  local tables. `hooksecurefunc` and `HookScript` are fine.
+- **Hiding the game's frames.** Only alpha 0, held by a `SetAlpha` hook
+  (Hide.lua). The minimap's arrows ignore alpha, so the minimap itself is
+  hidden out of combat while it isn't docked on Home.
+- **The game's swing bars** (`SwingTimer*Frame`, `showSwingTimer` CVar) are
+  mirrored on Home. The game times nothing for wands, so the wand bar is our
+  own, from each Shoot that goes off and `UnitRangedDamage`.
+- **Input stack.** "Is a game window open" is read from
+  `GamepadSharedUtility.InputBindingManager` (Pad.lua `gameWindowOpen`). Our
+  binds stand aside then, through the header's `pad-ui` attribute.
+
+## Files (load order in the .toc)
+
+- Core: pages (`C.register(id,title,panel,hidden)`), `C.selectPage`, the
+  Polestar logo button, slash commands.
+- Pad, PadView: binds (sets, layers, holds), the pads drawn on the second
+  screen, range and power tints, flash and glow.
+- Cards: the cards beside the pads (pet, target, party, raid, cooldowns,
+  status, buffs, tick, totems), plus overlays that come and go: Rolls, Chat
+  and Group requests, each with a pulsing strip on its side. A middle chat
+  moves the side cards aside.
+- Binds, Settings: the bind editor, and Settings with General | Main
+  screen | Binds.
+- Shop, Windows, NPC, Professions: pages that follow the game's windows —
+  vendor, trainer, mail, trade, spellbook, talents, Talk (gossip and
+  quests), Loot, Flights, Professions.
+- Find, Guide, Dungeon: Polestar at run time — Find, Training and Guides;
+  the guide; the dungeon view and Dungeon card.
+- Quests, Inventory, Character, Home, Hide, Radar, MinimapDock, MapMarkers,
+  WorldMapDock and the others: as their names say.
+
+## Still to do
+
+- Auction House page.
+- Controller (D-pad) navigation in the Binds editor.
+- Cards: target-of-target or threat, and Nearby.
+- A death and repair helper: corpse distance and arrow, spirit healer cost,
+  then the nearest repair vendor through Find.
+- Friends list with whisper and invite buttons.
+- Gathering tracking buttons (Find Herbs, Find Minerals) on Professions.
+- A review of wasted space on every tab, once the user sends photos.
+
+## Waiting for the user to test
+
+- Smart attack on a warrior or rogue: ranged when out of melee range, with
+  the icon and name switching to match.
+- The controller UI's swing circle gone from the main screen.
+- Find, Training, Guides, Talk, Loot, Flights, Rolls, Chat, Group card,
+  Professions, and the dungeon view and Dungeon card in a run.
+- Settings > Main screen: each toggle hides the game's version. Frames that
+  still show can be found with `/thorcompanion frames <text>`.
+
+## Debug commands
+
+`/thorcompanion` followed by `smart`, `targetauras`, `frames <text>`,
+`pad windows`, `bagcheck`, `hide <group> on|off`, `card <left|right|center>
+<id|none>`. Most write to the log in SavedVariables, so `/reload` before
+copying the file off the Thor.
