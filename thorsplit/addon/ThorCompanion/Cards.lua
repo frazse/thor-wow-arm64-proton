@@ -489,6 +489,118 @@ register("target",{title="Target",
 -- work in combat; each shows only while its unit exists.
 ---------------------------------------------------------------------------
 local CLASSCOL=RAID_CLASS_COLORS or {}
+-- What a row shows besides health: heals on their way, heals over time
+-- and a debuff you can remove.
+--   Incoming heals: the game's prediction (UnitGetIncomingHeals), drawn
+--     from the end of the health fill. Health is secret in combat, so the
+--     values go to the bars as they are, never added up here.
+--   Heals over time: out of combat every one on the member (its aura);
+--     in combat the aura APIs are closed, so only yours, timed from your
+--     casts ("... over 12 sec" in the spell's description).
+--   Dispel: out of combat the auras you can remove (the game's
+--     HARMFUL|RAID filter); in combat what the game's own party / raid
+--     frames mark (their dispel icons and overlay, drawn by its own code).
+local DISPELCOL={Magic={.2,.6,1},Curse={.64,.2,.93},Disease={.6,.4,0},Poison={0,.6,.1}}
+local function isHot(id)
+    if not id then return false end
+    local d=lasts(id)
+    if not d then return false end
+    local ok,yes=pcall(function()
+        local t=(C_Spell and C_Spell.GetSpellDescription and C_Spell.GetSpellDescription(id)) or (GetSpellDescription and GetSpellDescription(id))
+        return C.readable(t) and type(t)=="string" and t:lower():find("heal",1,true) and t:lower():find("over",1,true) and true or false
+    end)
+    return ok and yes
+end
+local hotCasts,sentTo={},{}
+local function unitByName(name)
+    if not name then return end
+    local short=name:match("^([^%-]+)") or name
+    local units={"player","party1","party2","party3","party4"}
+    if IsInRaid and IsInRaid() then for i=1,40 do units[#units+1]="raid"..i end end
+    for _,u in ipairs(units) do
+        local ok,n=pcall(UnitName,u)
+        if ok and C.readable(n) and (n==name or n==short) then return u end
+    end
+end
+do
+    local f=CreateFrame("Frame")
+    f:RegisterUnitEvent("UNIT_SPELLCAST_SENT","player")
+    f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED","player")
+    f:SetScript("OnEvent",function(_,event,_,a2,a3,a4)
+        if event=="UNIT_SPELLCAST_SENT" then
+            -- (unit, target's name, cast GUID, spell ID)
+            if C.readable(a2) and type(a2)=="string" and C.readable(a3) and a3 then sentTo[a3]=a2 end
+            return
+        end
+        -- (unit, cast GUID, spell ID)
+        local guid,sid=a2,C.number(a3)
+        local name=C.readable(guid) and guid and sentTo[guid]
+        if C.readable(guid) and guid then sentTo[guid]=nil end
+        if not (sid and isHot(sid)) then return end
+        local u=unitByName(name) or (not name and "player") or nil
+        local ok,g=pcall(UnitGUID,u or "none")
+        if not (u and ok and C.readable(g) and g) then return end
+        hotCasts[g]=hotCasts[g] or {}
+        hotCasts[g][sid]={start=GetTime(),dur=lasts(sid),icon=(C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(sid)) or nil}
+    end)
+end
+local function unitHots(u,max)
+    local out={}
+    if not (InCombatLockdown and InCombatLockdown()) then
+        for i=1,40 do
+            local a=auraAt(u,i,"HELPFUL")
+            if not a then break end
+            local ok,row=pcall(function()
+                if (a.duration or 0)>0 and isHot(a.spellId) then
+                    return {icon=a.icon,start=a.expirationTime-a.duration,dur=a.duration,own=mine(a)}
+                end
+            end)
+            if ok and row then out[#out+1]=row end
+        end
+    else
+        local ok,g=pcall(UnitGUID,u)
+        local list=ok and C.readable(g) and g and hotCasts[g]
+        local now=GetTime()
+        for id,t in pairs(list or {}) do
+            if now>=t.start+t.dur then list[id]=nil
+            else out[#out+1]={icon=t.icon,start=t.start,dur=t.dur,own=true} end
+        end
+    end
+    -- yours first, then the soonest to end
+    table.sort(out,function(a,b)
+        if a.own~=b.own then return a.own and true or false end
+        return a.start+a.dur<b.start+b.dur
+    end)
+    while #out>max do table.remove(out) end
+    return out
+end
+-- the game's own frame for a unit (compact party / raid frames, then the
+-- old party frames): its dispel marks are drawn by the game's code
+local GAMEFRAMES={}
+for i=1,5 do GAMEFRAMES[#GAMEFRAMES+1]="CompactPartyFrameMember"..i end
+for i=1,40 do GAMEFRAMES[#GAMEFRAMES+1]="CompactRaidFrame"..i end
+local function gameDispel(u)
+    for _,n in ipairs(GAMEFRAMES) do
+        local f=_G[n]
+        if f then
+            local ok,yes=pcall(function()
+                -- (shown, even while kept see-through by Hide.lua)
+                if f.unit~=u or not f:IsShown() then return false end
+                for _,d in ipairs(f.dispelDebuffFrames or {}) do if d:IsShown() then return true end end
+                for _,k in ipairs({"DispelOverlay","dispelOverlay"}) do if f[k] and f[k]:IsShown() then return true end end
+                return false
+            end)
+            if ok and yes then return "any" end
+        end
+    end
+end
+local function unitDispel(u)
+    if InCombatLockdown and InCombatLockdown() then return gameDispel(u) end
+    local a=auraAt(u,1,"HARMFUL|RAID")
+    if not a then return end
+    local ok,kind=pcall(function() return C.readable(a.dispelName) and a.dispelName end)
+    return ok and kind or "any"
+end
 local function unitButton(parent,name,unit,w,h,small)
     local b=CreateFrame("Button",name,parent,"SecureActionButtonTemplate")
     b:SetSize(w,h)
@@ -500,12 +612,44 @@ local function unitButton(parent,name,unit,w,h,small)
     b.hp:SetPoint("TOPLEFT",1,-1); b.hp:SetPoint("BOTTOMRIGHT",-1,1)
     b.hp:SetMinMaxValues(0,1); b.hp:SetValue(0)
     b.hp:SetStatusBarColor(.2,.5,.3,.85)
-    b.name=C.label(b.hp,small and 9 or 12,{.95,.97,1})
+    if b.SetClipsChildren then pcall(b.SetClipsChildren,b,true) end
+    -- heals on their way: from the end of the health fill, the full width
+    b.heal=CreateFrame("StatusBar",nil,b)
+    b.heal:SetStatusBarTexture("Interface/Buttons/WHITE8X8")
+    b.heal:SetStatusBarColor(.45,1,.55,.45)
+    b.heal:SetFrameLevel(b.hp:GetFrameLevel()+1)
+    local fill=b.hp:GetStatusBarTexture()
+    b.heal:SetPoint("TOPLEFT",fill,"TOPRIGHT"); b.heal:SetPoint("BOTTOMLEFT",fill,"BOTTOMRIGHT")
+    b.heal:SetWidth(w-2)
+    b.heal:SetMinMaxValues(0,1); b.heal:SetValue(0)
+    -- (the name, status, HoTs and dispel mark above the bars)
+    b.top=CreateFrame("Frame",nil,b)
+    b.top:SetAllPoints(b); b.top:SetFrameLevel(b.hp:GetFrameLevel()+3)
+    b.disp={}
+    for i,pt in ipairs({{"TOPLEFT","TOPRIGHT",nil,2},{"BOTTOMLEFT","BOTTOMRIGHT",nil,2},{"TOPLEFT","BOTTOMLEFT",2},{"TOPRIGHT","BOTTOMRIGHT",2}}) do
+        local t=b.top:CreateTexture(nil,"OVERLAY")
+        t:SetPoint(pt[1]); t:SetPoint(pt[2])
+        if pt[3] then t:SetWidth(small and 2 or 3) else t:SetHeight(small and 2 or 3) end
+        t:Hide(); b.disp[i]=t
+    end
+    if not small then
+        b.hots={}
+        for i=1,3 do
+            local ic=CreateFrame("Frame",nil,b.top)
+            ic:SetSize(14,14); ic:SetPoint("RIGHT",b.top,"RIGHT",-4-(i-1)*16,0)
+            ic.t=ic:CreateTexture(nil,"ARTWORK"); ic.t:SetAllPoints(); ic.t:SetTexCoord(.08,.92,.08,.92)
+            ic.cd=CreateFrame("Cooldown",nil,ic,"CooldownFrameTemplate"); ic.cd:SetAllPoints()
+            if ic.cd.SetHideCountdownNumbers then ic.cd:SetHideCountdownNumbers(true) end
+            ic:Hide(); b.hots[i]=ic
+        end
+    end
+    b.name=C.label(b.top,small and 9 or 12,{.95,.97,1})
+    b.name:SetFont(STANDARD_TEXT_FONT,small and 9 or 12,"OUTLINE")
     b.name:SetPoint(small and "CENTER" or "LEFT",small and 0 or 5,0)
     if b.name.SetWordWrap then b.name:SetWordWrap(false) end
     b.name:SetWidth(w-(small and 2 or 10))
     b.name:SetJustifyH(small and "CENTER" or "LEFT")
-    b.status=C.label(b.hp,small and 8 or 10,{1,.55,.5}); b.status:SetPoint(small and "BOTTOM" or "RIGHT",small and 0 or -5,small and 1 or 0)
+    b.status=C.label(b.top,small and 8 or 10,{1,.55,.5}); b.status:SetFont(STANDARD_TEXT_FONT,small and 8 or 10,"OUTLINE"); b.status:SetPoint(small and "BOTTOM" or "RIGHT",small and 0 or -5,small and 1 or 0)
     b.unit=unit
     RegisterStateDriver(b,"visibility","[@"..unit..",exists] show; hide")
     return b
@@ -520,6 +664,27 @@ local function paintUnit(b,short)
     local c=CLASSCOL[class or ""]
     if c then b.hp:SetStatusBarColor(c.r*.75,c.g*.75,c.b*.75,.9) end
     unitBar(b.hp,UnitHealth(u),UnitHealthMax(u))
+    -- (straight from the game to the bar: secret in combat)
+    local inc=UnitGetIncomingHeals and select(2,pcall(UnitGetIncomingHeals,u))
+    b.heal:SetWidth(b.hp:GetWidth())
+    unitBar(b.heal,inc,UnitHealthMax(u))
+    b.heal:SetShown(inc~=nil)
+    local kind=unitDispel(u)
+    local dc=kind and (DISPELCOL[kind] or {1,.85,.2})
+    for _,t in ipairs(b.disp) do
+        if dc then t:SetColorTexture(dc[1],dc[2],dc[3],1); t:Show() else t:Hide() end
+    end
+    if b.hots then
+        local list=unitHots(u,#b.hots)
+        for i,ic in ipairs(b.hots) do
+            local h=list[i]
+            if h then
+                ic.t:SetTexture(h.icon); ic.t:SetDesaturated(not h.own)
+                pcall(ic.cd.SetCooldown,ic.cd,h.start,h.dur)
+                ic:Show()
+            else ic:Hide() end
+        end
+    end
     local st=""
     if UnitIsDeadOrGhost and UnitIsDeadOrGhost(u) then st="dead"
     elseif UnitIsConnected and not UnitIsConnected(u) then st="off" end
