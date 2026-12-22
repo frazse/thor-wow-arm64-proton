@@ -494,9 +494,11 @@ local CLASSCOL=RAID_CLASS_COLORS or {}
 --   Incoming heals: the game's prediction (UnitGetIncomingHeals), drawn
 --     from the end of the health fill. Health is secret in combat, so the
 --     values go to the bars as they are, never added up here.
---   Heals over time: out of combat every one on the member (its aura);
---     in combat the aura APIs are closed, so only yours, timed from your
---     casts ("... over 12 sec" in the spell's description).
+--   Your buffs on the member (HoTs, Mark of the Wild...), then other
+--     players' heals over time (greyed). Out of combat from its auras; in
+--     combat the aura APIs are closed, so yours only: what was on it as
+--     the fight began, and what you cast on it since, timed from each
+--     spell's description ("... over 12 sec", "for 30 min").
 --   Dispel: out of combat the auras you can remove (the game's
 --     HARMFUL|RAID filter); in combat what the game's own party / raid
 --     frames mark (their dispel icons and overlay, drawn by its own code).
@@ -511,7 +513,9 @@ local function isHot(id)
     end)
     return ok and yes
 end
-local hotCasts,sentTo={},{}
+-- your buffs per member (GUID -> spell ID -> {start,dur,icon}): read out
+-- of combat, carried into it and added to by your casts there
+local yours,sentTo={},{}
 local function unitByName(name)
     if not name then return end
     local short=name:match("^([^%-]+)") or name
@@ -536,33 +540,43 @@ do
         local guid,sid=a2,C.number(a3)
         local name=C.readable(guid) and guid and sentTo[guid]
         if C.readable(guid) and guid then sentTo[guid]=nil end
-        if not (sid and isHot(sid)) then return end
+        if not (sid and lasts(sid)) then return end
         local u=unitByName(name) or (not name and "player") or nil
-        local ok,g=pcall(UnitGUID,u or "none")
-        if not (u and ok and C.readable(g) and g) then return end
-        hotCasts[g]=hotCasts[g] or {}
-        hotCasts[g][sid]={start=GetTime(),dur=lasts(sid),icon=(C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(sid)) or nil}
+        if not u then return end
+        local okA,friend=pcall(UnitCanAssist,"player",u)
+        local ok,g=pcall(UnitGUID,u)
+        if not (okA and friend==true and ok and C.readable(g) and g) then return end
+        yours[g]=yours[g] or {}
+        yours[g][sid]={start=GetTime(),dur=lasts(sid),icon=(C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(sid)) or nil}
     end)
 end
-local function unitHots(u,max)
+local function unitBuffs(u,max)
     local out={}
+    local okG,g=pcall(UnitGUID,u)
+    if not (okG and C.readable(g)) then g=nil end
     if not (InCombatLockdown and InCombatLockdown()) then
+        local now={}
         for i=1,40 do
             local a=auraAt(u,i,"HELPFUL")
             if not a then break end
-            local ok,row=pcall(function()
-                if (a.duration or 0)>0 and isHot(a.spellId) then
-                    return {icon=a.icon,start=a.expirationTime-a.duration,dur=a.duration,own=mine(a)}
+            local ok,row,id=pcall(function()
+                if (a.duration or 0)<=0 then return end
+                local own=mine(a)
+                if own or isHot(a.spellId) then
+                    return {icon=a.icon,start=a.expirationTime-a.duration,dur=a.duration,own=own},a.spellId
                 end
             end)
-            if ok and row then out[#out+1]=row end
+            if ok and row then
+                out[#out+1]=row
+                if row.own and id then now[id]=row end
+            end
         end
+        if g then yours[g]=now end
     else
-        local ok,g=pcall(UnitGUID,u)
-        local list=ok and C.readable(g) and g and hotCasts[g]
-        local now=GetTime()
+        local list=g and yours[g]
+        local t0=GetTime()
         for id,t in pairs(list or {}) do
-            if now>=t.start+t.dur then list[id]=nil
+            if t0>=t.start+t.dur then list[id]=nil
             else out[#out+1]={icon=t.icon,start=t.start,dur=t.dur,own=true} end
         end
     end
@@ -634,7 +648,7 @@ local function unitButton(parent,name,unit,w,h,small)
     end
     if not small then
         b.hots={}
-        for i=1,3 do
+        for i=1,4 do
             local ic=CreateFrame("Frame",nil,b.top)
             ic:SetSize(14,14); ic:SetPoint("RIGHT",b.top,"RIGHT",-4-(i-1)*16,0)
             ic.t=ic:CreateTexture(nil,"ARTWORK"); ic.t:SetAllPoints(); ic.t:SetTexCoord(.08,.92,.08,.92)
@@ -675,7 +689,7 @@ local function paintUnit(b,short)
         if dc then t:SetColorTexture(dc[1],dc[2],dc[3],1); t:Show() else t:Hide() end
     end
     if b.hots then
-        local list=unitHots(u,#b.hots)
+        local list=unitBuffs(u,#b.hots)
         for i,ic in ipairs(b.hots) do
             local h=list[i]
             if h then
@@ -684,6 +698,8 @@ local function paintUnit(b,short)
                 ic:Show()
             else ic:Hide() end
         end
+        -- (the name stops before the icons)
+        b.name:SetWidth(math.max(30,(b:GetWidth() or 100)-10-#list*16))
     end
     local st=""
     if UnitIsDeadOrGhost and UnitIsDeadOrGhost(u) then st="dead"
