@@ -111,13 +111,17 @@ C.selectPage=selectPage
 -- A page opened by a game window, one frame later (after the window's own
 -- code has run). A window that closes before then (a loot window with
 -- auto loot) cancels it, so the page doesn't open after its window.
+-- stillUp (optional): asked then; the page opens only while it says so
+-- (a window closed by another addon in the same moment, its close
+-- event coming first).
 local pendingOpen={}
-function C.openLater(id)
+function C.openLater(id,stillUp)
     local t=(pendingOpen[id] or 0)+1
     pendingOpen[id]=t
     C_Timer.After(0,function()
         if pendingOpen[id]~=t then return end
         pendingOpen[id]=nil
+        if stillUp and not stillUp() then return end
         selectPage(id,true)
     end)
 end

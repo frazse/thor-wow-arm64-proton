@@ -21,7 +21,10 @@ local function on(bg,yes) bg:SetColorTexture(yes and .13 or .105,yes and .27 or 
 
 -- open with an event, back to where you were when the window closes
 local back={}
-local function opener(page,opens,closes,onOpen,onClose)
+-- isUp (optional): is the game's window really up? Asked before the page
+-- opens, and every half second while it's up (back to your page when
+-- it isn't: a close that came before its open).
+local function opener(page,opens,closes,onOpen,onClose,isUp)
     local ev=CreateFrame("Frame")
     for _,e in ipairs(opens) do pcall(ev.RegisterEvent,ev,e) end
     for _,e in ipairs(closes) do pcall(ev.RegisterEvent,ev,e) end
@@ -29,18 +32,31 @@ local function opener(page,opens,closes,onOpen,onClose)
     ev:SetScript("OnEvent",function(_,event,...)
         if isOpen[event] then
             local cur=C.currentPage and C.currentPage()
-            if cur~=page and not back[page] then back[page]=cur end
+            if cur~=page then back[page]=cur end
             if onOpen then pcall(onOpen,event,...) end
-            C.openLater(page)
+            C.openLater(page,isUp)
         else
-            C.cancelOpen(page)
             -- (onClose may keep the page: true)
             if onClose and onClose(event,...) then if C.refresh then C.refresh() end return end
+            C.cancelOpen(page)
             local cur=C.currentPage and C.currentPage()
             if cur==page and back[page] and C.selectPage then C.selectPage(back[page],true) end
             back[page]=nil
         end
     end)
+    if isUp then
+        local wait=0
+        ev:SetScript("OnUpdate",function(_,dt)
+            wait=wait+dt
+            if wait<.5 then return end
+            wait=0
+            if C.currentPage and C.currentPage()==page and not isUp() then
+                if onClose then pcall(onClose,"gone") end
+                if C.selectPage then C.selectPage(back[page] or "home",true) end
+                back[page]=nil
+            end
+        end)
+    end
 end
 
 ---------------------------------------------------------------------------
@@ -243,6 +259,12 @@ opener("talk",{"GOSSIP_SHOW","QUEST_GREETING","QUEST_DETAIL","QUEST_PROGRESS","Q
         if event=="GOSSIP_CLOSED" and quest then return true end
         talk.view=nil
         return false
+    end,
+    function()
+        -- (a client without these frames: taken as up, events only)
+        if not (GossipFrame or QuestFrame) then return true end
+        local function up(f) return f and f:IsShown() end
+        return up(GossipFrame) or up(QuestFrame)
     end)
 
 ---------------------------------------------------------------------------
