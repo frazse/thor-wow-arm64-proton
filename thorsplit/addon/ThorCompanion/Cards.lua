@@ -424,21 +424,33 @@ function C.targetAurasLog()
     local n=#C.targetDebuffs(8)
     say("card would show "..n.." (mirrored from the game's target frame: "..#gameTargetDebuffs(8)..")")
     local bc=C.targetBuffContainer
+    -- (each value on its own: any of them can be secret)
+    local function safe(fn)
+        local ok,v=pcall(fn)
+        if not ok then return "error" end
+        if issecretvalue and issecretvalue(v) then return "<secret>" end
+        return tostring(v)
+    end
+    for i=1,8 do
+        local okA,a=pcall(C_UnitAuras.GetAuraDataByIndex,"target",i,"HELPFUL|PLAYER")
+        if not okA then say("HELPFUL|PLAYER "..i.." error") break end
+        if not a then say("HELPFUL|PLAYER "..i.." none") break end
+        say("HELPFUL|PLAYER "..i.." "..safe(function() return a.name end).." id="..safe(function() return a.spellId end))
+    end
     if bc then
-        -- (a slot's shown state can be secret: counted apart)
-        local shown,total,secret=0,0,0
-        for _,ch in ipairs({bc:GetChildren()}) do
-            total=total+1
-            local ok=pcall(function() if ch:IsShown() then shown=shown+1 end end)
-            if not ok then secret=secret+1 end
+        say("buff container: shown="..safe(function() return bc:IsShown() end).." visible="..safe(function() return bc:IsVisible() end)
+            .." alpha="..safe(function() return bc:GetAlpha() end).." size="..safe(function() return bc:GetWidth() end).."x"..safe(function() return bc:GetHeight() end)
+            .." unit="..safe(function() return bc.GetUnit and bc:GetUnit() end).." unitField="..safe(function() return bc.unit end))
+        local kids={bc:GetChildren()}
+        say("children="..#kids)
+        for k,ch in ipairs(kids) do
+            if k>6 then break end
+            say("  child "..k.." shown="..safe(function() return ch:IsShown() end).." w="..safe(function() return ch:GetWidth() end)
+                .." alpha="..safe(function() return ch:GetAlpha() end))
         end
-        shown=shown.." secret="..secret
-        local okU,u=pcall(function() return bc.GetUnit and bc:GetUnit() end)
-        say("buff container: shown="..tostring(bc:IsShown()).." alpha="..tostring(bc:GetAlpha()).." unit="..tostring(okU and u)
-            .." children="..total.." shown="..shown.." size="..tostring(bc:GetWidth()).."x"..tostring(bc:GetHeight()))
-        local mt={}
-        for k,v in pairs(getmetatable(bc) and getmetatable(bc).__index or {}) do if type(v)=="function" and (k:find("Aura") or k:find("Unit") or k:find("Group")) then mt[#mt+1]=k end end
-        table.sort(mt); say("container methods: "..table.concat(mt,","))
+        local own={}
+        for k,v in pairs(bc) do own[#own+1]=tostring(k)..":"..type(v) end
+        table.sort(own); say("container fields: "..table.concat(own,","))
     else say("buff container: none (made at build: AddAuraGroup failed or no AuraContainer)") end
     local tf=_G.TargetFrame
     say("TargetFrame="..tostring(tf~=nil).." visible="..tostring(tf and tf:IsVisible()).." pools="..tostring(tf and tf.auraPools~=nil))
