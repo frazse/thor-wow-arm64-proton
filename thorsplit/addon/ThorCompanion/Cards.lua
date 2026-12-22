@@ -615,6 +615,152 @@ local function unitDispel(u)
     local ok,kind=pcall(function() return C.readable(a.dispelName) and a.dispelName end)
     return ok and kind or "any"
 end
+-- The game's own aura containers (CustomAuraContainerTemplate): made out
+-- of combat and aimed at a unit, the game then fills, times and empties
+-- them itself - in combat too, where no aura can be read here. Nothing of
+-- what they show is ever asked. Made with no parent, then moved onto the
+-- row (so the controller cursor's CreateFrame hook never sees them made
+-- inside a secure frame).
+local function auraContainer(parent)
+    if not CreateFrame then return end
+    local ok,c=pcall(CreateFrame,"AuraContainer",nil,nil,"CustomAuraContainerTemplate")
+    if not (ok and type(c)=="table" and type(c.AddAuraGroup)=="function") then return end
+    c:SetParent(parent)
+    pcall(c.EnableMouse,c,false)
+    pcall(c.SetEditModePreviewEnabled,c,false)
+    return c
+end
+local function sortMethod(name)
+    local s=rawget(_G,"AuraContainerSortMethod")
+    return type(s)=="table" and s[name] or nil
+end
+-- Your heals over time, from your spellbook: name -> every spell ID with
+-- that name (its ranks), in spellbook order. Each gets an orb colour.
+local ORBCOL={{.3,1,.4},{.25,.85,1},{1,.85,.3},{1,.5,1},{1,.6,.25}}
+local function myHots()
+    local byName,order={},{}
+    local SB=C_SpellBook
+    if not (SB and SB.GetNumSpellBookSkillLines and SB.GetSpellBookItemInfo) then return order end
+    local bank=Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player or 0
+    for t=1,(SB.GetNumSpellBookSkillLines() or 0) do
+        local line=SB.GetSpellBookSkillLineInfo(t)
+        if line and not line.shouldHide then
+            local first=C.number(line.itemIndexOffset) or 0
+            for i=first+1,first+(C.number(line.numSpellBookItems) or 0) do
+                local ok,info=pcall(SB.GetSpellBookItemInfo,i,bank)
+                local id=ok and type(info)=="table" and not info.isPassive and C.number(info.spellID)
+                if id and isHot(id) then
+                    local nm=C.text((C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)) or "",tostring(id))
+                    if not byName[nm] then byName[nm]={name=nm,ids={}}; order[#order+1]=byName[nm] end
+                    local list=byName[nm].ids
+                    list[#list+1]=id
+                end
+            end
+        end
+    end
+    for i,h in ipairs(order) do h.color=ORBCOL[(i-1)%#ORBCOL+1] end
+    return order
+end
+local function idSet(list) local t={} for _,id in ipairs(list) do t[id]=true end return t end
+-- an icon the game fills: its picture and its time (the game's own swipe)
+local function dressIcon(slot)
+    pcall(slot.EnableMouse,slot,false)
+    local bg=slot:CreateTexture(nil,"BACKGROUND"); bg:SetPoint("TOPLEFT",-1,1); bg:SetPoint("BOTTOMRIGHT",1,-1); bg:SetColorTexture(0,0,0,.9)
+    local icon=slot:CreateTexture(nil,"ARTWORK"); icon:SetAllPoints(); icon:SetTexCoord(.08,.92,.08,.92)
+    pcall(slot.SetIcon,slot,icon)
+    local ok,cd=pcall(CreateFrame,"Cooldown",nil,slot,"CooldownFrameTemplate")
+    if ok and cd then
+        cd:SetAllPoints(icon)
+        pcall(cd.SetReverse,cd,true); pcall(cd.SetDrawEdge,cd,false); pcall(cd.SetHideCountdownNumbers,cd,true); pcall(cd.EnableMouse,cd,false)
+        pcall(slot.SetDurationCooldown,slot,cd)
+    end
+end
+-- an orb: a dot in its heal's colour, its time a dark swipe over it
+local function dressOrb(slot,c)
+    pcall(slot.EnableMouse,slot,false)
+    local ring=slot:CreateTexture(nil,"BACKGROUND"); ring:SetPoint("TOPLEFT",-1,1); ring:SetPoint("BOTTOMRIGHT",1,-1)
+    ring:SetAtlas("WhiteCircle-RaidBlips"); ring:SetVertexColor(0,0,0,.9)
+    local dot=slot:CreateTexture(nil,"ARTWORK"); dot:SetAllPoints()
+    dot:SetAtlas("WhiteCircle-RaidBlips"); dot:SetVertexColor(c[1],c[2],c[3],1)
+    local ok,cd=pcall(CreateFrame,"Cooldown",nil,slot,"CooldownFrameTemplate")
+    if ok and cd then
+        cd:SetAllPoints(dot)
+        pcall(cd.SetSwipeTexture,cd,"Interface/CHARACTERFRAME/TempPortraitAlphaMask")
+        pcall(cd.SetSwipeColor,cd,0,0,0,.65)
+        pcall(cd.SetReverse,cd,true); pcall(cd.SetDrawEdge,cd,false); pcall(cd.SetHideCountdownNumbers,cd,true); pcall(cd.EnableMouse,cd,false)
+        pcall(slot.SetDurationCooldown,slot,cd)
+    end
+end
+-- A party row's auras, drawn by the game: your HoTs as orbs (top right),
+-- your other buffs as icons (bottom right), and an edge in the colour of a
+-- debuff you can remove (one group per kind: the game shows the one there
+-- is). true when they're up.
+local function buildRowAuras(b,unit)
+    if b.auras then for _,c in pairs(b.auras) do pcall(c.Hide,c) end end
+    b.auras=nil
+    local hots=myHots()
+    local all={}
+    for _,h in ipairs(hots) do for _,id in ipairs(h.ids) do all[#all+1]=id end end
+    local orbs,buffs,disp=auraContainer(b.top),auraContainer(b.top),auraContainer(b.top)
+    if not (orbs and buffs and disp) then return false end
+    local ok=true
+    local function add(c,...) local okA=pcall(c.AddAuraGroup,c,...) ok=ok and okA end
+    for i,h in ipairs(hots) do
+        add(orbs,"tcHot"..i,"HELPFUL|PLAYER",{maxFrameCount=1,candidateFilters={includeSpellIDs=idSet(h.ids)},
+            layout={elementSpacing=2,groupSpacing=2,elementWidth=10,elementHeight=10,layoutIndex=i},
+            initializeFrame=function(slot) pcall(dressOrb,slot,h.color) end})
+    end
+    add(buffs,"tcBuffs","HELPFUL|PLAYER",{maxFrameCount=3,sortMethod=sortMethod("Expiration"),
+        candidateFilters=#all>0 and {excludeSpellIDs=idSet(all)} or nil,
+        layout={elementSpacing=2,groupSpacing=2,elementWidth=12,elementHeight=12,layoutIndex=1},
+        initializeFrame=function(slot) pcall(dressIcon,slot) end})
+    for i,kind in ipairs({"Magic","Curse","Disease","Poison"}) do
+        local col=DISPELCOL[kind]
+        add(disp,"tcDispel"..kind,"HARMFUL|RAID",{maxFrameCount=1,candidateFilters={includeDispelTypes={[kind]=true}},
+            layout={elementSpacing=0,groupSpacing=0,elementWidth=1,elementHeight=1,layoutIndex=i},
+            initializeFrame=function(slot)
+                pcall(slot.EnableMouse,slot,false)
+                -- (the edge hangs from the game's frame, round the whole row)
+                for _,pt in ipairs({{"TOPLEFT","TOPRIGHT",nil,3},{"BOTTOMLEFT","BOTTOMRIGHT",nil,3},{"TOPLEFT","BOTTOMLEFT",3},{"TOPRIGHT","BOTTOMRIGHT",3}}) do
+                    local t=slot:CreateTexture(nil,"OVERLAY")
+                    t:SetPoint(pt[1],b,pt[1]); t:SetPoint(pt[2],b,pt[2])
+                    if pt[3] then t:SetWidth(pt[3]) else t:SetHeight(pt[4]) end
+                    t:SetColorTexture(col[1],col[2],col[3],1)
+                end
+            end})
+    end
+    if not ok then for _,c in ipairs({orbs,buffs,disp}) do pcall(c.Hide,c) end return false end
+    orbs:ClearAllPoints(); orbs:SetPoint("TOPRIGHT",b.top,"TOPRIGHT",-3,-3)
+    buffs:ClearAllPoints(); buffs:SetPoint("BOTTOMRIGHT",b.top,"BOTTOMRIGHT",-3,3)
+    disp:ClearAllPoints(); disp:SetPoint("TOPLEFT",b.top,"TOPLEFT",0,0)
+    for _,c in ipairs({orbs,buffs,disp}) do
+        pcall(c.SetFrameLevel,c,b.top:GetFrameLevel()+1)
+        pcall(c.SetUnit,c,unit)
+        c:Show()
+    end
+    b.auras={orbs=orbs,buffs=buffs,disp=disp}
+    b.hotKey=table.concat(all,",")
+    return true
+end
+C.partyAuraRows={}
+-- (a new rank or HoT learned: the rows again, out of combat)
+do
+    local f=CreateFrame("Frame")
+    f:RegisterEvent("SPELLS_CHANGED")
+    f:RegisterEvent("PLAYER_REGEN_ENABLED")
+    local wanted=false
+    f:SetScript("OnEvent",function(_,event)
+        if event=="SPELLS_CHANGED" then wanted=true end
+        if not wanted or (InCombatLockdown and InCombatLockdown()) then return end
+        wanted=false
+        local all={}
+        for _,h in ipairs(myHots()) do for _,id in ipairs(h.ids) do all[#all+1]=id end end
+        local key=table.concat(all,",")
+        for _,b in ipairs(C.partyAuraRows) do
+            if b.auras and b.hotKey~=key then buildRowAuras(b,b.unit) end
+        end
+    end)
+end
 local function unitButton(parent,name,unit,w,h,small)
     local b=CreateFrame("Button",name,parent,"SecureActionButtonTemplate")
     b:SetSize(w,h)
@@ -657,6 +803,12 @@ local function unitButton(parent,name,unit,w,h,small)
             ic:Hide(); b.hots[i]=ic
         end
     end
+    -- (party rows: the game's aura containers instead, when this client has them)
+    if not small and buildRowAuras(b,unit) then
+        for _,ic in ipairs(b.hots) do ic:Hide() end
+        b.hots=nil
+        C.partyAuraRows[#C.partyAuraRows+1]=b
+    end
     b.name=C.label(b.top,small and 9 or 12,{.95,.97,1})
     b.name:SetFont(STANDARD_TEXT_FONT,small and 9 or 12,"OUTLINE")
     b.name:SetPoint(small and "CENTER" or "LEFT",small and 0 or 5,0)
@@ -683,7 +835,7 @@ local function paintUnit(b,short)
     b.heal:SetWidth(b.hp:GetWidth())
     unitBar(b.heal,inc,UnitHealthMax(u))
     b.heal:SetShown(inc~=nil)
-    local kind=unitDispel(u)
+    local kind=not b.auras and unitDispel(u)
     local dc=kind and (DISPELCOL[kind] or {1,.85,.2})
     for _,t in ipairs(b.disp) do
         if dc then t:SetColorTexture(dc[1],dc[2],dc[3],1); t:Show() else t:Hide() end
@@ -701,6 +853,7 @@ local function paintUnit(b,short)
         -- (the name stops before the icons)
         b.name:SetWidth(math.max(30,(b:GetWidth() or 100)-10-#list*16))
     end
+    if b.auras then b.name:SetWidth(math.max(30,(b:GetWidth() or 100)-10-48)) end
     local st=""
     if UnitIsDeadOrGhost and UnitIsDeadOrGhost(u) then st="dead"
     elseif UnitIsConnected and not UnitIsConnected(u) then st="off" end

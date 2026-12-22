@@ -56,6 +56,16 @@ Forever Leveling BiS (FLB).
   `GetAuraDataByIndex`, `GetUnitAuraInstanceIDs` ("Auras cannot be accessed
   when secret while tainted"). The target card therefore times your own
   casts instead, from each spell's description ("over 18 sec").
+- **But the game's aura containers work in combat.** A frame made out of
+  combat with `CreateFrame("AuraContainer",nil,nil,"CustomAuraContainerTemplate")`
+  (made with no parent, then `SetParent`), `SetUnit(unit)` and
+  `AddAuraGroup(key,"HELPFUL|PLAYER",{maxFrameCount=,sortMethod=,candidateFilters={includeSpellIDs=,excludeSpellIDs=,includeDispelTypes=},layout={...},initializeFrame=fn})`
+  is filled, timed and emptied by the game, in combat too. Our code never
+  reads what it shows. In `initializeFrame`, the slot takes `SetIcon(texture)`
+  and `SetDurationCooldown(cooldown)`. The party rows use it (Cards.lua
+  `buildRowAuras`): HoT orbs, your buffs, and the dispel edge (one
+  `HARMFUL|RAID` group per debuff type). Learned from how ControllerForever
+  4.0.1 behaves. No code was taken from it.
 - **Functions moved to C_*.** `C_Spell.IsAutoRepeatSpell`,
   `C_Spell.IsCurrentSpell`, `C_Item.IsEquippedItemType`;
   `GetItemSubClassInfo` returns nil here, so English names are the
