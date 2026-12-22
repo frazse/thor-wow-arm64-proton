@@ -66,6 +66,13 @@ Forever Leveling BiS (FLB).
   `buildRowAuras`): HoT orbs, your buffs, and the dispel edge (one
   `HARMFUL|RAID` group per debuff type). Learned from how ControllerForever
   4.0.1 behaves. No code was taken from it.
+- **Talents are a trait tree.** `GetNumTalents` / `GetTalentInfo` answer
+  nothing; the talents are `C_Traits` (config from
+  `C_SpecializationInfo.GetCombatConfigIDForSpecGroup`, tree from
+  `GetConfigInfo(config).treeIDs[1]`, the three spec trees as
+  `GetGroupDisplayInfoByTreeID` groups, nodes placed by posX / posY).
+  `PurchaseRank` only stages a rank; `C_ClassTalents.CommitConfig` applies
+  (Windows.lua, alpha.178). Learned from how XE and Polestar read it.
 - **Functions moved to C_*.** `C_Spell.IsAutoRepeatSpell`,
   `C_Spell.IsCurrentSpell`, `C_Item.IsEquippedItemType`;
   `GetItemSubClassInfo` returns nil here, so English names are the

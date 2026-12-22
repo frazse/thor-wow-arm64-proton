@@ -183,8 +183,43 @@ register("pet",{title="Pet",secure=true,visibility="[@pet,exists] show; hide",
 
 ---------------------------------------------------------------------------
 -- Target card: name and level, health, its cast, your debuffs on it with
--- their time, and combo points (rogue, cat form).
+-- their time, and combo points (rogue, cat form). A friendly target: a
+-- green bar, and your buffs on it (HoTs...) instead, drawn by the game.
 ---------------------------------------------------------------------------
+local auraContainer,sortMethod -- (below, with the party rows)
+local function friendlyTarget()
+    local ok,v=pcall(function()
+        if not UnitExists("target") then return false end
+        if UnitCanAttack("player","target") then return false end
+        return UnitIsFriend("player","target") and true or false
+    end)
+    return ok and v==true
+end
+-- your buffs on a friendly target, with their time (numbers shown)
+local function targetBuffs(o,w)
+    local c=auraContainer(o.frame)
+    if not c then return end
+    local n=#o.auras
+    local ok=pcall(c.AddAuraGroup,c,"tcTargetBuffs","HELPFUL|PLAYER",{maxFrameCount=n,sortMethod=sortMethod("Expiration"),
+        layout={elementSpacing=4,groupSpacing=4,elementWidth=28,elementHeight=28,layoutIndex=1},
+        initializeFrame=function(slot)
+            pcall(slot.EnableMouse,slot,false)
+            local icon=slot:CreateTexture(nil,"ARTWORK"); icon:SetAllPoints(); icon:SetTexCoord(.08,.92,.08,.92)
+            pcall(slot.SetIcon,slot,icon)
+            local okC,cd=pcall(CreateFrame,"Cooldown",nil,slot,"CooldownFrameTemplate")
+            if okC and cd then
+                cd:SetAllPoints(icon)
+                pcall(cd.SetReverse,cd,true); pcall(cd.SetDrawEdge,cd,false); pcall(cd.EnableMouse,cd,false)
+                pcall(cd.SetHideCountdownNumbers,cd,false)
+                pcall(slot.SetDurationCooldown,slot,cd)
+            end
+        end})
+    if not ok then pcall(c.Hide,c) return end
+    c:ClearAllPoints(); c:SetPoint("TOPLEFT",o.frame,"TOPLEFT",6,-68)
+    pcall(c.SetUnit,c,"target")
+    c:SetAlpha(0); c:Show()
+    o.buffs=c
+end
 -- Your debuffs on the target. The "HARMFUL|PLAYER" filter first; if it
 -- finds nothing, every debuff checked for its caster; the old UnitAura
 -- last. (Logged by /thorcompanion targetauras.)
@@ -418,6 +453,11 @@ register("target",{title="Target",
             d:SetSize(2,10); d:SetPoint("LEFT",o.combo,"LEFT",(w-12)*i/5-1,0)
         end
         o.comboLabel=text(f,10,{.62,.69,.75}); o.comboLabel:SetPoint("TOPLEFT",6,-117); o.comboLabel:SetText("Combo points")
+        targetBuffs(o,w)
+        -- (a new target: the container told again, in case it keeps the old one)
+        local ev=CreateFrame("Frame",nil,f)
+        ev:RegisterEvent("PLAYER_TARGET_CHANGED")
+        ev:SetScript("OnEvent",function() if o.buffs then pcall(o.buffs.SetUnit,o.buffs,"target") end end)
         return o
     end,
     update=function(o)
@@ -427,6 +467,9 @@ register("target",{title="Target",
         o.name:SetText(string.format("%s |cff%02x%02x%02x%s|r",C.text(UnitName("target"),"Target"),r*255,g*255,b*255,
             (level and level>0) and level or "??"))
         unitBar(o.hp,UnitHealth("target"),UnitHealthMax("target"))
+        local friend=friendlyTarget()
+        if friend then o.hp:SetStatusBarColor(.25,.75,.3,1) else o.hp:SetStatusBarColor(.75,.27,.22,1) end
+        if o.buffs then o.buffs:SetAlpha(friend and 1 or 0) end
         -- its cast (or channel)
         local name,_,_,start,finish=UnitCastingInfo("target")
         if not name then name,_,_,start,finish=UnitChannelInfo("target") end
@@ -435,8 +478,8 @@ register("target",{title="Target",
             pcall(o.cast.SetValue,o.cast,GetTime()*1000)
             o.castText:SetText(C.text(name)); o.cast:Show()
         else o.cast:Hide(); o.castText:SetText("") end
-        -- your debuffs on it
-        local list=C.targetDebuffs(#o.auras)
+        -- your debuffs on it (a friend: your buffs, above, instead)
+        local list=(friend and o.buffs) and {} or C.targetDebuffs(#o.auras)
         local shown=#list
         for i,a in ipairs(list) do
             local f=o.auras[i]
@@ -621,7 +664,7 @@ end
 -- what they show is ever asked. Made with no parent, then moved onto the
 -- row (so the controller cursor's CreateFrame hook never sees them made
 -- inside a secure frame).
-local function auraContainer(parent)
+function auraContainer(parent)
     if not CreateFrame then return end
     local ok,c=pcall(CreateFrame,"AuraContainer",nil,nil,"CustomAuraContainerTemplate")
     if not (ok and type(c)=="table" and type(c.AddAuraGroup)=="function") then return end
@@ -630,7 +673,7 @@ local function auraContainer(parent)
     pcall(c.SetEditModePreviewEnabled,c,false)
     return c
 end
-local function sortMethod(name)
+function sortMethod(name)
     local s=rawget(_G,"AuraContainerSortMethod")
     return type(s)=="table" and s[name] or nil
 end

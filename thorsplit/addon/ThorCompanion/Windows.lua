@@ -296,9 +296,98 @@ function talents:build(frame)
     bg:SetColorTexture(.12,.29,.21,1)
     self.learnBtn=learn
     self.status=C.label(d,11,{.75,.8,.84}); self.status:SetPoint("BOTTOMLEFT",176,18); self.status:SetWidth(190); self.status:SetJustifyH("LEFT")
+    -- (the trait tree: a learned rank waits as a change until Apply)
+    local apply,abg=C.button(d,"Apply",86,28,function() self:apply() end)
+    apply:SetPoint("TOPRIGHT",-8,-8); abg:SetColorTexture(.12,.29,.21,1)
+    local undo=C.button(d,"Undo",70,28,function() self:undo() end)
+    undo:SetPoint("TOPRIGHT",-100,-8)
+    self.applyBtn,self.undoBtn=apply,undo
+    apply:Hide(); undo:Hide()
     self.tip=CreateFrame("GameTooltip","ThorCompanionTalentTip",UIParent,"GameTooltipTemplate")
+    local ev=CreateFrame("Frame",nil,frame)
+    for _,e in ipairs({"TRAIT_CONFIG_UPDATED","TRAIT_NODE_CHANGED","TRAIT_TREE_CURRENCY_INFO_UPDATED","PLAYER_TALENT_UPDATE","CHARACTER_POINTS_CHANGED"}) do
+        pcall(ev.RegisterEvent,ev,e)
+    end
+    ev:SetScript("OnEvent",function() self.trait=nil; if frame:IsVisible() then C.refresh() end end)
+end
+-- Forever's talents are a trait tree (C_Traits): one tree for the class,
+-- its three spec trees as groups, each talent a node placed by posX / posY.
+-- The classic calls (GetNumTalents...) answer nothing there.
+--   config: the active spec group's, else C_ClassTalents' active one
+--   tabs: the tree's groups in their order; a node's tier / column: its
+--     place among the distinct heights / widths of its group's nodes
+local function traitConfig()
+    local CS,CC=rawget(_G,"C_SpecializationInfo"),rawget(_G,"C_ClassTalents")
+    local config
+    if CS and CS.GetCombatConfigIDForSpecGroup then
+        local g=num(call(CS.GetActiveSpecGroup)) or 1
+        config=num(call(CS.GetCombatConfigIDForSpecGroup,g))
+    end
+    if not config and CC and CC.GetActiveConfigID then config=num(call(CC.GetActiveConfigID)) end
+    return config
+end
+function talents:readTrait()
+    local T=rawget(_G,"C_Traits")
+    if not (T and T.GetConfigInfo and T.GetTreeNodes and T.GetNodeInfo) then return nil end
+    local config=traitConfig()
+    if not config then return nil end
+    local info=call(T.GetConfigInfo,config)
+    local tree=type(info)=="table" and type(info.treeIDs)=="table" and num(info.treeIDs[1])
+    if not tree then return nil end
+    local out={config=config,tree=tree,tabs={},byTab={}}
+    local tabOf={}
+    local groups=call(T.GetGroupDisplayInfoByTreeID,tree)
+    local list={}
+    for k,g in ipairs(type(groups)=="table" and groups or {}) do
+        if type(g)=="table" and g.groupID then list[#list+1]={id=g.groupID,name=txt(g.displayName,"Tree "..k),order=num(g.orderIndex) or k,k=k} end
+    end
+    table.sort(list,function(a,b) if a.order~=b.order then return a.order<b.order end return a.k<b.k end)
+    for i,g in ipairs(list) do tabOf[g.id]=i; out.tabs[i]={name=g.name,spent=0}; out.byTab[i]={} end
+    if #list==0 then out.tabs[1]={name="Talents",spent=0}; out.byTab[1]={} end
+    for _,id in ipairs(call(T.GetTreeNodes,tree) or {}) do
+        local n=call(T.GetNodeInfo,config,id)
+        if type(n)=="table" and num(n.ID) and num(n.ID)~=0 and n.isVisible~=false then
+            local tab
+            for _,gid in ipairs(type(n.groupIDs)=="table" and n.groupIDs or {}) do if tabOf[gid] then tab=tabOf[gid] end end
+            if not tab and #list==0 then tab=1 end
+            local entry=(type(n.activeEntry)=="table" and n.activeEntry.entryID) or (type(n.entryIDs)=="table" and n.entryIDs[1])
+            local e=entry and call(T.GetEntryInfo,config,entry)
+            local def=type(e)=="table" and e.definitionID and call(T.GetDefinitionInfo,e.definitionID)
+            local spell=type(def)=="table" and num(def.spellID)
+            local name=type(def)=="table" and txt(def.overrideName)~="" and txt(def.overrideName)
+                or (spell and C_Spell and C_Spell.GetSpellName and txt(call(C_Spell.GetSpellName,spell)))
+            if tab and name and name~="" then
+                local rank=num(n.currentRank) or num(n.activeRank) or 0
+                local canBuy=T.CanPurchaseRank and call(T.CanPurchaseRank,config,id,entry)
+                local t={tab=tab,node=id,entry=entry,spell=spell,name=name,
+                    icon=(type(def)=="table" and def.overrideIcon) or (spell and C_Spell and C_Spell.GetSpellTexture and call(C_Spell.GetSpellTexture,spell)),
+                    rank=rank,max=num(n.maxRanks) or 1,meets=(n.meetsEdgeRequirements~=false and n.isAvailable~=false) or rank>0,
+                    canBuy=canBuy==true,x=num(n.posX) or 0,y=num(n.posY) or 0,choice=type(n.entryIDs)=="table" and #n.entryIDs>1 and not n.activeEntry}
+                local r=out.byTab[tab]; r[#r+1]=t
+                out.tabs[tab].spent=out.tabs[tab].spent+rank
+            end
+        end
+    end
+    for _,r in pairs(out.byTab) do
+        local ys,xs,yi,xi={},{},{},{}
+        for _,t in ipairs(r) do
+            if not yi[t.y] then yi[t.y]=true; ys[#ys+1]=t.y end
+            if not xi[t.x] then xi[t.x]=true; xs[#xs+1]=t.x end
+        end
+        table.sort(ys); table.sort(xs)
+        for k,v in ipairs(ys) do yi[v]=k end
+        for k,v in ipairs(xs) do xi[v]=k end
+        table.sort(r,function(a,b) if a.y~=b.y then return a.y<b.y end return a.x<b.x end)
+        for i,t in ipairs(r) do t.tier,t.column,t.index=yi[t.y],xi[t.x],i end
+    end
+    local cur=T.GetTreeCurrencyInfo and call(T.GetTreeCurrencyInfo,config,tree,false)
+    local c=type(cur)=="table" and cur[1]
+    out.unspent=type(c)=="table" and num(c.quantity) or nil
+    out.staged=T.ConfigHasStagedChanges and call(T.ConfigHasStagedChanges,config)==true
+    return out
 end
 function talents:unspent()
+    if self.trait and self.trait.unspent then return math.max(0,self.trait.unspent) end
     local n=num(call(UnitCharacterPoints,"player"))
     if not n and GetUnspentTalentPoints then n=num(call(GetUnspentTalentPoints)) end
     return n or 0
@@ -308,12 +397,45 @@ function talents:learn()
     if not t then return end
     if combat() then self.msg="Not in combat." C.refresh() return end
     if self:unspent()<1 then self.msg="No talent points left." C.refresh() return end
+    if t.node and self.trait then
+        local T=C_Traits
+        local ok
+        if t.choice and T.SetSelection then ok=call(T.SetSelection,self.trait.config,t.node,t.entry)
+        else ok=call(T.PurchaseRank,self.trait.config,t.node) end
+        self.msg=ok==false and ("Can't learn "..t.name.." yet.") or ("A rank of "..t.name..": tap Apply to keep it.")
+        self.trait=nil
+        C.refresh()
+        return
+    end
     call(LearnTalent,t.tab,t.index)
     self.msg="Learned a rank of "..t.name
     C.refresh()
 end
+function talents:apply()
+    local tr=self.trait
+    if not tr then return end
+    if combat() then self.msg="Not in combat." C.refresh() return end
+    local CC=rawget(_G,"C_ClassTalents")
+    local ok
+    if CC and CC.CommitConfig then ok=call(CC.CommitConfig,tr.config) end
+    if ok==nil and C_Traits.CommitConfig then ok=call(C_Traits.CommitConfig,tr.config) end
+    self.msg=ok==false and "The game didn't take the changes." or "Talents applied."
+    self.trait=nil
+    C.refresh()
+end
+function talents:undo()
+    local tr=self.trait
+    if tr and C_Traits.RollbackConfig then call(C_Traits.RollbackConfig,tr.config) end
+    self.msg="Changes undone."
+    self.trait=nil
+    C.refresh()
+end
 -- the talent's description: read from a hidden tooltip
 function talents:describe(t)
+    if t.spell then
+        local d=C_Spell and C_Spell.GetSpellDescription and txt(call(C_Spell.GetSpellDescription,t.spell))
+        if d and d~="" then return d end
+    end
     local tip=self.tip
     tip:SetOwner(UIParent,"ANCHOR_NONE"); tip:ClearLines()
     if not pcall(tip.SetTalent,tip,t.tab,t.index) then return "" end
@@ -327,12 +449,21 @@ function talents:describe(t)
     return table.concat(lines,"\n")
 end
 function talents:refresh()
-    local tabs=num(call(GetNumTalentTabs)) or 0
+    -- the classic calls when they answer, else the trait tree
+    local classic=(num(call(GetNumTalents,1)) or 0)>0
+    if not classic then self.trait=self.trait or self:readTrait() else self.trait=nil end
+    local tr=self.trait
+    local tabs=tr and #tr.tabs or num(call(GetNumTalentTabs)) or 0
     for i,t in ipairs(self.tabs) do
         if i<=tabs then
-            local name,_,spent=call(GetTalentTabInfo,i)
-            -- (newer clients give id first, then name)
-            if type(name)=="number" then local _,n2,_,_,sp=call(GetTalentTabInfo,i); name,spent=n2,sp end
+            local name,spent
+            if tr then name,spent=tr.tabs[i].name,tr.tabs[i].spent
+            else
+                local _
+                name,_,spent=call(GetTalentTabInfo,i)
+                -- (newer clients give id first, then name)
+                if type(name)=="number" then local _,n2,_,_,sp=call(GetTalentTabInfo,i); name,spent=n2,sp end
+            end
             t.l:SetText(txt(name,"Tree "..i).."  "..tostring(num(spent) or 0))
             if i==self.tab then t.bg:SetColorTexture(.13,.27,.35,1) else t.bg:SetColorTexture(.105,.13,.16,1) end
             t.b:Show()
@@ -342,8 +473,16 @@ function talents:refresh()
     local tab=math.min(self.tab,math.max(1,tabs))
     local shown=0
     local found
-    for i=1,(num(call(GetNumTalents,tab)) or 0) do
-        local name,icon,tier,column,rank,maxRank,_,meets=call(GetTalentInfo,tab,i)
+    local rows={}
+    if tr then
+        for i,t in ipairs(tr.byTab[tab] or {}) do rows[i]={t.name,t.icon,t.tier,t.column,t.rank,t.max,nil,t.meets,t} end
+    else
+        for i=1,(num(call(GetNumTalents,tab)) or 0) do rows[i]={call(GetTalentInfo,tab,i)} end
+    end
+    if tr then self.applyBtn:SetShown(tr.staged); self.undoBtn:SetShown(tr.staged)
+    else self.applyBtn:Hide(); self.undoBtn:Hide() end
+    for i,row in ipairs(rows) do
+        local name,icon,tier,column,rank,maxRank,_,meets,node=unpack(row,1,9)
         if name and shown<#self.cells then
             shown=shown+1
             local b=self.cells[shown]
@@ -353,7 +492,8 @@ function talents:refresh()
             b.icon:SetDesaturated(r==0 and not meets)
             b.rank:SetText(r.."/"..m)
             b.rank:SetTextColor(r>=m and .91 or .3,r>=m and .76 or .95,r>=m and .29 or .4)
-            b.talent={tab=tab,index=i,name=txt(name),rank=r,max=m,meets=meets}
+            b.talent={tab=tab,index=i,name=txt(name),rank=r,max=m,meets=meets,
+                node=node and node.node,entry=node and node.entry,spell=node and node.spell,choice=node and node.choice}
             if self.sel and self.sel.tab==tab and self.sel.index==i then found=b.talent end
             b.bg:SetColorTexture((self.sel and self.sel.index==i and self.sel.tab==tab) and .4 or .13,(self.sel and self.sel.index==i and self.sel.tab==tab) and .33 or .16,.2,1)
             b:Show()
@@ -363,7 +503,7 @@ function talents:refresh()
     self.sel=found
     local t=self.sel
     if t then
-        self.dName:SetText(t.name); self.dRank:SetText("Rank "..t.rank.." / "..t.max)
+        self.dName:SetText(t.name); self.dRank:SetText("Rank "..t.rank.." / "..t.max..((t.node and not t.meets) and "  ·  locked" or ""))
         self.dText:SetText(self:describe(t))
         self.learnBtn:SetShown(t.rank<t.max)
     else
