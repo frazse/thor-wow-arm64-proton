@@ -306,6 +306,15 @@ for i=1,(self:GetAttribute("count") or 0) do
             if not need[c] and not cmd[c] then cmd[c]=nb end
         end
     end
+    -- Swimming: Jump is held to swim up, and a press of our button can't
+    -- be held, so the key with Jump of its own (A) goes back to the game's
+    -- binding while nothing of ours is on its plain layer and no trigger is
+    -- held (its LB / RB hold binds wait till you're out of the water).
+    if self:GetAttribute("pad-swim")=="1" and self:GetAttribute("pad-mod")~="1"
+        and b:GetAttribute("nativebind")=="JUMP" and not b:GetAttribute("r:bare:k") then
+        local plain=b:GetAttribute("L:bare")
+        if plain then need[plain]=nil; cmd[plain]="JUMP" end
+    end
     -- A binding key of ours only while it has something to do in the
     -- current state; otherwise the game's own binding is left alone.
     for c=1,(b:GetAttribute("combos") or 0) do
@@ -437,6 +446,7 @@ local function ensureHeader()
     header:SetAttribute("resolve",RESOLVE)
     header:SetAttribute("_onstate-pad",[[self:SetAttribute("pad-state",newstate) self:RunAttribute("resolve")]])
     header:SetAttribute("_onstate-padform",[[self:SetAttribute("pad-form",newstate) self:RunAttribute("resolve")]])
+    header:SetAttribute("_onstate-padswim",[[self:SetAttribute("pad-swim",newstate) self:RunAttribute("resolve")]])
     header:SetAttribute("settrig",SETTRIG)
     header:SetAttribute("_onstate-padmodkey",[[self:SetAttribute("trig-m",newstate=="1" and 1 or nil) self:RunAttribute("settrig")]])
     return header
@@ -771,6 +781,7 @@ function P.apply()
     RegisterStateDriver(h,"padform",table.concat(fparts,";"))
     h:SetAttribute("pad-mod","0")
     RegisterStateDriver(h,"padmodkey","[mod:shift][mod:ctrl][mod:alt] 1; 0")
+    RegisterStateDriver(h,"padswim","[swimming] 1; 0")
     h:Execute([[self:RunAttribute("resolve")]])
     P.applied={count=count,mods=mods,forms=forms,lt=li,rt=ri,lb=lbi,rb=rbi}
     if C.refresh then C.refresh() end
@@ -778,7 +789,7 @@ function P.apply()
 end
 function P.disable()
     if combat() then pending=true; return end
-    if header then UnregisterStateDriver(header,"pad"); ClearOverrideBindings(header) end
+    if header then UnregisterStateDriver(header,"pad"); UnregisterStateDriver(header,"padswim"); ClearOverrideBindings(header) end
     P.applied=nil
 end
 

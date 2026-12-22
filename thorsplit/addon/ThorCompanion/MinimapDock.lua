@@ -105,6 +105,17 @@ local function suppressDecoration(app,r)
     if app.art[r]==nil or alpha~=0 then app.art[r]=alpha end
     if alpha~=0 then pcall(r.SetAlpha,r,0) end
 end
+-- The hatched rings the round minimap draws round quest, task and dig
+-- areas at its edge: inside a square view they cut through the map, so
+-- they're off while it's square (and back as they were after).
+local RINGS={"QuestBlobRing","TaskBlobRing","ArchBlobRing"}
+local function blobRings(m,on)
+    for _,n in ipairs(RINGS) do
+        local sc,al=m["Set"..n.."Scalar"],m["Set"..n.."Alpha"]
+        if sc then pcall(sc,m,on and 1 or 0) end
+        if al then pcall(al,m,on and 1 or 0) end
+    end
+end
 local function refreshAppearance()
     if not state or not state.rectangle or combat() or not holder:IsVisible() then return end
     local m=_G.Minimap
@@ -118,6 +129,7 @@ local function refreshAppearance()
     if app.dirty then
         app.maskApplied=setMask(app,SQUARE_MASK)
         squareShape(app.maskApplied)
+        if app.maskApplied then blobRings(m,false); app.rings=true end
         app.masked=app.masked or app.maskApplied
         app.dirty=false
     end
@@ -163,6 +175,7 @@ local function restoreAppearance(old)
     if app.masked and not setMask(app,app.original) then
         styleBlocked="mask restore rejected"
     end
+    if app.rings and safe(app.map) then blobRings(app.map,true) end
     for r,alpha in pairs(app.art) do
         if safe(r) then pcall(r.SetAlpha,r,alpha) end
     end
