@@ -76,7 +76,10 @@ Forever Leveling BiS (FLB).
 ## Files (load order in the .toc)
 
 - Core: pages (`C.register(id,title,panel,hidden)`), `C.selectPage`, the
-  Polestar logo button, slash commands.
+  Polestar logo button, slash commands. Window mode (alpha.161): without
+  ThorSplit (or `/thorcompanion window on`) the dashboard is a movable
+  window on the main screen, and Hide.lua and the cast bar leave the
+  game's frames alone. Handy for testing on a desktop.
 - Pad, PadView: binds (sets, layers, holds), the pads drawn on the second
   screen, range and power tints, flash and glow.
 - Cards: the cards beside the pads (pet, target, party, raid, cooldowns,
@@ -123,7 +126,7 @@ Forever Leveling BiS (FLB).
 
 ## Debug commands
 
-`/thorcompanion` followed by `smart`, `targetauras`, `frames <text>`,
+`/thorcompanion` followed by `window on|off|auto|reset`, `smart`, `targetauras`, `frames <text>`,
 `pad windows`, `bagcheck`, `hide <group> on|off`, `card <left|right|center>
 <id|none>`. Most write to the log in SavedVariables, so `/reload` before
 copying the file off the Thor.

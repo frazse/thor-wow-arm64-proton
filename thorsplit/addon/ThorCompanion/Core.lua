@@ -259,8 +259,64 @@ local function build()
     body:SetScript("OnMouseWheel",function(_,d) step(d>0 and -1 or 1) end)
     selectPage(modules[db.page] and db.page or order[1])
 end
+-- Window mode: no second screen (ThorSplit not loaded, or chosen with
+-- /thorcompanion window on), so the dashboard is a window of its own on
+-- the main screen, dragged by its title strip. The game's own frames are
+-- left as they are then (Hide.lua, the cast bar).
+local win
+local function windowMode()
+    if not db then return false end
+    if db.window~=nil then return db.window end
+    return _G.ThorSplitBottom==nil
+end
+C.windowMode=windowMode
+local function placeWindow()
+    win:ClearAllPoints()
+    local p=db.windowPos
+    if p then win:SetPoint(p[1],UIParent,p[2],p[3],p[4]) else win:SetPoint("RIGHT",UIParent,"RIGHT",-40,0) end
+    win:SetScale(db.windowScale or .7)
+end
+local function window()
+    if win then return win end
+    win=CreateFrame("Frame","ThorCompanionWindow",UIParent)
+    win:SetSize(W,H+22)
+    win:SetFrameStrata("MEDIUM")
+    win:SetClampedToScreen(true)
+    win:SetMovable(true)
+    -- (the area the dashboard is drawn in, under the title strip)
+    win.area=CreateFrame("Frame",nil,win)
+    win.area:SetPoint("BOTTOMLEFT"); win.area:SetSize(W,H)
+    local bar=CreateFrame("Frame",nil,win)
+    bar:SetPoint("TOPLEFT"); bar:SetSize(W,22)
+    C.fill(bar,.09,.13,.17)
+    local t=C.label(bar,13,{.49,.84,.96}); t:SetPoint("LEFT",8,0); t:SetText("ThorCompanion  ·  drag to move")
+    bar:EnableMouse(true)
+    bar:RegisterForDrag("LeftButton")
+    bar:SetScript("OnDragStart",function() win:StartMoving() end)
+    bar:SetScript("OnDragStop",function()
+        win:StopMovingOrSizing()
+        local a,_,b,x,y=win:GetPoint(1)
+        db.windowPos={a,b,x,y}
+    end)
+    local function size(d)
+        db.windowScale=math.max(.4,math.min(1.6,(db.windowScale or .7)+d))
+        placeWindow()
+    end
+    local x=button(bar,"x",22,20,function() db.enabled=false; win:Hide() end)
+    x:SetPoint("RIGHT",-2,0)
+    local plus=button(bar,"+",22,20,function() size(.1) end)
+    plus:SetPoint("RIGHT",x,"LEFT",-4,0)
+    local minus=button(bar,"-",22,20,function() size(-.1) end)
+    minus:SetPoint("RIGHT",plus,"LEFT",-2,0)
+    placeWindow()
+    return win
+end
 local function sync()
     local candidate=_G.ThorSplitBottom
+    if windowMode() then
+        if db and db.enabled then window():Show(); candidate=win.area
+        else candidate=nil; if win then win:Hide() end end
+    elseif win then win:Hide() end
     if not db or not db.enabled or not candidate or not candidate:IsVisible() then
         if root then root:Hide() end
         if C.syncMinimapDock then C.syncMinimapDock(false) end
@@ -275,6 +331,13 @@ local function sync()
         if C.releaseWorldMap then C.releaseWorldMap() end
         releaseNative()
         return
+    end
+    if root and host~=candidate then
+        -- (switched between the second screen and window mode)
+        root:SetParent(candidate)
+        root:ClearAllPoints(); root:SetPoint("CENTER",candidate,"CENTER")
+        if C.syncGameCastbar then C.syncGameCastbar() end
+        if C.hideGameFrames then C.hideGameFrames() end
     end
     host=candidate
     if not root then build() end
@@ -310,7 +373,7 @@ end
 local castHide=CreateFrame("Frame"); castHide:Hide()
 local castParents={}
 function C.syncGameCastbar()
-    local hide=db and db.gameCastbar~="show"
+    local hide=db and db.gameCastbar~="show" and not windowMode()
     for _,name in ipairs({"PlayerCastingBarFrame","CastingBarFrame","PetCastingBarFrame"}) do
         local f=_G[name]
         if f and f.SetParent then
@@ -455,6 +518,14 @@ SlashCmdList.THORCOMPANION=function(arg)
         C.smartLog()
     elseif cmd=="bagcheck" and C.bagCheck then
         C.bagCheck()
+    elseif cmd=="window" then
+        local mode=(arg or ""):lower():match("^%s*%S+%s+(%S+)")
+        if mode=="on" then db.window=true elseif mode=="off" then db.window=false
+        elseif mode=="auto" then db.window=nil
+        elseif mode=="reset" then db.windowPos=nil; db.windowScale=nil; if win then placeWindow() end end
+        if mode then db.enabled=true; dirty=true; sync() end
+        say("Window mode: "..(windowMode() and "on" or "off")..(db.window==nil and " (auto: on without ThorSplit)" or "")
+            .."  -  /thorcompanion window on | off | auto | reset")
     elseif cmd=="castbar" then
         local mode=(arg or ""):lower():match("^%s*%S+%s+(%S+)")
         if mode=="game" or mode=="show" then db.gameCastbar="show" elseif mode=="ours" or mode=="hide" then db.gameCastbar=nil end

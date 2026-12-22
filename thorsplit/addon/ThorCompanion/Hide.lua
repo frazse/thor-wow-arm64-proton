@@ -85,8 +85,11 @@ local function settings()
 end
 -- frame -> its group; the alpha the game last asked for (given back when shown again)
 local owner,gameAlpha,busy,hooked,names={},{},{},{},{}
+-- (window mode, one screen: the game's frames all stay as they are)
+local function oneScreen() return C.windowMode and C.windowMode() end
 local function wanted(f)
     local g=owner[f]
+    if oneScreen() then return false end
     if not (g and C.db and settings()[g]) then return false end
     if WHEN[g] and not WHEN[g]() then return false end
     local fw=FRAMEWHEN[names and names[f] or ""]
@@ -140,7 +143,7 @@ local hidMap=false
 local function syncMinimap()
     local m=_G.Minimap
     if not (C.db and m and m.Hide) or (InCombatLockdown and InCombatLockdown()) then return end
-    local want=settings().minimap and WHEN.minimap()
+    local want=settings().minimap and WHEN.minimap() and not oneScreen()
     if want and m:IsShown() then
         if pcall(m.Hide,m) then hidMap=true end
     elseif not want and hidMap then
