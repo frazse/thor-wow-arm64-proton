@@ -108,6 +108,22 @@ local function selectPage(id,automatic)
     return true
 end
 C.selectPage=selectPage
+-- A page opened by a game window, one frame later (after the window's own
+-- code has run). A window that closes before then (a loot window with
+-- auto loot) cancels it, so the page doesn't open after its window.
+local pendingOpen={}
+function C.openLater(id)
+    local t=(pendingOpen[id] or 0)+1
+    pendingOpen[id]=t
+    C_Timer.After(0,function()
+        if pendingOpen[id]~=t then return end
+        pendingOpen[id]=nil
+        selectPage(id,true)
+    end)
+end
+function C.cancelOpen(id)
+    if pendingOpen[id] then pendingOpen[id]=pendingOpen[id]+1 end
+end
 -- Temporary combat page is never written to SavedVariables. Manual tab
 -- navigation during combat takes precedence and cancels auto-return.
 local function syncCombat()

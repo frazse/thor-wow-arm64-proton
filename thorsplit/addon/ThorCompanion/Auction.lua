@@ -493,9 +493,10 @@ ev:SetScript("OnEvent",function(_,event,a1,a2)
         local cur=C.currentPage and C.currentPage()
         if cur~="auction" and cur~="bags" then back=cur end
         page.offset=0; page.sel=nil; page.mode="buy"; page.lastMode=nil
-        C_Timer.After(0,function() if C.selectPage then C.selectPage("auction",true) end end)
+        C.openLater("auction")
         return
     elseif event=="AUCTION_HOUSE_CLOSED" then
+        C.cancelOpen("auction")
         S.open=false; S.buy=nil; S.post=nil; S.armed=nil; S.want=nil
         local cur=C.currentPage and C.currentPage()
         if (cur=="auction" or cur=="bags") and back and C.selectPage then C.selectPage(back,true) end

@@ -299,8 +299,9 @@ ev:SetScript("OnEvent",function(_,event)
         if cur~="shop" and cur~="trainer" then back=cur end
         local p=id=="shop" and shop or trainer
         p.offset=0; p.sel=nil; p.mode=id=="shop" and "buy" or "available"
-        C_Timer.After(0,function() if C.selectPage then C.selectPage(id,true) end end)
+        C.openLater(id)
     elseif event=="MERCHANT_CLOSED" or event=="TRAINER_CLOSED" then
+        C.cancelOpen(event=="MERCHANT_CLOSED" and "shop" or "trainer")
         local cur=C.currentPage and C.currentPage()
         if (cur=="shop" or cur=="trainer" or cur=="bags") and back and C.selectPage then C.selectPage(back,true) end
         back=nil

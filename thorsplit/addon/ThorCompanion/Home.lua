@@ -211,6 +211,9 @@ function home:build(frame)
     self.dock=box(frame,0,-33,576,151)
     self.extraRow=box(frame,0,-187,576,46)
     if C.newPadView then self.padView=C.newPadView(self.dock,self.extraRow) end
+    -- (why the pads are off, in their place)
+    self.padNote=C.label(self.dock,15,{.62,.69,.75})
+    self.padNote:SetPoint("CENTER"); self.padNote:SetWidth(520); self.padNote:SetJustifyH("CENTER")
     -- Cast bar: the spell's icon, then the bar across the rest of the row,
     -- with how much it has been pushed back (+0.5s) on the right.
     local castIcon=CreateFrame("Frame",nil,frame)
@@ -519,6 +522,10 @@ function home:refresh()
     if self.padView then
         if self.padOn~=ours then self.padOn=ours; self.padView:SetShown(ours) end
         if ours then self.padView:update(true) end
+    end
+    if self.padNote then
+        local why=not ours and C.pad and C.pad.blocked and C.pad.blocked()
+        self.padNote:SetText(why and ("Pads off: "..why) or "")
     end
     local p=_G.Polestar
     local e=p and p.Engine

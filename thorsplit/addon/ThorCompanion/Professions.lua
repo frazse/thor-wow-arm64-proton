@@ -339,8 +339,9 @@ ev:SetScript("OnEvent",function(_,event,_,_,spellID)
         local cur=C.currentPage and C.currentPage()
         if cur~="professions" then back=cur end
         prof.log={}
-        C_Timer.After(0,function() if C.selectPage then C.selectPage("professions",true) end end)
+        C.openLater("professions")
     elseif event=="TRADE_SKILL_CLOSE" then
+        C.cancelOpen("professions")
         local cur=C.currentPage and C.currentPage()
         if cur=="professions" and back and C.selectPage then C.selectPage(back,true) end
         back=nil

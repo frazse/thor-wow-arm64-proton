@@ -31,8 +31,9 @@ local function opener(page,opens,closes,onOpen,onClose)
             local cur=C.currentPage and C.currentPage()
             if cur~=page and not back[page] then back[page]=cur end
             if onOpen then pcall(onOpen,event,...) end
-            C_Timer.After(0,function() if C.selectPage then C.selectPage(page,true) end end)
+            C.openLater(page)
         else
+            C.cancelOpen(page)
             -- (onClose may keep the page: true)
             if onClose and onClose(event,...) then if C.refresh then C.refresh() end return end
             local cur=C.currentPage and C.currentPage()

@@ -28,8 +28,9 @@ local function follow(page,openEvent,closeEvent,onOpen)
             local cur=C.currentPage and C.currentPage()
             if cur~=page then back[page]=cur end
             if onOpen then pcall(onOpen) end
-            C_Timer.After(0,function() if C.selectPage then C.selectPage(page,true) end end)
+            C.openLater(page)
         else
+            C.cancelOpen(page)
             local cur=C.currentPage and C.currentPage()
             if cur==page and back[page] and C.selectPage then C.selectPage(back[page],true) end
             back[page]=nil
