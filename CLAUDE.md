@@ -85,9 +85,13 @@ Forever Leveling BiS (FLB).
   moves the side cards aside.
 - Binds, Settings: the bind editor, and Settings with General | Main
   screen | Binds.
-- Shop, Windows, NPC, Professions: pages that follow the game's windows —
-  vendor, trainer, mail, trade, spellbook, talents, Talk (gossip and
-  quests), Loot, Flights, Professions.
+- Shop, Auction, Windows, NPC, Professions: pages that follow the game's
+  windows — vendor, trainer, auction house, mail, trade, spellbook,
+  talents, Talk (gossip and quests), Loot, Flights, Professions.
+- Auction (alpha.160): `C_AuctionHouse` (the retail API, which this client
+  has). Bids, buys, posts and cancels run only inside a real tap, so each
+  is called straight from a button's OnClick, one per tap. Searches can
+  be sent from anywhere.
 - Find, Guide, Dungeon: Polestar at run time — Find, Training and Guides;
   the guide; the dungeon view and Dungeon card.
 - Quests, Inventory, Character, Home, Hide, Radar, MinimapDock, MapMarkers,
@@ -95,7 +99,6 @@ Forever Leveling BiS (FLB).
 
 ## Still to do
 
-- Auction House page.
 - Controller (D-pad) navigation in the Binds editor.
 - Cards: target-of-target or threat, and Nearby.
 - A death and repair helper: corpse distance and arrow, spirit healer cost,
@@ -111,6 +114,10 @@ Forever Leveling BiS (FLB).
 - The controller UI's swing circle gone from the main screen.
 - Find, Training, Guides, Talk, Loot, Flights, Rolls, Chat, Group card,
   Professions, and the dungeon view and Dungeon card in a run.
+- The Auction House page (alpha.160): search, buy an item (two taps),
+  buy an amount of a commodity (the house quotes, then Pay), Sell from
+  your bags (undercut price, deposit, Post / Confirm), Yours with Cancel.
+  Whole-silver prices and the 12/24/48 h durations are guesses.
 - Settings > Main screen: each toggle hides the game's version. Frames that
   still show can be found with `/thorcompanion frames <text>`.
 

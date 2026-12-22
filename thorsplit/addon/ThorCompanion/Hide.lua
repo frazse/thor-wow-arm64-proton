@@ -28,6 +28,7 @@ local GROUPS={
     trade={"TradeFrame"},
     flights={"TaxiFrame","FlightMapFrame"},
     loot={"LootFrame"},
+    auction={"AuctionHouseFrame","AuctionFrame"},
     professions={"ProfessionsFrame","TradeSkillFrame","CraftFrame"},
     books={"SpellBookFrame","PlayerSpellsFrame","TalentFrame","PlayerTalentFrame","ClassTalentFrame"},
     -- popups the Rolls and Group cards answer
@@ -47,7 +48,7 @@ for i=1,10 do
     GROUPS.chat[#GROUPS.chat+1]="ChatFrame"..i.."ButtonFrame"
 end
 local ORDER={"pad","player","xp","auras","swing","pet","minimap",
-    "vendor","trainer","talk","mail","trade","flights","loot","professions","books","rolls","requests",
+    "vendor","trainer","talk","mail","trade","flights","loot","auction","professions","books","rolls","requests",
     "target","party","raid","chat","tracker"}
 -- (these start shown; the rest start hidden)
 local DEFAULT_SHOWN={target=true,party=true,raid=true,chat=true,tracker=true}
@@ -60,7 +61,7 @@ for i=1,4 do FRAMEWHEN["StaticPopup"..i]=function(f) local ok,w=pcall(function()
 local NAMES={pad="the game's controller bar",player="the player frame",xp="the XP / reputation bar",auras="buffs and debuffs",
     swing="the game's swing timers",pet="the pet frame",minimap="the minimap (while it isn't on Home)",
     vendor="the vendor window",trainer="the trainer window",talk="NPC chat and quest windows",mail="the mailbox",
-    trade="the trade window",flights="the flight map",loot="the loot window",professions="the profession window",
+    trade="the trade window",flights="the flight map",loot="the loot window",auction="the auction house",professions="the profession window",
     books="the spellbook and talents",rolls="the loot roll popups",requests="invite, ready check, summon and resurrect popups",
     target="the target frame",party="the party frames",raid="the raid frames",chat="the chat window",tracker="the quest tracker"}
 -- a group that's hidden only some of the time

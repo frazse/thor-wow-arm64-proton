@@ -47,7 +47,7 @@ local SCREENROWS={
     {head="Hide on the main screen (lit = hidden)"},
     {label="Always",toggles=HIDES,get=hideGet,set=hideSet},
     {label="Windows",toggles={{"vendor","Vendor"},{"trainer","Trainer"},{"talk","NPC & quests"},{"mail","Mail"},
-        {"trade","Trade"},{"flights","Flights"},{"loot","Loot"},{"professions","Professions"},{"books","Spells & talents"}},get=hideGet,set=hideSet},
+        {"trade","Trade"},{"flights","Flights"},{"loot","Loot"},{"auction","Auction"},{"professions","Professions"},{"books","Spells & talents"}},get=hideGet,set=hideSet},
     {label="Popups",toggles={{"rolls","Loot rolls"},{"requests","Invites etc."}},get=hideGet,set=hideSet},
     {label="Frames",toggles={{"target","Target"},{"party","Party"},{"raid","Raid"},{"chat","Chat"},{"tracker","Quest tracker"}},get=hideGet,set=hideSet},
     {label="Cast bar",choices={{"ours","Home's"},{"game","The game's"}},get=function() return C.db.gameCastbar=="show" and "game" or "ours" end,

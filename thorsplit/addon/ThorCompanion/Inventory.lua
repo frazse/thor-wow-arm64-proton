@@ -396,7 +396,7 @@ function inv:build(frame)
     -- a tap goes back to that window's page
     self.ctxPill:EnableMouse(true)
     self.ctxPill:SetScript("OnMouseUp",function()
-        local pages={merchant="shop",mail="mail",trade="trade"}
+        local pages={merchant="shop",mail="mail",trade="trade",auction="auction"}
         local id=self.ctxNow and pages[self.ctxNow]
         if id and C.selectPage then C.selectPage(id,true) end
     end)
@@ -595,7 +595,7 @@ function inv:refresh()
     self.slotsPill.text:SetText(used.." / "..total.." slots")
     self.moneyPill.text:SetText(money(GetMoney and GetMoney()))
     local ctx,verb=self:context()
-    local ctxNames={merchant="< Back to vendor",bank="Bank open",mail="< Back to mail",trade="< Back to trade",auction="Auction open"}
+    local ctxNames={merchant="< Back to vendor",bank="Bank open",mail="< Back to mail",trade="< Back to trade",auction="< Back to auction"}
     self.ctxNow=ctx
     self.ctxPill:SetShown(ctx~=nil)
     self.ctxPill.text:SetText(ctx and ctxNames[ctx] or "")
@@ -789,9 +789,9 @@ function inv:sellJunk()
 end
 C.register("bags","Bags",inv)
 local opener=CreateFrame("Frame")
--- (a vendor, the mailbox and a trade open their own pages: Shop.lua,
--- Windows.lua)
-for _,e in ipairs({"BANKFRAME_OPENED","AUCTION_HOUSE_SHOW"}) do pcall(opener.RegisterEvent,opener,e) end
+-- (a vendor, the mailbox, a trade and the auction house open their own
+-- pages: Shop.lua, Windows.lua, Auction.lua)
+for _,e in ipairs({"BANKFRAME_OPENED"}) do pcall(opener.RegisterEvent,opener,e) end
 opener:SetScript("OnEvent",function()
     if C.db and C.db.gameBags=="show" then return end
     -- (the game's bags are left as they are: closing them from here ran
