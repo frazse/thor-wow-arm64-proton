@@ -487,6 +487,44 @@ function inv:build(frame)
     end)
     self.junk,self.junkLabel=control(detail,"Sell all junk",158,26,7,-298,function() self:sellJunk() end)
 end
+-- One item against another (what you wear): item levels, Polestar's score
+-- for your spec where it gives one, and the stat differences (the game's
+-- own item stats), biggest first. -> text, item level difference
+function C.compareLines(link,cur,most)
+    local stats=(C_Item and C_Item.GetItemStats) or GetItemStats
+    local lines={}
+    local ilA=C.itemLevel and C.itemLevel(link) or 0
+    local ilB=C.itemLevel and C.itemLevel(cur) or 0
+    lines[#lines+1]="vs "..(cur:match("|h%[(.-)%]|h") or "worn").." (ilvl "..ilB..")"
+    local up,delta,pct
+    if C.gearScore then up,delta,pct=C.gearScore(link) end
+    if delta then
+        local col=delta>0 and "|cff4de07a" or delta<0 and "|cfff07070" or "|cffc8ccd0"
+        lines[#lines+1]=col.."Score "..C.gearPointsText(delta,pct).."|r"
+    end
+    if stats then
+        local okA,a=pcall(stats,link)
+        local okB,b=pcall(stats,cur)
+        a=okA and a or {}; b=okB and b or {}
+        local diffs={}
+        local seen={}
+        for k in pairs(a) do seen[k]=true end
+        for k in pairs(b) do seen[k]=true end
+        for k in pairs(seen) do
+            local d=(C.number(a[k]) or 0)-(C.number(b[k]) or 0)
+            if d~=0 then diffs[#diffs+1]={name=_G[k] or k,d=d} end
+        end
+        table.sort(diffs,function(x,y) return math.abs(x.d)>math.abs(y.d) end)
+        for n=1,math.min(most or 5,#diffs) do
+            local d=diffs[n]
+            lines[#lines+1]=(d.d>0 and "|cff4de07a+" or "|cfff07070")..math.floor(d.d+.5).." "..tostring(d.name):lower().."|r"
+        end
+        if #diffs==0 then lines[#lines+1]="Same stats" end
+    end
+    local by=delta and C.gearScoredBy and C.gearScoredBy()
+    if by then lines[#lines+1]="|cff8a96a3"..by.."|r" end
+    return table.concat(lines,"\n"),ilA-ilB
+end
 -- Bag gear against what you wear in that slot: item level and stat
 -- differences (the game's own item stats).
 local function compare(o)
@@ -500,40 +538,7 @@ local function compare(o)
         local by=C.gearScoredBy and C.gearScoredBy()
         return "Nothing worn there\n|cff4de07aScore "..C.gearPointsText(delta,pct).."|r"..(by and ("\n|cff8a96a3"..by.."|r") or ""),0
     end
-    local stats=(C_Item and C_Item.GetItemStats) or GetItemStats
-    local lines={}
-    local ilA=C.itemLevel and C.itemLevel(o.link) or 0
-    local ilB=C.itemLevel and C.itemLevel(cur) or 0
-    lines[#lines+1]="vs "..(cur:match("|h%[(.-)%]|h") or "worn").." (ilvl "..ilB..")"
-    -- Polestar's score for your spec, where it gives one
-    local up,delta,pct
-    if C.gearScore then up,delta,pct=C.gearScore(o.link) end
-    if delta then
-        local col=delta>0 and "|cff4de07a" or delta<0 and "|cfff07070" or "|cffc8ccd0"
-        lines[#lines+1]=col.."Score "..C.gearPointsText(delta,pct).."|r"
-    end
-    if stats then
-        local okA,a=pcall(stats,o.link)
-        local okB,b=pcall(stats,cur)
-        a=okA and a or {}; b=okB and b or {}
-        local diffs={}
-        local seen={}
-        for k in pairs(a) do seen[k]=true end
-        for k in pairs(b) do seen[k]=true end
-        for k in pairs(seen) do
-            local d=(C.number(a[k]) or 0)-(C.number(b[k]) or 0)
-            if d~=0 then diffs[#diffs+1]={name=_G[k] or k,d=d} end
-        end
-        table.sort(diffs,function(x,y) return math.abs(x.d)>math.abs(y.d) end)
-        for n=1,math.min(5,#diffs) do
-            local d=diffs[n]
-            lines[#lines+1]=(d.d>0 and "|cff4de07a+" or "|cfff07070")..math.floor(d.d+.5).." "..tostring(d.name):lower().."|r"
-        end
-        if #diffs==0 then lines[#lines+1]="Same stats" end
-    end
-    local by=delta and C.gearScoredBy and C.gearScoredBy()
-    if by then lines[#lines+1]="|cff8a96a3"..by.."|r" end
-    return table.concat(lines,"\n"),ilA-ilB
+    return C.compareLines(o.link,cur,5)
 end
 local function getTooltip(o)
     if not (o and o.occupied) then return "" end

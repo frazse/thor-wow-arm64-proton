@@ -766,7 +766,9 @@ function char:refresh()
         for _,it in ipairs(items) do if it.equipFrom and it.equipFrom==self.look then look=it.equipFrom end end
         self.look=look
         if look then
-            parts[#parts+1]="|cff8fd18fSelected|r  (tap again to equip)\n"..itemText(look,tipLines(look.bag,look.slot))
+            local wornLink=GetInventoryItemLink("player",self.pick)
+            local cmp=wornLink and C.compareLines and C.compareLines(look.link,wornLink,12)
+            parts[#parts+1]="|cff8fd18fSelected|r  (tap again to equip)\n"..(cmp and (cmp.."\n\n") or "")..itemText(look,tipLines(look.bag,look.slot))
         end
         local cur=equipped(self.pick)
         if cur then
