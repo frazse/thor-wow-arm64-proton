@@ -62,7 +62,9 @@ Forever Leveling BiS (FLB).
   `AddAuraGroup(key,"HELPFUL|PLAYER",{maxFrameCount=,sortMethod=,candidateFilters={includeSpellIDs=,excludeSpellIDs=,includeDispelTypes=},layout={...},initializeFrame=fn})`
   is filled, timed and emptied by the game, in combat too. Our code never
   reads what it shows. In `initializeFrame`, the slot takes `SetIcon(texture)`
-  and `SetDurationCooldown(cooldown)`. The party rows use it (Cards.lua
+  and `SetDurationCooldown(cooldown)`; give it `slot:SetSize(w,h)` there too: the
+  layout's elementWidth / elementHeight never reach it, and a 0-wide slot
+  shows nothing (alpha.182). The party rows use it (Cards.lua
   `buildRowAuras`): HoT orbs, your buffs, and the dispel edge (one
   `HARMFUL|RAID` group per debuff type). Learned from how ControllerForever
   4.0.1 behaves. No code was taken from it.
