@@ -109,13 +109,14 @@ function page:build(frame)
         {"Group",function() openChat((IsInRaid and IsInRaid()) and "/ra " or "/p ") end},
         {"Guild",function() openChat("/g ") end},
         {"Whisper...",function() openChat("/w ") end},
+        {"Friends",function() if C.openFriends then C.openFriends() end end},
     }
     for i,a in ipairs(acts) do
         local b,bg,l=C.button(frame,a[1],92,32,a[2])
         b:SetPoint("BOTTOMLEFT",(i-1)*96,0)
         l:SetFont(STANDARD_TEXT_FONT,13,"")
     end
-    self.status=C.label(frame,11,{.62,.69,.75}); self.status:SetPoint("BOTTOMRIGHT",-4,10); self.status:SetJustifyH("RIGHT"); self.status:SetWidth(90)
+    self.status=C.label(frame,11,{.62,.69,.75}); self.status:SetPoint("BOTTOMRIGHT",-4,36); self.status:SetJustifyH("RIGHT"); self.status:SetWidth(200)
     self.offset=0
 end
 local function cursorY(f)
