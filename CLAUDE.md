@@ -136,7 +136,7 @@ Forever Leveling BiS (FLB).
 ## Still to do
 
 - Controller (D-pad) navigation in the Binds editor.
-- Cards: target-of-target or threat, and Nearby.
+- Cards: Nearby.
 - A review of wasted space on every tab, once the user sends photos.
 
 ## Waiting for the user to test

@@ -501,6 +501,10 @@ register("target",{title="Target",
             d:SetSize(2,10); d:SetPoint("LEFT",o.combo,"LEFT",(w-12)*i/5-1,0)
         end
         o.comboLabel=text(f,10,{.62,.69,.75}); o.comboLabel:SetPoint("TOPLEFT",6,-117); o.comboLabel:SetText("Combo points")
+        -- who your target is on (target of target), and your threat on it
+        o.tot=text(f,11,{.8,.84,.88}); o.tot:SetPoint("TOPLEFT",6,-130); o.tot:SetWidth(w-12)
+        if o.tot.SetWordWrap then o.tot:SetWordWrap(false) end
+        o.totHp=statusBar(f,.75,.27,.22); o.totHp:SetPoint("TOPLEFT",6,-143); o.totHp:SetSize(w-12,3)
         targetBuffs(o,w)
         -- (a new target: the container told again, in case it keeps the old one)
         local ev=CreateFrame("Frame",nil,f)
@@ -567,6 +571,28 @@ register("target",{title="Target",
             f:Show()
         end
         for i=shown+1,#o.auras do o.auras[i]:Hide() end
+        -- target of target and threat
+        local totName=UnitExists("targettarget") and C.text(UnitName("targettarget"),"") or ""
+        -- (each answer can be secret in a fight: tested inside a pcall)
+        local okM,me=pcall(function() return UnitIsUnit("targettarget","player")==true end)
+        me=okM and me
+        local parts={}
+        if totName~="" then parts[#parts+1]=(me and "|cffff5040On you|r" or ("> "..totName)) end
+        if not friend then
+            local okT,_,status,pct=pcall(UnitDetailedThreatSituation,"player","target")
+            pct=okT and C.number(pct)
+            if pct then
+                local col=pct>=100 and "|cffff5040" or pct>=80 and "|cffffb030" or "|cff8a96a3"
+                parts[#parts+1]=col..string.format("threat %d%%",pct+.5).."|r"
+            end
+        end
+        o.tot:SetText(table.concat(parts,"  "))
+        if totName~="" then
+            unitBar(o.totHp,UnitHealth("targettarget"),UnitHealthMax("targettarget"))
+            local okF,totFriend=pcall(function() return UnitIsFriend("player","targettarget")==true end)
+            if okF and totFriend then o.totHp:SetStatusBarColor(.25,.75,.3,1) else o.totHp:SetStatusBarColor(.75,.27,.22,1) end
+            o.totHp:Show()
+        else o.totHp:Hide() end
         -- combo points for a rogue or a cat
         local _,class=UnitClass("player")
         local cat=C.pad and C.pad.currentForm and C.pad.currentForm()=="cat"
