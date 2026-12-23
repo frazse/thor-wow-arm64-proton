@@ -150,6 +150,14 @@ Forever Leveling BiS (FLB).
   buy an amount of a commodity (the house quotes, then Pay), Sell from
   your bags (undercut price, deposit, Post / Confirm), Yours with Cancel.
   Whole-silver prices and the 12/24/48 h durations are guesses.
+- The big test batch (alpha.173-192), on the CachyOS desktop in window mode:
+  guide list scrolling; swim / fly up with A and LB+A in water; talents
+  (trait tree, per-rank text, Learn / Apply / Undo); target card on a friend
+  (green bar, your buffs without tracking / forms), target of target and
+  threat; party rows' HoT orbs and buffs (slots sized in alpha.182); the
+  Cooldowns card one icon a spell; procs and pad cooldowns on the main
+  screen; gear swap details and compare; Find Herbs / Minerals on
+  Professions; the Chat tab; Friends; the Death page.
 - Settings > Main screen: each toggle hides the game's version. Frames that
   still show can be found with `/thorcompanion frames <text>`.
 
