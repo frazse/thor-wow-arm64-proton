@@ -554,6 +554,12 @@ SlashCmdList.THORCOMPANION=function(arg)
         C.hideCommand((arg or ""):match("^%s*%S+%s*(.-)%s*$"))
     elseif cmd=="frames" and C.framesLog then
         C.framesLog((arg or ""):match("^%s*%S+%s*(.-)%s*$"))
+    elseif cmd=="tapcast" then
+        local mode=(arg or ""):lower():match("^%s*%S+%s+(%S+)")
+        if InCombatLockdown() then say("Leave combat first.") return end
+        if mode=="on" then db.tapCast=nil elseif mode=="off" then db.tapCast=false end
+        if C.padView then C.padView:syncTaps() end
+        say("Tap the pads to cast: "..(db.tapCast==false and "off" or "on").."  (/thorcompanion tapcast on | off)")
     elseif cmd=="cooldowns" and C.cooldownsCommand then
         C.cooldownsCommand((arg or ""):match("^%s*%S+%s*(.-)%s*$"))
     elseif cmd=="procs" and C.procsCommand then

@@ -1876,6 +1876,12 @@ function C.cardCrosses()
     local rs=C.rollsShowing and C.rollsShowing()
     local gs=C.groupShowing and C.groupShowing()
     local function on(id) return id and CARDS[id] and CARDS[id].active() end
+    -- tap to cast: a side with a card keeps its room (the crosses can't
+    -- move in combat, so they stay where the card won't cover them)
+    if C.tapCastOn and C.tapCastOn() then
+        if a.center then return 66,510 end
+        return a.left and 222 or 150,a.right and 354 or 426
+    end
     if (rs or gs) and not a.center then
         local l=on(a.left) or rs=="left" or gs=="left"
         local r=on(a.right) or rs=="right" or gs=="right"

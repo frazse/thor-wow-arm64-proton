@@ -150,7 +150,98 @@ function view:placeCrosses(dcx,fcx)
     end
 end
 -- ease the crosses toward where the cards want them (a quick slide)
+-- Tap to cast: a secure button over each cross button that does what
+-- the pad shows - the layer held at the tap (LT / RT from the controller),
+-- the form's own slot, else the game's own button. While it's on, the
+-- crosses never move in combat (a frame holding secure buttons can't be
+-- moved then): the cards keep their room (Cards.lua cardCrosses), and the
+-- buttons follow the crosses out of combat. /thorcompanion tapcast on | off
+local TAP=[[
+local b=self:GetFrameRef("pad")
+if not b then return false end
+local pad=GetGamePadState and GetGamePadState()
+local held=pad and pad.buttons
+local lt,rt=false,false
+if held then
+    local li,ri=owner:GetAttribute("ltidx"),owner:GetAttribute("rtidx")
+    lt=li and held[li] or false
+    rt=ri and held[ri] or false
+end
+local lm,rm=owner:GetAttribute("ltmod"),owner:GetAttribute("rtmod")
+if (lm=="SHIFT" and IsShiftKeyDown()) or (lm=="CTRL" and IsControlKeyDown()) or (lm=="ALT" and IsAltKeyDown()) then lt=true end
+if (rm=="SHIFT" and IsShiftKeyDown()) or (rm=="CTRL" and IsControlKeyDown()) or (rm=="ALT" and IsAltKeyDown()) then rt=true end
+local layer=(lt and rt) and "ltrt" or lt and "lt" or rt and "rt" or "bare"
+local kind=b:GetAttribute("r:"..layer..":k")
+local val=b:GetAttribute("r:"..layer..":v")
+if kind=="spell" or kind=="item" or kind=="macro" then
+    self:SetAttribute("type",kind)
+    self:SetAttribute(kind=="macro" and "macrotext" or kind,val)
+    return
+end
+local form=owner:GetAttribute("pad-form") or "none"
+local slot=form~="none" and b:GetAttribute("bleed:"..form..":"..layer)
+if not slot then slot=b:GetAttribute("gs:"..form..":"..layer) end
+if slot then
+    self:SetAttribute("type","action")
+    self:SetAttribute("action",slot)
+    return
+end
+local nat=b:GetAttribute("native:"..layer) or b:GetAttribute("native")
+if nat then
+    self:SetAttribute("type","macro")
+    self:SetAttribute("macrotext",nat)
+    return
+end
+return false
+]]
+function C.tapCastOn() return C.db and C.db.tapCast~=false or false end
+local function combat() return InCombatLockdown and InCombatLockdown() end
+-- (made, linked to the bar's buttons and placed: out of combat only)
+function view:syncTaps()
+    if combat() then return end
+    local P=C.pad
+    local h=P and P.header and P.header()
+    local on=C.tapCastOn() and h and P.applied
+    if not on then
+        for _,t in pairs(self.taps or {}) do t:Hide() end
+        return
+    end
+    self.taps=self.taps or {}
+    for key,s in pairs(self.slots) do
+        if s.pos then
+            local t=self.taps[key]
+            if not t then
+                t=CreateFrame("Button","ThorCompanionTap"..key,self.holder,"SecureActionButtonTemplate")
+                t:SetSize(SIZE,SIZE)
+                t:RegisterForClicks("AnyUp")
+                t:SetAttribute("useOnKeyDown",false)
+                t:SetFrameLevel(s.f:GetFrameLevel()+6)
+                self.taps[key]=t
+            end
+            if t.header~=h then
+                SecureHandlerWrapScript(t,"OnClick",h,TAP)
+                t.header=h
+            end
+            local b=_G["ThorPad_"..key]
+            if b then SecureHandlerSetFrameRef(t,"pad",b) end
+            t:ClearAllPoints(); t:SetPoint("CENTER",s.f,"CENTER")
+            -- (not anchored to the picture: placed where it is now)
+            local x,y=s.f:GetCenter()
+            local hx,hy=self.holder:GetLeft(),self.holder:GetTop()
+            if x and hx then
+                t:ClearAllPoints(); t:SetPoint("CENTER",self.holder,"TOPLEFT",x-hx,y-hy)
+            end
+            t:SetShown(b~=nil)
+        end
+    end
+end
 function view:slide(dt)
+    -- (tap to cast: the crosses stay put in combat)
+    if C.tapCastOn() and combat() then return end
+    -- (the tap buttons: made / linked once a second out of combat, as the
+    -- bar's buttons are made by its first apply)
+    local now=GetTime()
+    if not combat() and now-(self.tapAt or 0)>1 then self.tapAt=now; self:syncTaps() end
     local want=C.cardCrosses and {C.cardCrosses()} or {150,426}
     local wd,wf=want[1] or 150,want[2] or 426
     if self.dcx==wd and self.fcx==wf then return end
@@ -158,8 +249,11 @@ function view:slide(dt)
     local function step(a,b) local n=a+(b-a)*k; if math.abs(b-n)<.5 then n=b end return n end
     self.dcx,self.fcx=step(self.dcx,wd),step(self.fcx,wf)
     self:placeCrosses(self.dcx,self.fcx)
+    self:syncTaps()
 end
 function view:SetShown(on)
+    -- (the holder carries the secure tap buttons: not in combat)
+    if combat() and self.holder:IsProtected() then return end
     self.holder:SetShown(on); self.band:SetShown(on)
     self.sig=nil
 end
