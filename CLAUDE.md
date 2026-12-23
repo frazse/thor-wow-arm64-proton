@@ -121,6 +121,8 @@ Forever Leveling BiS (FLB).
   has). Bids, buys, posts and cancels run only inside a real tap, so each
   is called straight from a button's OnClick, one per tap. Searches can
   be sent from anywhere.
+- Chat (alpha.189): the Chat tab, every kind of message kept for the
+  session with filters, tap a line to whisper; the Chat card stays the alert.
 - Find, Guide, Dungeon: Polestar at run time — Find, Training and Guides;
   the guide; the dungeon view and Dungeon card.
 - Quests, Inventory, Character, Home, Hide, Radar, MinimapDock, MapMarkers,
