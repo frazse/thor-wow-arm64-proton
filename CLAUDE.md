@@ -158,7 +158,8 @@ Forever Leveling BiS (FLB).
   screen; gear swap details and compare; Find Herbs / Minerals on
   Professions; the Chat tab; Friends; the Death page; tap the pads to
   cast (alpha.193, crosses fixed in combat while on); hold LB and tap a party row to dispel anything (both dispels in turn), RB and tap
-  for the second alone (alpha.194, 196); the Nearby card (alpha.195).
+  for the second alone (alpha.194, 196); the Nearby card (alpha.195);
+  party members' pets beside their rows (alpha.197).
 - Settings > Main screen: each toggle hides the game's version. Frames that
   still show can be found with `/thorcompanion frames <text>`.
 

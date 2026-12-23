@@ -1014,16 +1014,32 @@ register("party",{title="Party",secure=true,visibility="[group:party,nogroup:rai
         local f=CreateFrame("Frame","ThorCompanionPartyCard",parent,"SecureHandlerStateTemplate")
         f:SetSize(w,h)
         C.fill(f,.085,.115,.15)
-        local o={frame=f,rows={}}
+        local o={frame=f,rows={},pets={}}
         local rh=math.floor((h-8-3*4)/4)
+        -- a member with a pet: the row narrows and the pet's own button
+        -- (tap to target it) sits beside it. The game's state driver says
+        -- when; the secure snippet sizes the row, so in combat too.
+        local full,petW=w-8,52
         for i=1,4 do
-            local b=unitButton(f,"ThorCompanionParty"..i,"party"..i,w-8,rh,false)
+            local b=unitButton(f,"ThorCompanionParty"..i,"party"..i,full,rh,false)
             b:SetPoint("TOPLEFT",4,-4-(i-1)*(rh+4))
             o.rows[i]=b
+            local p=unitButton(f,"ThorCompanionPartyPet"..i,"partypet"..i,petW,rh,true)
+            p:SetPoint("TOPRIGHT",-4,-4-(i-1)*(rh+4))
+            o.pets[i]=p
+            SecureHandlerSetFrameRef(f,"row"..i,b)
+            f:SetAttribute("_onstate-pet"..i,string.format([[
+                local row=self:GetFrameRef("row%d")
+                if row then row:SetWidth(tostring(newstate)=="1" and %d or %d) end
+            ]],i,full-petW-2,full))
+            RegisterStateDriver(f,"pet"..i,"[@partypet"..i..",exists] 1; 0")
         end
         return o
     end,
-    update=function(o) for _,b in ipairs(o.rows) do paintUnit(b,false) end end,
+    update=function(o)
+        for _,b in ipairs(o.rows) do paintUnit(b,false) end
+        for _,p in ipairs(o.pets) do paintUnit(p,false) end
+    end,
 })
 
 -- Raid card (experimental, middle only): 40 small cells, 8 x 5.
