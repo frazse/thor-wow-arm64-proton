@@ -2161,3 +2161,61 @@ function C.cooldownsCommand(arg)
     syncCooldownRow()
     print("|cff66ccffThorCompanion|r: cooldowns on the main screen "..(C.db.mainCooldowns==false and "off" or "on").."  (/thorcompanion cooldowns on | off)")
 end
+
+---------------------------------------------------------------------------
+-- Dispel from the party rows: hold LB and tap a row for your first dispel
+-- on that member, RB for the second (druid: Remove Curse / Abolish Poison;
+-- priest: Dispel Magic / Cure Disease...); a plain tap still targets. The
+-- row reads the shoulders at the tap (secure, so in combat too); the
+-- spells are set out of combat, the highest rank by name.
+---------------------------------------------------------------------------
+local DISPELS={
+    DRUID={{2782},{2893,8946}},PRIEST={{527},{552,528}},PALADIN={{4987,1152},{}},
+    SHAMAN={{526},{2870}},MAGE={{475},{}},
+}
+local DISPELTAP=[[
+local pad=GetGamePadState and GetGamePadState()
+local held=pad and pad.buttons
+local li,ri=owner:GetAttribute("lbidx"),owner:GetAttribute("rbidx")
+local lb=held and li and held[li]
+local rb=held and ri and held[ri]
+local spell=(lb and owner:GetAttribute("disp1")) or (rb and owner:GetAttribute("disp2")) or nil
+if spell then
+    self:SetAttribute("type","spell")
+    self:SetAttribute("spell",spell)
+else
+    self:SetAttribute("type","target")
+end
+]]
+local dispelWrapped={}
+local function firstKnown(list)
+    for _,id in ipairs(list or {}) do
+        if IsPlayerSpell and IsPlayerSpell(id) then
+            return C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)
+        end
+    end
+end
+local function syncDispelTaps()
+    if combat() then return end
+    local card=_G.ThorCompanionPartyCard
+    if not card then return end
+    local _,class=UnitClass("player")
+    local d=DISPELS[class] or {}
+    card:SetAttribute("disp1",firstKnown(d[1]))
+    card:SetAttribute("disp2",firstKnown(d[2]))
+    local h=C.pad and C.pad.header and C.pad.header()
+    card:SetAttribute("lbidx",h and h:GetAttribute("lbidx") or nil)
+    card:SetAttribute("rbidx",h and h:GetAttribute("rbidx") or nil)
+    for i=1,4 do
+        local b=_G["ThorCompanionParty"..i]
+        if b and not dispelWrapped[b] then
+            dispelWrapped[b]=true
+            SecureHandlerWrapScript(b,"OnClick",card,DISPELTAP)
+        end
+    end
+end
+do
+    local f=CreateFrame("Frame")
+    for _,e in ipairs({"PLAYER_LOGIN","SPELLS_CHANGED","PLAYER_REGEN_ENABLED","GROUP_ROSTER_UPDATE"}) do f:RegisterEvent(e) end
+    f:SetScript("OnEvent",function() pcall(syncDispelTaps) end)
+end
