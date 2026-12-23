@@ -157,8 +157,8 @@ Forever Leveling BiS (FLB).
   Cooldowns card one icon a spell; procs and pad cooldowns on the main
   screen; gear swap details and compare; Find Herbs / Minerals on
   Professions; the Chat tab; Friends; the Death page; tap the pads to
-  cast (alpha.193, crosses fixed in combat while on); hold LB / RB and tap
-  a party row to dispel (alpha.194); the Nearby card (alpha.195).
+  cast (alpha.193, crosses fixed in combat while on); hold LB and tap a party row to dispel anything (both dispels in turn), RB and tap
+  for the second alone (alpha.194, 196); the Nearby card (alpha.195).
 - Settings > Main screen: each toggle hides the game's version. Frames that
   still show can be found with `/thorcompanion frames <text>`.
 

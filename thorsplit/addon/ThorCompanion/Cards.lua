@@ -2163,9 +2163,11 @@ function C.cooldownsCommand(arg)
 end
 
 ---------------------------------------------------------------------------
--- Dispel from the party rows: hold LB and tap a row for your first dispel
--- on that member, RB for the second (druid: Remove Curse / Abolish Poison;
--- priest: Dispel Magic / Cure Disease...); a plain tap still targets. The
+-- Dispel from the party rows: hold LB and tap a row to dispel anything -
+-- your dispels one after the other on that member (the game's mark shows
+-- which kind is there, but the addon can't read it in a fight, so the
+-- first that has something to remove is the one that goes off); RB for
+-- the second dispel alone; a plain tap still targets. The
 -- row reads the shoulders at the tap (secure, so in combat too); the
 -- spells are set out of combat, the highest rank by name.
 ---------------------------------------------------------------------------
@@ -2179,7 +2181,17 @@ local held=pad and pad.buttons
 local li,ri=owner:GetAttribute("lbidx"),owner:GetAttribute("rbidx")
 local lb=held and li and held[li]
 local rb=held and ri and held[ri]
-local spell=(lb and owner:GetAttribute("disp1")) or (rb and owner:GetAttribute("disp2")) or nil
+local a,b=owner:GetAttribute("disp1"),owner:GetAttribute("disp2")
+local unit=self:GetAttribute("unit")
+if lb and (a or b) and unit then
+    local text=""
+    if a then text="/cast [@"..unit.."] "..a end
+    if b then text=text..(a and "\n" or "").."/cast [@"..unit.."] "..b end
+    self:SetAttribute("type","macro")
+    self:SetAttribute("macrotext",text)
+    return
+end
+local spell=(rb and b) or nil
 if spell then
     self:SetAttribute("type","spell")
     self:SetAttribute("spell",spell)
