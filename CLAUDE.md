@@ -133,7 +133,6 @@ Forever Leveling BiS (FLB).
 - A death and repair helper: corpse distance and arrow, spirit healer cost,
   then the nearest repair vendor through Find.
 - Friends list with whisper and invite buttons.
-- Gathering tracking buttons (Find Herbs, Find Minerals) on Professions.
 - A review of wasted space on every tab, once the user sends photos.
 
 ## Waiting for the user to test

@@ -143,7 +143,7 @@ function prof:build(frame)
         self.pbtn[i]=b
     end
     -- filters
-    self.catBtn,_,self.catLabel=C.button(frame,"All categories",200,26,function()
+    self.catBtn,_,self.catLabel=C.button(frame,"All categories",150,26,function()
         local cats=self.cats or {}
         local idx=0
         for i,c in ipairs(cats) do if c==self.cat then idx=i end end
@@ -151,8 +151,25 @@ function prof:build(frame)
         self.cat=cats[idx]; self.offset=0; C.refresh()
     end)
     self.catBtn:SetPoint("TOPLEFT",0,-40)
-    self.makeBtn,self.makeBg,self.makeLabel=C.button(frame,"Can make",100,26,function() self.onlyMake=not self.onlyMake; self.offset=0; C.refresh() end)
-    self.makeBtn:SetPoint("TOPLEFT",204,-40)
+    self.makeBtn,self.makeBg,self.makeLabel=C.button(frame,"Can make",90,26,function() self.onlyMake=not self.onlyMake; self.offset=0; C.refresh() end)
+    self.makeBtn:SetPoint("TOPLEFT",154,-40)
+    -- gathering tracking (Find Herbs, Find Minerals): the spell itself,
+    -- cast by a secure button; lit while it's the minimap's tracking
+    self.track={}
+    for i,id in ipairs({2383,2580}) do
+        local b=CreateFrame("Button","ThorCompanionTrack"..i,frame,"SecureActionButtonTemplate")
+        b:SetSize(44,26); b:SetPoint("TOPLEFT",250+(i-1)*48,-40)
+        b:RegisterForClicks("AnyUp","AnyDown")
+        b:SetAttribute("type","spell"); b:SetAttribute("spell",id)
+        b.bg=C.fill(b,.105,.13,.16)
+        b.icon=b:CreateTexture(nil,"ARTWORK"); b.icon:SetSize(22,22); b.icon:SetPoint("CENTER")
+        b.icon:SetTexCoord(.08,.92,.08,.92)
+        b.icon:SetTexture((C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(id)) or "Interface/Icons/INV_Misc_QuestionMark")
+        b:HookScript("OnClick",function() C_Timer.After(.3,function() C.refresh() end) end)
+        b.id=id
+        b:Hide()
+        self.track[i]=b
+    end
     -- recipes
     self.rows={}
     for i=1,ROWS do
@@ -193,6 +210,17 @@ function prof:build(frame)
     self.stop,_,self.stopLabel=C.button(d,"Stop",218,30,function() call(T and T.StopRecipeRepeat); C.refresh() end)
     self.stop:SetPoint("BOTTOMLEFT",6,40)
     self.status=C.label(frame,12,{.75,.8,.84}); self.status:SetPoint("BOTTOMLEFT",2,2); self.status:SetWidth(560); self.status:SetJustifyH("LEFT")
+end
+-- whether a tracking spell is the minimap's tracking now
+local function tracking(id)
+    local M=C_Minimap
+    local name=C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)
+    if not (M and M.GetNumTrackingTypes and M.GetTrackingInfo and name) then return false end
+    for i=1,(call(M.GetNumTrackingTypes) or 0) do
+        local info=call(M.GetTrackingInfo,i)
+        if type(info)=="table" and info.name==name then return info.active and true or false end
+    end
+    return false
 end
 function prof:current()
     for _,r in ipairs(self.list or {}) do if r.id==self.sel then return r end end
@@ -306,6 +334,12 @@ function prof:refresh()
         if diffName then lines[#lines+1]="|cff8b98a3"..diffName.."|r" end
     end
     self.dInfo:SetText(table.concat(lines,"\n"))
+    for _,b in ipairs(self.track or {}) do
+        local known=IsPlayerSpell and IsPlayerSpell(b.id)
+        if not InCombatLockdown() then b:SetShown(known and true or false) end
+        local on=known and tracking(b.id)
+        b.bg:SetColorTexture(on and .16 or .105,on and .36 or .13,on and .2 or .16,1)
+    end
     local crafting=T and T.IsRecipeRepeating and call(T.IsRecipeRepeating)
     for i,a in ipairs(self.acts) do
         a.b:SetShown(r and (i==4 or not crafting) and true or false)

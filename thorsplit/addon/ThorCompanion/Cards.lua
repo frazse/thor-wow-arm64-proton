@@ -198,7 +198,9 @@ end
 -- The tracking "buffs" (Find Herbs...) left out: on yourself they're
 -- always there and say nothing.
 local TRACKING={}
-for _,id in ipairs({2383,2580,2481,1494,5225,19878,19879,19880,19882,19883,19884,19885,5500,5502,43308}) do TRACKING[id]=true end
+for _,id in ipairs({2383,2580,2481,1494,5225,19878,19879,19880,19882,19883,19884,19885,5500,5502,43308,
+    -- forms (on yourself they're the form you're in, shown on the pads)
+    768,5487,9634,783,1066,24858,33891,2645}) do TRACKING[id]=true end
 -- your buffs on a friendly target, with their time (numbers shown)
 local function targetBuffs(o,w)
     local c=auraContainer(o.frame)
