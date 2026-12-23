@@ -123,6 +123,9 @@ Forever Leveling BiS (FLB).
   be sent from anywhere.
 - Chat (alpha.189): the Chat tab, every kind of message kept for the
   session with filters, tap a line to whisper; the Chat card stays the alert.
+- Death (alpha.190): opens on death, an arrow and distance to the corpse,
+  Release / Retrieve / the spirit healer's Accept, then Find repair
+  (`C.findKind("repair")`) for worn gear.
 - Find, Guide, Dungeon: Polestar at run time — Find, Training and Guides;
   the guide; the dungeon view and Dungeon card.
 - Quests, Inventory, Character, Home, Hide, Radar, MinimapDock, MapMarkers,
@@ -132,8 +135,6 @@ Forever Leveling BiS (FLB).
 
 - Controller (D-pad) navigation in the Binds editor.
 - Cards: target-of-target or threat, and Nearby.
-- A death and repair helper: corpse distance and arrow, spirit healer cost,
-  then the nearest repair vendor through Find.
 - Friends list with whisper and invite buttons.
 - A review of wasted space on every tab, once the user sends photos.
 

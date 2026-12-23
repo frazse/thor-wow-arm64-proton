@@ -364,3 +364,10 @@ function C.findButtons(frame)
     end
     return function() for _,m in ipairs(made) do m.b:SetShown(m.ok() and true or false) end end
 end
+-- Open Find on one kind ("repair", "innkeeper"...), searched straight away.
+function C.findKind(id)
+    for _,k in ipairs(KINDS) do
+        if k[1]==id then find.kind=k; find.offset=0; find.searched=nil end
+    end
+    C.selectPage("find")
+end
