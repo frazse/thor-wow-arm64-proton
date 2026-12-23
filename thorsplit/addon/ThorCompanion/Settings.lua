@@ -7,7 +7,7 @@ local LABELW,PILLW,ROWH=104,66,24
 
 local function combat() return InCombatLockdown and InCombatLockdown() end
 local SIDE={{"none","None"},{"pet","Pet"},{"party","Party"},{"target","Target"},{"cooldowns","Cooldowns"},
-    {"status","Status"},{"buffs","Buffs"},{"tick","Tick"},{"totems","Totems"},{"dungeon","Dungeon"}}
+    {"status","Status"},{"buffs","Buffs"},{"tick","Tick"},{"totems","Totems"},{"dungeon","Dungeon"},{"nearby","Nearby"}}
 local CARDS=SIDE
 local GROUPCARDS={{"same","Same"}}
 for _,c in ipairs(SIDE) do GROUPCARDS[#GROUPCARDS+1]=c end

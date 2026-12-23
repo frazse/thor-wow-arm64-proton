@@ -2219,3 +2219,60 @@ do
     for _,e in ipairs({"PLAYER_LOGIN","SPELLS_CHANGED","PLAYER_REGEN_ENABLED","GROUP_ROSTER_UPDATE"}) do f:RegisterEvent(e) end
     f:SetScript("OnEvent",function() pcall(syncDispelTaps) end)
 end
+
+---------------------------------------------------------------------------
+-- Nearby card: the enemies around you, from the game's nameplates (they
+-- need to be on): how many, how many are on you, and up to five with their
+-- level, health and "On you". Display only - the list changes in a fight,
+-- and secure buttons can't follow it there.
+---------------------------------------------------------------------------
+local function nearbyEnemies()
+    local out={}
+    local NP=C_NamePlate
+    if not (NP and NP.GetNamePlates) then return out end
+    for _,p in ipairs(NP.GetNamePlates() or {}) do
+        local unit=p.namePlateUnitToken or (p.UnitFrame and p.UnitFrame.unit)
+        if unit then
+            local okE,enemy=pcall(function() return UnitCanAttack("player",unit) and not UnitIsDead(unit) and true or false end)
+            if okE and enemy then
+                local okM,onMe=pcall(function() return UnitIsUnit(unit.."target","player")==true end)
+                out[#out+1]={unit=unit,onMe=okM and onMe or false}
+            end
+        end
+    end
+    table.sort(out,function(a,b) if a.onMe~=b.onMe then return a.onMe end return a.unit<b.unit end)
+    return out
+end
+register("nearby",{title="Nearby",
+    active=function() return #nearbyEnemies()>0 end,
+    build=function(parent,w,h)
+        local f=CreateFrame("Frame",nil,parent); f:SetSize(w,h); C.fill(f,.085,.115,.15)
+        local o={frame=f,rows={}}
+        o.head=text(f,12,{.92,.95,.98}); o.head:SetPoint("TOPLEFT",6,-5); o.head:SetWidth(w-12)
+        for i=1,5 do
+            local r={}
+            r.name=text(f,11,{.86,.9,.93}); r.name:SetPoint("TOPLEFT",6,-22-(i-1)*25); r.name:SetWidth(w-12)
+            if r.name.SetWordWrap then r.name:SetWordWrap(false) end
+            r.hp=statusBar(f,.75,.27,.22); r.hp:SetPoint("TOPLEFT",6,-36-(i-1)*25); r.hp:SetSize(w-12,5)
+            o.rows[i]=r
+        end
+        return o
+    end,
+    update=function(o)
+        local list=nearbyEnemies()
+        local onMe=0
+        for _,e in ipairs(list) do if e.onMe then onMe=onMe+1 end end
+        o.head:SetText(#list.." near"..(onMe>0 and ("  |cffff5040"..onMe.." on you|r") or ""))
+        for i,r in ipairs(o.rows) do
+            local e=list[i]
+            if e then
+                local level=C.number(UnitLevel(e.unit))
+                local r2,g2,b2=difficulty(level and level>0 and level or 99)
+                r.name:SetText(string.format("|cff%02x%02x%02x%s|r %s%s",r2*255,g2*255,b2*255,(level and level>0) and level or "??",
+                    C.text(UnitName(e.unit),"?"),e.onMe and "  |cffff5040On you|r" or ""))
+                unitBar(r.hp,UnitHealth(e.unit),UnitHealthMax(e.unit))
+                r.name:Show(); r.hp:Show()
+            else r.name:Hide(); r.hp:Hide() end
+        end
+    end,
+})

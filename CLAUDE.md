@@ -136,7 +136,6 @@ Forever Leveling BiS (FLB).
 ## Still to do
 
 - Controller (D-pad) navigation in the Binds editor.
-- Cards: Nearby.
 - A review of wasted space on every tab, once the user sends photos.
 
 ## Waiting for the user to test
@@ -157,7 +156,9 @@ Forever Leveling BiS (FLB).
   threat; party rows' HoT orbs and buffs (slots sized in alpha.182); the
   Cooldowns card one icon a spell; procs and pad cooldowns on the main
   screen; gear swap details and compare; Find Herbs / Minerals on
-  Professions; the Chat tab; Friends; the Death page.
+  Professions; the Chat tab; Friends; the Death page; tap the pads to
+  cast (alpha.193, crosses fixed in combat while on); hold LB / RB and tap
+  a party row to dispel (alpha.194); the Nearby card (alpha.195).
 - Settings > Main screen: each toggle hides the game's version. Frames that
   still show can be found with `/thorcompanion frames <text>`.
 
