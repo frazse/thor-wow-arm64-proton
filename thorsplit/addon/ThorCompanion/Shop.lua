@@ -86,6 +86,7 @@ local function listPage(spec)
         self.dName=C.label(d,13,{.92,.95,.98}); self.dName:SetPoint("TOPLEFT",54,-8); self.dName:SetWidth(DETW-62); self.dName:SetJustifyH("LEFT")
         if self.dName.SetMaxLines then self.dName:SetMaxLines(2) end
         self.dInfo=C.label(d,11,{.75,.8,.84}); self.dInfo:SetPoint("TOPLEFT",8,-56); self.dInfo:SetWidth(DETW-16); self.dInfo:SetJustifyH("LEFT")
+        if self.dInfo.SetJustifyV then self.dInfo:SetJustifyV("TOP") end
         if self.dInfo.SetWordWrap then self.dInfo:SetWordWrap(true) end
         self.dActs={}
         for i,a in ipairs(spec.actions) do
@@ -97,7 +98,7 @@ local function listPage(spec)
             b:SetPoint("BOTTOMLEFT",8,8+(#spec.actions-i)*36)
             l:SetFont(STANDARD_TEXT_FONT,13,"")
             if a.color then bg:SetColorTexture(a.color[1],a.color[2],a.color[3],1) end
-            self.dActs[i]={b=b,bg=bg,l=l,a=a}
+            self.dActs[i]={b=b,bg=bg,l=l,a=a,up=#spec.actions-i+1}
         end
         self.status=C.label(frame,12,{.75,.8,.84}); self.status:SetPoint("BOTTOMLEFT",2,2); self.status:SetWidth(LISTW); self.status:SetJustifyH("LEFT")
         -- drag the list up / down to scroll
@@ -150,12 +151,26 @@ local function listPage(spec)
         local e=self:current()
         self.dIcon:SetTexture(e and e.icon or nil)
         self.dName:SetText(e and e.name or (spec.empty or "Nothing here"))
-        self.dInfo:SetText(e and e.info or "")
+        local shown=0
         for _,x in ipairs(self.dActs) do
             local show=e and (not x.a.show or x.a.show(e,self))
             x.b:SetShown(show and true or false)
-            if show and x.a.label2 then x.l:SetText(x.a.label2(e)) end
+            -- (each button keeps its place, counted from the bottom)
+            if show then shown=math.max(shown,x.up); if x.a.label2 then x.l:SetText(x.a.label2(e)) end end
         end
+        -- what it does, in the game's words, as far as there's room
+        local info=e and e.info or ""
+        if e and e.tip and C.tooltipLines then
+            local text=C.tooltipLines(e.tip)
+            if text~="" then info=info.."\n\n"..text
+            elseif self.asked~=e.key..e.name and C_Timer then
+                -- (the game may still be fetching it: one more look)
+                self.asked=e.key..e.name
+                C_Timer.After(.6,function() C.refresh() end)
+            end
+        end
+        self.dInfo:SetHeight(288-56-10-shown*36)
+        self.dInfo:SetText(info)
         self.status:SetText(self.msg or (spec.status and spec.status(self) or ""))
         self.msg=nil
     end
@@ -175,7 +190,8 @@ local function merchantRead(mode)
             local name,icon,price,qty=call(GetBuybackItemInfo,i)
             if name then
                 out[#out+1]={key="b"..i,index=i,name=txt(name),icon=icon,count=num(qty),sub=money(price),
-                    info="Buy it back for "..money(price),price=num(price)}
+                    info="Buy it back for "..money(price),price=num(price),
+                    tip=function(t) t:SetBuybackItem(i) end}
             end
         end
         return out
@@ -201,7 +217,8 @@ local function merchantRead(mode)
             out[#out+1]={key="m"..i,index=i,name=txt(name),icon=icon,count=num(stack),quality=num(quality),
                 sub=money(price)..per..left,price=num(price),stack=num(stack) or 1,
                 dim=(usable==false) or (purchasable==false),
-                info=money(price)..per..((usable==false) and "\n|cffff5050You can't use this.|r" or "")..left,link=link}
+                info=money(price)..per..((usable==false) and "\n|cffff5050You can't use this.|r" or "")..left,link=link,
+                tip=function(t) t:SetMerchantItem(i) end}
         end
     end
     return out
@@ -259,6 +276,7 @@ local function trainerRead(mode)
             local line=money(cost)..(req>level and ("  ·  |cffff5050level "..req.."|r") or (req>0 and ("  ·  level "..req) or ""))
             out[#out+1]={key="t"..i,index=i,name=txt(name)..(subName~="" and (" ("..subName..")") or ""),icon=icon,
                 sub=line,price=cost,dim=kind~="available",
+                tip=function(t) t:SetTrainerService(i) end,
                 info=(kind=="available" and "You can learn this." or kind=="used" and "Already known." or "Not yet: "..(req>level and ("needs level "..req) or "needs an earlier rank or skill"))
                     .."\n"..money(cost)}
         end

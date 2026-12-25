@@ -364,6 +364,7 @@ local function tooltipLines(setup)
     tip:Hide()
     return table.concat(out,"\n")
 end
+C.tooltipLines=tooltipLines
 -- "Mail · Chest  ·  Upgrade" for a link
 local function itemLine(link)
     if not link then return "" end
