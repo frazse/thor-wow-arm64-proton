@@ -492,6 +492,20 @@ local function settleWorld()
         end
     end)
 end
+local function filmPlaying()
+    for _,n in ipairs({"CinematicFrame","MovieFrame"}) do
+        local f=_G[n]
+        if f and f:IsShown() then return true end
+    end
+    return false
+end
+if V and C_Timer.NewTicker then
+    C_Timer.NewTicker(1,function()
+        if ready and cfg.enabled and not combat() and not filmPlaying() and not V.intact() then
+            if applyWorld() then applyNew(true) end
+        end
+    end)
+end
 event:SetScript("OnEvent",function(_,e)
     if e=="PLAYER_LOGIN" then
         ready=true

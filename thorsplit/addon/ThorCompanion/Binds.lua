@@ -323,7 +323,7 @@ function binds:build(frame)
     self.undoBtn=textButton(m,"Undo",128,24,function() self:undoLast() end)
     self.undoBtn:SetPoint("TOPLEFT",0,-12*24-4)
     -- the binds every character shares
-    self.shareBtn=textButton(m,"Shared binds",128,24,function() self.sharing=true; self.sure=nil; C.refresh() end)
+    self.shareBtn=textButton(m,"Shared setup",128,24,function() self.sharing=true; self.sure=nil; C.refresh() end)
     self.shareBtn:SetPoint("TOPLEFT",0,-13*24-8)
     self:buildShare(frame)
     -- layers along the top
@@ -410,7 +410,7 @@ function binds:buildShare(frame)
     local s=CreateFrame("Frame",nil,frame); s:SetAllPoints(frame); s:Hide()
     self.share=s
     textButton(s,"< Back",76,24,function() self.sharing=false; self.sure=nil; C.refresh() end):SetPoint("TOPLEFT",0,0)
-    local title=C.label(s,14,{.92,.95,.98}); title:SetPoint("TOPLEFT",90,-5); title:SetText("Shared binds")
+    local title=C.label(s,14,{.92,.95,.98}); title:SetPoint("TOPLEFT",90,-5); title:SetText("Shared setup")
     local function text(y,h,size,color)
         local t=C.label(s,size,color); t:SetPoint("TOPLEFT",0,y); t:SetWidth(570); t:SetHeight(h)
         t:SetJustifyH("LEFT"); if t.SetJustifyV then t:SetJustifyV("TOP") end
@@ -429,7 +429,8 @@ function binds:buildShare(frame)
     end
     act("Save from this character",0,190,function()
         self.sure=nil
-        self.sMsgText=C.pad.makeDefault().." binds saved. Your other characters get them when they log in."
+        C.saveLook()
+        self.sMsgText=C.pad.makeDefault().." binds, the cards and the screen settings saved. Your other characters get the binds when they log in."
     end)
     act("Fill empty buttons",198,160,function() self:takeDefault("fill") end)
     local _,bg,l=act("Replace all my binds",366,190,function()
@@ -437,6 +438,13 @@ function binds:buildShare(frame)
     end)
     bg:SetColorTexture(.23,.12,.13,1)
     self.sReplace=l
+    local cards=act("Use the shared cards and screen settings",0,358,function()
+        self.sure=nil
+        self.sMsgText=C.takeLook() and "Cards and screen settings put on." or "None saved yet: save from a character first."
+        if C.hideGameFrames then C.hideGameFrames() end
+        if C.syncGameCastbar then C.syncGameCastbar() end
+    end)
+    cards:SetPoint("TOPLEFT",0,-308)
 end
 function binds:takeDefault(mode)
     local P=C.pad
@@ -451,7 +459,7 @@ end
 function binds:refreshShare()
     local P=C.pad
     local d=P.defaultInfo()
-    self.sInfo:SetText(d and ("Saved from "..tostring(d.from)..(d.class and (" ("..d.class:sub(1,1)..d.class:sub(2):lower()..")") or "")..(d.time and (", "..d.time) or "")..". New characters start with these; class spells never carry over.")
+    self.sInfo:SetText(d and ("Saved from "..tostring(d.from)..(d.class and (" ("..d.class:sub(1,1)..d.class:sub(2):lower()..")") or "")..(d.time and (", "..d.time) or "")..". New characters start with these binds, cards and screen settings; class spells never carry over.")
         or "Nothing saved yet. Save from the character whose radars, Auto Run, Hearthstone and so on every character should have.")
     local lines={}
     if d then

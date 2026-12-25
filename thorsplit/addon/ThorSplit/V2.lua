@@ -60,6 +60,16 @@ function V.layout()
     bottom:Show()
     return true,"split"
 end
+-- Whether the 3D view still ends where layout() put it. The game gives it
+-- the whole window back after a film (a new character's intro).
+function V.intact()
+    if not width or not side then return true end
+    local pw,ph=GetPhysicalScreenSize()
+    local w,fe,we=full:GetWidth(),full:GetEffectiveScale(),WorldFrame:GetEffectiveScale()
+    if not pw or pw<=0 or not w or w<=0 or we<=0 then return true end
+    local want=w*fe/we*math.floor(ph*16/9+.5)/pw
+    return math.abs(WorldFrame:GetWidth()-want)<=2
+end
 
 -- Coordinates for the drag overlay are relative to the primary bottom-left.
 function V.rect(screen)

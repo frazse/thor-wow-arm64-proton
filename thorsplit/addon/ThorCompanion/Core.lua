@@ -469,15 +469,53 @@ local function hookTooltips()
         end
     end
 end
+-- The cards and screen settings every character shares (saved with the
+-- shared binds, Settings > Binds).
+local LOOK={"cards","hideGame","minimapMode","gameCastbar","fog","guideMap","homeMap","homeZoom","homeWorldZoom",
+    "worldMapFollow","worldMapMode","combatHome","tapCast","gameBags","window","windowPos","windowScale","mainCooldowns","mainProcs"}
+local function copied(v)
+    if type(v)~="table" then return v end
+    local o={}
+    for k,x in pairs(v) do o[k]=copied(x) end
+    return o
+end
+function C.saveLook()
+    ThorCompanionAccountDB=ThorCompanionAccountDB or {}
+    local look={}
+    for _,k in ipairs(LOOK) do look[k]=copied(db[k]) end
+    ThorCompanionAccountDB.look=look
+end
+function C.takeLook()
+    local look=ThorCompanionAccountDB and ThorCompanionAccountDB.look
+    if not look then return false end
+    for _,k in ipairs(LOOK) do db[k]=copied(look[k]) end
+    return true
+end
+-- Shared binds saved before the look was part of them: added when that
+-- character is next here.
+local function addLook()
+    local a=ThorCompanionAccountDB
+    local d=a and a.pad and a.pad.default
+    if not d or not d.stamp or not d.class or a.look then return end
+    local _,class=UnitClass("player")
+    if class==d.class and UnitName("player")==d.from then C.saveLook() end
+end
 -- (The game's ping frame, PingListenerFrame, is a forbidden frame: no
 -- addon may touch it, so where the ping aims can't be changed from here.)
 events:SetScript("OnEvent",function(_,event,name)
-    if event=="PLAYER_ENTERING_WORLD" then C.syncGameCastbar(); hookTooltips() end
+    if event=="PLAYER_ENTERING_WORLD" then addLook(); C.syncGameCastbar(); hookTooltips() end
     if event=="ADDON_LOADED" then hookTooltips() end
     if event=="ADDON_LOADED" and name==addon then
-        ThorCompanionDB=ThorCompanionDB or {enabled=false}
+        ThorCompanionDB=ThorCompanionDB or {}
         db=ThorCompanionDB
         C.db=db
+        -- a character that never used the dashboard (a page is saved as soon
+        -- as one is opened): on, with the shared cards and screen settings
+        if not db.enabled and db.page==nil then
+            db.enabled=true
+            C.takeLook()
+            db.minimapMode=db.minimapMode or "native"
+        end
     end
     if event=="ADDON_LOADED" or event=="PLAYER_ENTERING_WORLD" then subscribePolestar() end
     if event=="PLAYER_REGEN_DISABLED" or event=="PLAYER_REGEN_ENABLED" then
