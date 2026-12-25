@@ -125,7 +125,8 @@ Forever Leveling BiS (FLB).
   session with filters, tap a line to whisper; the Chat card stays the alert.
 - Friends (alpha.191, the Chat page's Friends button): friends, Battle.net
   friends in WoW, and the guild, with Whisper and Invite.
-- Death (alpha.190): opens on death, an arrow and distance to the corpse,
+- Death (alpha.190; since 198 with a map of you and your corpse on a
+  "plain" WorldCanvas): opens on death, an arrow and distance to the corpse,
   Release / Retrieve / the spirit healer's Accept, then Find repair
   (`C.findKind("repair")`) for worn gear.
 - Find, Guide, Dungeon: Polestar at run time — Find, Training and Guides;

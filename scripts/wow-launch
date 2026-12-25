@@ -23,7 +23,7 @@ log() { ( unset LD_PRELOAD; mkdir -p "$work/logs" && echo "$(date '+%F %T') $*" 
 turnip="$work/turnip-root"
 lib="$turnip/lib64"; [[ -d "$lib" ]] || lib="$turnip/lib"
 icd="$turnip/share/vulkan/icd.d/freedreno_icd.aarch64.json"
-if [[ "$(tr -d '[:space:]' < "$work/driver" 2>/dev/null)" == system ]]; then
+if [[ -f "$work/driver" && "$(tr -d '[:space:]' < "$work/driver")" == system ]]; then
     log "graphics driver: the system's"
 elif [[ -f "$icd" ]]; then
     export VK_DRIVER_FILES="$icd"
