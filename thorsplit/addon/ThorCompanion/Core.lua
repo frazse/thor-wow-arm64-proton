@@ -99,8 +99,15 @@ local function refresh()
     counter:SetText(total>1 and ((panel.index or 1).." / "..total) or "")
 end
 C.refresh=refresh
+local waitingPage -- asked for before the dashboard was built
 local function selectPage(id,automatic)
     if not modules[id] then return false end
+    -- (logging in as a ghost asks for the Death page before anything is
+    -- built: remembered, and opened by build)
+    if not root or not heading then
+        if automatic then waitingPage=id elseif db then db.page=id end
+        return false
+    end
     -- (in combat, only between pages without secure buttons: see locked)
     local from=page and modules[page]
     if id~=page and ((from and from.frame and locked(from.frame)) or (modules[id].frame and locked(modules[id].frame))) then
@@ -145,6 +152,7 @@ function C.openLater(id,stillUp)
     end)
 end
 function C.cancelOpen(id)
+    if waitingPage==id then waitingPage=nil end
     if pendingOpen[id] then pendingOpen[id]=pendingOpen[id]+1 end
 end
 -- Temporary combat page is never written to SavedVariables. Manual tab
@@ -300,6 +308,9 @@ local function build()
     body:EnableMouseWheel(true)
     body:SetScript("OnMouseWheel",function(_,d) step(d>0 and -1 or 1) end)
     selectPage(modules[db.page] and db.page or order[1])
+    local waiting=waitingPage
+    waitingPage=nil
+    if waiting then selectPage(waiting,true) end
 end
 -- Window mode: no second screen (ThorSplit not loaded, or chosen with
 -- /thorcompanion window on), so the dashboard is a window of its own on

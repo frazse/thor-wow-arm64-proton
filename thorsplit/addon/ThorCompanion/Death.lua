@@ -245,6 +245,7 @@ do
         if event=="UPDATE_INVENTORY_DURABILITY" then return end
         local on=C.currentPage and C.currentPage()=="death"
         if event=="PLAYER_DEAD" then page.closed=nil end
+        if not dead() and not on then C.cancelOpen("death") end
         if dead() then
             -- (closed with Back: not again until the next death)
             if not on and not page.closed then
