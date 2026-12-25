@@ -268,6 +268,9 @@ function home:build(frame)
         row:Hide()
         self.goalRows[i]={row,text,bg}
     end
+    -- the step's instructions, in the space the goals leave
+    self.note=C.label(objective,12,{.76,.73,.66}); self.note:SetWidth(285); self.note:Hide()
+    if self.note.SetWordWrap then self.note:SetWordWrap(true) end
     local mapBox=box(frame,312,-272,264,151)
     self.map=C.newMap(mapBox,258,145)
     self.map.compact=true
@@ -522,6 +525,26 @@ function home:goalList(view)
         end
         r[1]:SetShown(shown)
     end
+    -- The current goal's own note, then the step's (as in the Guide tab):
+    -- as many lines as fit, cut with dots; the Guide tab has it all.
+    local notes={}
+    for _,goal in ipairs(goals) do
+        if goal.index==view.current then
+            local t=plain(goal.note)
+            if t~="" then notes[1]=t end
+            break
+        end
+    end
+    local t=view and plain(view.note) or ""
+    if t~="" then notes[#notes+1]=t end
+    local lines=math.floor((bottom-top-2)/14)
+    if #notes>0 and lines>=1 then
+        if self.note.SetMaxLines then self.note:SetMaxLines(lines) end
+        self.note:ClearAllPoints()
+        self.note:SetPoint("TOPLEFT",self.objectiveBox,"TOPLEFT",10,-top-2)
+        self.note:SetText(table.concat(notes,"\n"))
+        self.note:Show()
+    else self.note:Hide() end
 end
 function home:refresh()
     -- our controller bar's picture, while it runs
