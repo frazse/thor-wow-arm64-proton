@@ -243,11 +243,14 @@ C.register("shop","Vendor",shop,true)
 ---------------------------------------------------------------------------
 -- Class trainer
 ---------------------------------------------------------------------------
+local STATE={available=true,unavailable=true,used=true,header=true}
 local function trainerRead(mode)
     local out={}
     local level=UnitLevel("player") or 1
     for i=1,(num(call(GetNumTrainerServices)) or 0) do
+        -- (older versions of the game: name, rank, state; newer: name, state)
         local name,rank,kind=call(GetTrainerServiceInfo,i)
+        if STATE[rank] then rank,kind=nil,rank end
         if name and kind~="header" and (mode=="all" or kind=="available") then
             local cost=num(call(GetTrainerServiceCost,i)) or 0
             local req=num(call(GetTrainerServiceLevelReq,i)) or 0
