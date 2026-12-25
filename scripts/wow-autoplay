@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Makes Battle.net start a game by itself. scripts/install-launcher.sh copies this file to
+# ~/wow-arm64-work/wow-autoplay; wow-launch puts it in front of Proton's own command when the file
+# ~/wow-arm64-work/autoplay holds a game code (WoWF = World of Warcraft Forever):
+#
+#   wow-autoplay CODE .../proton waitforexitandrun .../Battle.net.exe
+#
+# Battle.net only starts a game for --exec="launch CODE" when the client is already running; at its
+# own start it just selects the game. So a helper in the background waits until Battle.net's log
+# says the main window is up, sends the command through a second Battle.net.exe, and stops as soon
+# as the log shows a game being started (by the command or by the Play button).
+code="$1"; shift
+work="$(dirname -- "$(readlink -f -- "$0")")"
+logs="${STEAM_COMPAT_DATA_PATH:-}/pfx/drive_c/users/steamuser/AppData/Local/Battle.net/Logs"
+login_wait="${AUTOPLAY_LOGIN_WAIT:-300}" settle="${AUTOPLAY_SETTLE:-4}" retry="${AUTOPLAY_RETRY:-12}"
+say() { ( unset LD_PRELOAD; echo "$(date '+%F %T') autoplay: $*" >> "$work/logs/wow-launch.log" ) 2>/dev/null; }
+
+helper() {
+    unset LD_PRELOAD
+    local log="" f end=$(( SECONDS + login_wait )) try t
+    # signing in can take a while, and Battle.net starts a new log if it updates itself
+    while [[ -z "$log" ]]; do
+        (( SECONDS < end )) || { say "Battle.net did not finish loading in ${login_wait}s, giving up"; return; }
+        kill -0 "$main" 2>/dev/null || return
+        sleep 1
+        for f in "$logs"/battle.net-2*.log; do
+            [[ -f "$f" && "$old" != *"|$f|"* ]] || continue
+            grep -q 'Attempting to show main window' "$f" && log="$f"
+        done
+    done
+    sleep "$settle"
+    for try in 1 2 3; do
+        grep -qE 'LaunchBinary|Closing IPC Service' "$log" && { say "a game was already started"; return; }
+        kill -0 "$main" 2>/dev/null || return
+        say "asking Battle.net to start $code (try $try)"
+        timeout 30 "$proton" runinprefix "$exe" "--exec=launch $code" >/dev/null 2>&1 </dev/null &
+        for (( t = 0; t < retry; t++ )); do
+            sleep 1
+            grep -q 'LaunchBinary' "$log" && { say "started"; return; }
+        done
+    done
+    say "Battle.net did not start $code; press Play"
+}
+
+proton="$1" exe="${*: -1}" main=$$
+old="|"; for f in "$logs"/battle.net-2*.log; do old+="$f|"; done
+if [[ -d "${STEAM_COMPAT_DATA_PATH:-}" ]]; then helper & else say "no prefix folder, not used"; fi
+exec "$@"

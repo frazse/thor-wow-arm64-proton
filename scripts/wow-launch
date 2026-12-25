@@ -78,10 +78,16 @@ EOF
     fi
 fi
 
-# Battle.net's own option for starting a game
-if (( bnet_app && !has_exec )) && [[ -f "$work/autoplay" ]]; then
+# wow-autoplay goes right in front of Proton's command, inside Steam's container
+if (( bnet_app && !has_exec )) && [[ -f "$work/autoplay" && -x "$work/wow-autoplay" ]]; then
     code="$(tr -cd 'A-Za-z0-9_' < "$work/autoplay")"
-    [[ -n "$code" ]] && cmd+=("--exec=launch $code") && log "autoplay: $code"
+    new=() placed=0
+    for a in "${cmd[@]}"; do
+        [[ -n "$code" && "$a" == */proton ]] && (( !placed )) && new+=("$work/wow-autoplay" "$code") && placed=1
+        new+=("$a")
+    done
+    cmd=("${new[@]}")
+    (( placed )) && log "autoplay: on ($code)" || log "autoplay: not used (no game code, or Proton not found in the command)"
 fi
 
 launch=()

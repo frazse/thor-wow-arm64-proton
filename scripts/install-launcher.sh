@@ -9,6 +9,7 @@ WORK="${WOW_WORK_DIR:-$HOME/wow-arm64-work}"
 TOOL="${WOW_TOOL_NAME:-Proton-11-ARM64-WoW}"
 mkdir -p "$WORK"
 install -m 755 "$ROOT/scripts/wow-launch" "$WORK/wow-launch"
+install -m 755 "$ROOT/scripts/wow-autoplay" "$WORK/wow-autoplay"
 [[ -f "$WORK/turnip-root/share/vulkan/icd.d/freedreno_icd.aarch64.json" ]] ||
   printf 'Note: Turnip is not built yet in %s; run ./install.sh first.\n' "$WORK"
 
