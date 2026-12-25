@@ -60,11 +60,31 @@ P.copy=copy
 ---------------------------------------------------------------------------
 -- Storage
 ---------------------------------------------------------------------------
+-- Auto Run with a trigger, on a key that has it plain already: not needed
+-- (the old default had both).
+local function dropDoubleRun(p)
+    for _,keys in pairs(p.sets or {}) do
+        for _,layers in pairs(keys) do
+            local plain=layers.bare
+            if plain and plain.t=="bind" and plain.v=="TOGGLEAUTORUN" then
+                for _,l in ipairs({"lt","rt","ltrt"}) do
+                    local a=layers[l]
+                    if a and a.t=="bind" and a.v==plain.v then layers[l]=nil end
+                end
+            end
+        end
+    end
+end
 local function account()
     ThorCompanionAccountDB=ThorCompanionAccountDB or {}
     local a=ThorCompanionAccountDB
     a.pad=a.pad or {chars={}}
     a.pad.chars=a.pad.chars or {}
+    if not a.pad.runCleaned then
+        a.pad.runCleaned=true
+        for _,p in pairs(a.pad.chars) do dropDoubleRun(p) end
+        if a.pad.default and a.pad.default.profile then dropDoubleRun(a.pad.default.profile) end
+    end
     return a.pad
 end
 function P.newProfile() return {version=1,sets={},hostileMode="target"} end
@@ -980,6 +1000,7 @@ function P.withoutClass(p)
             end
         end
     end
+    dropDoubleRun(o)
     return o
 end
 local function count(p)
