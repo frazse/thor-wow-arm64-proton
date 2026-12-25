@@ -611,6 +611,17 @@ function P.noteSlots()
     a.slots[class][form]=now
     return changed
 end
+-- The game bar's slot on a key and layer in a form ("none": no form), as
+-- learned; an empty form slot gives the caster's.
+function P.gameSlot(key,layer,form)
+    local _,class=UnitClass("player")
+    local learned=account().slots and account().slots[class] or {}
+    local i=P.keyIndex()[key]
+    for _,f in ipairs({form,"none"}) do
+        local s=i and learned[f] and learned[f][layer] and learned[f][layer][i]
+        if s and HasAction(s) then return s end
+    end
+end
 -- bleed[form][key][layer] = the caster's slot, where the form's own slot
 -- for that key and layer is empty and the caster's is not.
 function P.bleedSlots(forms)

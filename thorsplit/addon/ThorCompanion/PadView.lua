@@ -639,6 +639,15 @@ local GAMEKEY={
     ST={"Start menu","Interface/Icons/INV_Misc_Gear_01"},
     SE={"Select","Interface/Icons/INV_Misc_GroupNeedMore"},
 }
+local function slotAction(slot)
+    local tex=slot and GetActionTexture and GetActionTexture(slot)
+    if not tex then return end
+    local kind,id=GetActionInfo(slot)
+    local title=kind=="spell" and ((C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)) or (GetSpellInfo and GetSpellInfo(id)))
+        or kind=="item" and (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id))
+        or GetActionText and GetActionText(slot) or ""
+    return {native=true,icon=tex,name=title,slot=slot,spell=kind=="spell" and id or nil}
+end
 local function gameAction(key,layer)
     local P=C.pad
     local i=P and P.keyIndex and P.keyIndex()[key]
@@ -653,11 +662,15 @@ local function gameAction(key,layer)
         if g and layer=="bare" and not btn then return {native=true,icon=g[2],name=g[1]} end
         return
     end
-    local kind,id=GetActionInfo(slot)
-    local title=kind=="spell" and ((C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)) or (GetSpellInfo and GetSpellInfo(id)))
-        or kind=="item" and (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id))
-        or GetActionText and GetActionText(slot) or ""
-    return {native=true,icon=tex,name=title,slot=slot}
+    return slotAction(slot)
+end
+-- (for the Binds tab: the game's own action in a given form)
+function C.gameAction(key,layer,form)
+    local P=C.pad
+    local a=slotAction(P.gameSlot(key,layer,form))
+    if a then return a end
+    -- (what the bar draws now is only right for the form you're in)
+    if layer=="bare" or P.currentForm()==form then return gameAction(key,layer) end
 end
 local function fill(s,a,combo,key,layer)
     s.hp:Hide()

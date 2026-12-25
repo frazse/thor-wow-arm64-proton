@@ -333,7 +333,7 @@ function binds:build(frame)
         b:SetPoint("TOPLEFT",138+(i-1)*66,0)
         self.layerBtns[l[1]]=bg
     end
-    self.hint=C.label(m,10,{.62,.69,.75}); self.hint:SetPoint("TOPLEFT",404,-6); self.hint:SetText("hold a trigger to switch")
+    self.hint=C.label(m,10,{.62,.69,.75}); self.hint:SetPoint("TOPLEFT",404,-6); self.hint:SetText("faded: the game's own")
     -- the controller picture
     self.keys={}
     local function place(key,x,y,size)
@@ -480,6 +480,35 @@ function binds:refreshShare()
     self.sMsgText=nil
 end
 
+-- What an empty place does: the next set's bind, else the game's own
+-- action. (A hold set has nothing behind it.)
+local function behind(p,set,key,layer)
+    local P=C.pad
+    if not (p and P and P.order) or set:match("^hold") or set=="lbrb" then return end
+    local form=set:match("^form:(.+)$") or set:match("^hostile:(.+)$") or "none"
+    local cond=set=="friendly" and "F" or set:match("^hostile") and "H" or "N"
+    local past=false
+    for _,s in ipairs(P.order(cond,form)) do
+        if past then
+            local a=P.get(p,s,key,layer)
+            if a then return a.t~="clear" and a or nil,s end
+        elseif s==set then past=true end
+    end
+    local ok,a=pcall(C.gameAction,key,layer,form)
+    return ok and a or nil,"game"
+end
+local function draw(tex,a)
+    tex:SetTexCoord(.08,.92,.08,.92)
+    if a and a.art and a.art.atlas then tex:SetAtlas(a.art.atlas)
+    elseif a and a.art then
+        tex:SetTexture(a.art.file)
+        local c=a.art.coords
+        if c and #c==8 then tex:SetTexCoord(unpack(c)) end
+    elseif a and a.native then tex:SetTexture(a.icon)
+    else tex:SetTexture(a and (iconOf(a) or "Interface/Icons/INV_Misc_QuestionMark") or nil) end
+end
+local function nameOf(a) return a.native and (a.name~="" and a.name or "the game's action") or titleOf(a) end
+
 -- the layer shown: a trigger held on the controller wins while it's held
 function binds:shownLayer()
     local P=C.pad
@@ -539,6 +568,16 @@ function binds:tapKey(key)
             local p=P.profile()
             local layer=self:shownLayer()
             local a,b=P.get(p,self.set,from,layer),P.get(p,self.set,key,layer)
+            -- (a spell on the game's own bar moves too: as a bind of ours,
+            -- and the place it leaves is blocked if nothing takes it)
+            local function own(k)
+                local g,where=behind(p,self.set,k,layer)
+                return where=="game" and g and g.spell and {t="spell",v=g.spell} or nil
+            end
+            local ga,gb=not a and own(from),not b and own(key)
+            a,b=a or ga or nil,b or gb or nil
+            if ga and not b then b={t="clear"} end
+            if gb and not a then a={t="clear"} end
             self:put(self.set,from,layer,b)
             self:put(self.set,key,layer,a)
             notice(keyName(from).." and "..keyName(key).." swapped")
@@ -629,11 +668,11 @@ function binds:refresh()
     for key,b in pairs(self.keys) do
         local a=p and P.get(p,self.set,key,layer)
         if a and a.t~="clear" then
-            b.icon:SetTexture(iconOf(a) or "Interface/Icons/INV_Misc_QuestionMark"); b.icon:SetAlpha(1); b.bg:SetColorTexture(.13,.16,.2,1)
+            draw(b.icon,a); b.icon:SetAlpha(1); b.bg:SetColorTexture(.13,.16,.2,1)
         elseif a then
-            b.icon:SetTexture("Interface/Buttons/UI-GroupLoot-Pass-Up"); b.icon:SetAlpha(.8)
+            draw(b.icon,nil); b.icon:SetTexture("Interface/Buttons/UI-GroupLoot-Pass-Up"); b.icon:SetAlpha(.8)
         else
-            b.icon:SetTexture(nil); b.bg:SetColorTexture(.08,.1,.12,1)
+            draw(b.icon,(behind(p,self.set,key,layer))); b.icon:SetAlpha(.5); b.bg:SetColorTexture(.08,.1,.12,1)
         end
         b.sel:SetShown(key==self.key or key==self.moving)
     end
@@ -645,9 +684,11 @@ function binds:refresh()
     else
         local a=p and P.get(p,self.set,key,layer)
         self.cTitle:SetText(keyName(key).."  ·  "..setName(self.set).."  ·  "..layerName(layer))
-        self.cWhat:SetText(a and (a.t=="clear" and "Nothing (the game's own action blocked)" or titleOf(a)..((a.t=="spell" and not a.pin) and " (highest rank)" or ""))
+        local g,where
+        if not a then g,where=behind(p,self.set,key,layer) end
+        self.cWhat:SetText(g and nameOf(g).."  |cff7f8a94("..(where=="game" and "on the game's own bar" or "from "..setName(where))..")|r" or a and (a.t=="clear" and "Nothing (the game's own action blocked)" or titleOf(a)..((a.t=="spell" and not a.pin) and " (highest rank)" or ""))
             or "|cff7f8a94Nothing of its own here: the next set, or the game|r")
-        self.cIcon.icon:SetTexture(a and a.t~="clear" and iconOf(a) or nil)
+        draw(self.cIcon.icon,a and a.t~="clear" and a or g)
         -- the same button in the other sets and layers
         local also={}
         for _,s in ipairs(list) do
