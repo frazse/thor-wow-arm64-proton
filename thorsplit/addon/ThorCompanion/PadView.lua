@@ -115,7 +115,6 @@ function C.newPadView(dock,row)
     end
     -- the crosses' centres: slid in or out by the cards (Cards.lua)
     self.dcx,self.fcx=150,426
-    self:placeCrosses(self.dcx,self.fcx)
     self.state=C.label(holder,14,{.62,.78,.9})
     self.state:SetJustifyH("CENTER")
     if self.state.SetMaxLines then self.state:SetMaxLines(3) end
@@ -124,6 +123,7 @@ function C.newPadView(dock,row)
     self.layer:SetJustifyH("CENTER")
     if self.layer.SetWordWrap then self.layer:SetWordWrap(false) end
     -- (both placed by placeCrosses, between the crosses)
+    self:placeCrosses(self.dcx,self.fcx)
     local band=CreateFrame("Frame",nil,row)
     band:SetAllPoints(row)
     band:SetFrameLevel(row:GetFrameLevel()+3)
