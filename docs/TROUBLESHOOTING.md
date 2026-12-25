@@ -8,6 +8,7 @@
 - `wine: failed to load .../aarch64-windows/ntdll.dll error c00000bb`: the DLL is aarch64-only. Rebuild with `--enable-archs=aarch64,arm64ec`; `scripts/verify.sh` checks for the hybrid sections.
 - `ir3_sched.c ... sched_block: Assertion` or `MESA: error: compile failed! (fs...)` right after the swapchain is created: the Turnip in use lacks the scheduler fix, as the system Mesa 26.2.4 does; build the private driver with `patches/mesa` and select it with `VK_DRIVER_FILES`.
 - Logs are huge and the device stalls: `PROTON_LOG=1` enables `+seh,+unwind`. Put `WINEDEBUG=+timestamp,+pid,+tid,+loaddll` with the other variables in front of the launcher command.
+- The game closes in split mode, and `coredumpctl list` shows `gamescope` crashing (`gpu fault` in the kernel log, `vk.WaitSemaphores ... failed` in `~/thorsplit/gamescope.log`): seen with ArmadaOS 20261222 while gamescope ran on the private Turnip driver. Update ThorSplit: `split` now gives gamescope the system driver and only the game the private one.
 - DXVK architecture check fails: rebuild with ARM64 Windows cross-toolchain; verifier requires PE machine `0xaa64`.
 - Turnip unavailable: check private ICD JSON in `VK_DRIVER_FILES`, library path, and private `LD_LIBRARY_PATH`; do not replace system ICDs.
 - Steam omits tool: restart Steam and check that the private folder contains `compatibilitytool.vdf` and the copied `toolmanifest.vdf`.

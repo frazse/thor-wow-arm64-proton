@@ -45,11 +45,26 @@ done < "$dir/game-env"
 #    fixed-size login window and gamescope then move it back and forth without end.
 fullscreen=(--force-windows-fullscreen)
 [[ -n "$THORSPLIT_FREE_WINDOWS" ]] && fullscreen=() && log "windows not forced to fill (Battle.net)"
-env -u ENABLE_GAMESCOPE_WSI DISABLE_GAMESCOPE_WSI=1 \
+#    wow-launch selects the private Turnip driver for the game. gamescope itself uses the system's
+#    driver, which matches the system's gamescope (with the private Mesa 26.2.4, the gamescope of
+#    ArmadaOS 20261222 hung the GPU in paint_pipewire); the game gets the private one back.
+gs_env=() driver_env=()
+if [[ "${VK_DRIVER_FILES:-}" == */turnip-root/* ]]; then
+    driver_env=("VK_DRIVER_FILES=$VK_DRIVER_FILES" "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}")
+    gs_libs=""
+    IFS=: read -ra lib_dirs <<< "${LD_LIBRARY_PATH:-}"
+    for l in "${lib_dirs[@]}"; do
+        [[ -z "$l" || "$l" == */turnip-root/* ]] || gs_libs+="${gs_libs:+:}$l"
+    done
+    gs_env=(-u VK_DRIVER_FILES -u LD_LIBRARY_PATH)
+    [[ -n "$gs_libs" ]] && gs_env+=("LD_LIBRARY_PATH=$gs_libs")
+    log "gamescope uses the system's graphics driver, the game the private one"
+fi
+env -u ENABLE_GAMESCOPE_WSI "${gs_env[@]}" DISABLE_GAMESCOPE_WSI=1 \
     gamescope --backend headless \
     -w "$TALL_W" -h "$TALL_H" -W "$TALL_W" -H "$TALL_H" \
     -r 60 "${fullscreen[@]}" \
-    -- env -u DISABLE_GAMESCOPE_WSI ENABLE_GAMESCOPE_WSI=1 "${game_env[@]}" "$@" 2>> "$dir/gamescope.log" &
+    -- env -u DISABLE_GAMESCOPE_WSI ENABLE_GAMESCOPE_WSI=1 "${driver_env[@]}" "${game_env[@]}" "$@" 2>> "$dir/gamescope.log" &
 gs_pid=$!
 log "gamescope started, pid $gs_pid, picture ${TALL_W}x${TALL_H}, $LAYOUT layout (top ${TOP_W}x$TOP_H, bottom ${BOT_W}x$BOT_H at $BOT_X,$BOT_Y)"
 
