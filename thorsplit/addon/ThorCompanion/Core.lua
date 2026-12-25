@@ -284,6 +284,7 @@ local function build()
         local w=(W-24-(#order-1)*6)/#order
         local b,bg,l=button(root,p.tabTitle,w,48,function() selectPage(id) end)
         b:SetPoint("BOTTOMLEFT",12+(i-1)*(w+6),10)
+        b:SetFrameLevel(root:GetFrameLevel()+80) -- (over Home's minimap marks)
         buttons[id]={b,bg,l}
     end
     for _,id in ipairs(extra) do

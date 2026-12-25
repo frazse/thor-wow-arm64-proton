@@ -343,6 +343,19 @@ function home:build(frame)
     b.restText:SetPoint("LEFT",6,0); b.restText:SetWidth(198)
     b.questText=C.label(b.f,13); b.questText:SetFont(STANDARD_TEXT_FONT,13,"OUTLINE")
     b.questText:SetPoint("RIGHT",-6,0); b.questText:SetWidth(198); b.questText:SetJustifyH("RIGHT")
+    -- The game's own marks on the square minimap aren't cut by its mask:
+    -- what's above and below the map's box lies over them (the tabs too,
+    -- raised in Core.lua).
+    local over=frame:GetFrameLevel()+60
+    for _,c in ipairs({{-233,39},{-423,33}}) do
+        local cover=CreateFrame("Frame",nil,frame)
+        cover:SetPoint("TOPLEFT",308,c[1]); cover:SetSize(272,c[2])
+        cover:SetFrameLevel(over)
+        C.fill(cover,.035,.04,.05)
+    end
+    for _,f in ipairs({self.extraRow,self.castIcon:GetParent(),self.cast.f,self.swingRow,self.xp.f}) do
+        f:SetFrameLevel(over+5)
+    end
 end
 -- one frame of a bar (C.animate)
 local function castStep(b)
@@ -645,8 +658,7 @@ function home:refresh()
     end
     self.zone:SetText(C.text(call(GetZoneText),""))
     self.coords:SetText(x and string.format("%.1f, %.1f",x,y) or "")
-    -- (the game's own clock text: 12/24 h and realm/local as set there)
-    self.clock:SetText(C.text(call(GameTime_GetTime,true),""))
+    self.clock:SetText(C.text(call(date,"%H:%M"),""))
     updateXP(self.xp)
     self.auras:refresh()
     self:live(0)
