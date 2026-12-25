@@ -39,6 +39,7 @@ This builds three fixes the game needs (a small Wine patch, DXVK for ARM64 and a
 5. Install WoW in Battle.net and press Play.
 
 **Tips**
+- To have Battle.net start the game by itself: `echo WoWF > ~/wow-arm64-work/autoplay` (`WoWF` is World of Warcraft Forever). Delete that file to press Play yourself again.
 - If Battle.net hangs on its loading screen, quit and start it again.
 - Quit the game with **Exit Game** in its menu, so your settings and layouts are saved.
 - Already set up with a Steam entry for the game's `.exe`? Run `scripts/install-launcher.sh` and use the launch options above.

@@ -13,6 +13,8 @@
 #   * On ArmadaOS the launch goes through armada-game-launch (ArmadaOS's per-game settings).
 #   * On an AYN Thor with ThorSplit installed (~/thorsplit), it goes through ThorSplit, which
 #     shows the game on both screens; ~/thorsplit/mode picks "split" or "normal".
+#   * With a game code in ~/wow-arm64-work/autoplay (WoWF = World of Warcraft Forever), Battle.net
+#     starts that game by itself once it has loaded. Remove the file to press Play yourself.
 work="$(dirname -- "$(readlink -f -- "$0")")"
 log() { ( unset LD_PRELOAD; mkdir -p "$work/logs" && echo "$(date '+%F %T') $*" >> "$work/logs/wow-launch.log" ) 2>/dev/null; }
 
@@ -27,12 +29,14 @@ else
 fi
 
 # What does Steam start: Battle.net, or the game itself?
-bnet=0 game=0 has_d3d11=0
+bnet=0 bnet_app=0 game=0 has_d3d11=0 has_exec=0
 for a in "$@"; do
     case "${a,,}" in
+        */battle.net.exe) bnet=1 bnet_app=1 ;;
         *battle.net*.exe) bnet=1 ;;
         *wow*.exe) game=1 ;;
         -d3d11) has_d3d11=1 ;;
+        --exec=*) has_exec=1 ;;
     esac
 done
 cmd=("$@")
@@ -72,6 +76,12 @@ EOF
         )
         [[ -n "$result" ]] && log "Battle.net settings: $result"
     fi
+fi
+
+# Battle.net's own option for starting a game
+if (( bnet_app && !has_exec )) && [[ -f "$work/autoplay" ]]; then
+    code="$(tr -cd 'A-Za-z0-9_' < "$work/autoplay")"
+    [[ -n "$code" ]] && cmd+=("--exec=launch $code") && log "autoplay: $code"
 fi
 
 launch=()
