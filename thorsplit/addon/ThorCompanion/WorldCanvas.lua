@@ -520,8 +520,7 @@ end
 -- Redraw the art and the Guide's overlays (cached, viewport only).
 function canvas:paint()
     if self.dirty then self:draw() end
-    -- (plain: art and player only - the Death page puts its own pin on top)
-    if C.renderMapOverlays and not self.plain then C.renderMapOverlays(self,self.cid,true) end
+    if C.renderMapOverlays then C.renderMapOverlays(self,self.cid,true) end
     self.markerState=nil
     self:player()
 end

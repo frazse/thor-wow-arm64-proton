@@ -360,6 +360,8 @@ local function collect(m,id,viewportOnly)
             end
         end
     end
+    -- (the Death page: the way to your corpse, nothing else)
+    if m.routeOnly then return P end
     local seenQuests={}
     local hasTarget=false
     if p and p.Pins and p.Pins.GetLayer then

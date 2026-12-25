@@ -1884,19 +1884,30 @@ function C.rollsShowing()
     return mode=="full" and side or nil
 end
 
+-- can this slot's card come up during a fight? (a pet only for a class
+-- that has one, or while one is out)
+local PETS={HUNTER=true,WARLOCK=true,MAGE=true}
+local function mayShow(id)
+    if not id then return false end
+    if id~="pet" then return true end
+    local _,class=UnitClass("player")
+    return PETS[class] or CARDS.pet.active()
+end
 -- where the crosses go: (D-pad centre, face buttons centre)
-function C.cardCrosses()
+-- fight: where they have to be when a fight starts (see below)
+function C.cardCrosses(fight)
     if not C.db then return 150,426 end
     if C.chatWide and C.chatWide() then return 66,510 end
     local a=assigned()
     local rs=C.rollsShowing and C.rollsShowing()
     local gs=C.groupShowing and C.groupShowing()
     local function on(id) return id and CARDS[id] and CARDS[id].active() end
-    -- tap to cast: a side with a card keeps its room (the crosses can't
-    -- move in combat, so they stay where the card won't cover them)
-    if C.tapCastOn and C.tapCastOn() then
-        if a.center then return 66,510 end
-        return a.left and 222 or 150,a.right and 354 or 426
+    -- tap to cast: the crosses can't move in combat, so as it starts
+    -- (PadView.lua) they go where no card can cover them, and stay there;
+    -- out of combat they follow the cards that show, as below
+    if (fight or combat()) and C.tapCastOn and C.tapCastOn() then
+        if mayShow(a.center) then return 66,510 end
+        return mayShow(a.left) and 222 or 150,mayShow(a.right) and 354 or 426
     end
     if (rs or gs) and not a.center then
         local l=on(a.left) or rs=="left" or gs=="left"

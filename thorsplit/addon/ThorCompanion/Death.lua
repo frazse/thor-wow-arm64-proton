@@ -1,6 +1,7 @@
 -- Death page: opens when you die and stays while you're a ghost.
 --   Dead: Release spirit, and what the spirit healer costs.
---   Ghost: the continent map with you and your corpse both in view, an
+--   Ghost: the continent map with you and your corpse both in view and
+--     Polestar's walking route between them, an
 --     arrow to the corpse (turned with you) and how far it is;
 --     Retrieve corpse once you're close enough and the wait is over; the
 --     spirit healer's offer (its XP-loss question) with an Accept button.
@@ -92,7 +93,7 @@ function page:build(frame)
         local holder=CreateFrame("Frame",nil,frame)
         holder:SetPoint("TOPLEFT",4,-TOP); holder:SetSize(MAPW,MAPH)
         self.world=C.newWorldCanvas(holder,MAPW,MAPH)
-        self.world.plain=true
+        self.world.routeOnly=true -- (Polestar's route, no pins)
         local over=CreateFrame("Frame",nil,self.world.art)
         over:SetAllPoints(self.world.art); over:SetFrameLevel(self.world.art:GetFrameLevel()+5)
         self.pin=over:CreateTexture(nil,"OVERLAY",nil,2)
@@ -177,6 +178,9 @@ function page:aimMap()
         w.aimKey=key
     end
     w:update()
+    if C.renderMapOverlays then C.renderMapOverlays(w,cid) end
+    w.markerState=nil
+    w:player()
     self:placePin()
 end
 function page:placePin()

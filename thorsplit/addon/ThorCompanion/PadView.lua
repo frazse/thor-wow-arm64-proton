@@ -251,6 +251,21 @@ function view:slide(dt)
     self:placeCrosses(self.dcx,self.fcx)
     self:syncTaps()
 end
+-- a fight starts: straight to where they stay (this event is the last
+-- moment frames with secure buttons can still be moved)
+do
+    local ev=CreateFrame("Frame")
+    ev:RegisterEvent("PLAYER_REGEN_DISABLED")
+    ev:SetScript("OnEvent",function()
+        local self=C.padView
+        if not (self and self.holder and C.db and C.cardCrosses and C.tapCastOn()) or combat() then return end
+        local d,f=C.cardCrosses(true)
+        if self.dcx==d and self.fcx==f then return end
+        self.dcx,self.fcx=d,f
+        self:placeCrosses(d,f)
+        self:syncTaps()
+    end)
+end
 function view:SetShown(on)
     -- (the holder carries the secure tap buttons: not in combat)
     if combat() and self.holder:IsProtected() then return end
