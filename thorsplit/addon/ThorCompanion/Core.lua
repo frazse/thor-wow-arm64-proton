@@ -532,6 +532,23 @@ events:SetScript("OnEvent",function(_,event,name)
     end
     dirty=true
 end)
+-- Timed bars (casts, swings, ticks) move every frame: step(bar) only sets
+-- the bar's value. Texts, colours and what to show stay on the slower
+-- ticks. Nothing runs while no bar is moving.
+local moving={}
+local mover=CreateFrame("Frame"); mover:Hide()
+function C.animate(bar,step)
+    if moving[bar]==step then return end
+    moving[bar]=step
+    if step then mover:Show() end
+end
+mover:SetScript("OnUpdate",function(self)
+    if not next(moving) then self:Hide() return end
+    for bar,step in pairs(moving) do
+        -- (one that fails or isn't seen stops; its slower tick starts it again)
+        if not bar:IsVisible() or not pcall(step,bar) then moving[bar]=nil end
+    end
+end)
 -- Keep expensive guide/route reads at 2 Hz; player position and facing
 -- alone run up to 30 Hz on the visible map. No extra work on other tabs.
 events:SetScript("OnUpdate",function(_,dt)

@@ -468,6 +468,8 @@ function C.targetAurasLog()
     if C_UnitAuras then for k in pairs(C_UnitAuras) do keys[#keys+1]=k end end
     table.sort(keys); say("C_UnitAuras: "..table.concat(keys,","))
 end
+-- (its cast bar runs on the game's clock, every frame)
+local function clockStep(b) b:SetValue(GetTime()*1000) end
 register("target",{title="Target",
     active=function() return UnitExists("target") and true or false end,
     build=function(parent,w,h)
@@ -532,8 +534,8 @@ register("target",{title="Target",
         if not name then name,_,_,start,finish=UnitChannelInfo("target") end
         if name then
             pcall(o.cast.SetMinMaxValues,o.cast,start,finish)
-            pcall(o.cast.SetValue,o.cast,GetTime()*1000)
             o.castText:SetText(C.text(name)); o.cast:Show()
+            pcall(clockStep,o.cast); C.animate(o.cast,clockStep)
         else o.cast:Hide(); o.castText:SetText("") end
         -- your debuffs on it (a friend: your buffs, above, instead)
         local list=(friend and o.buffs) and {} or C.targetDebuffs(#o.auras)
@@ -1330,6 +1332,8 @@ local function usesMana()
     if class=="WARRIOR" or class=="ROGUE" then return false end
     return (C.number(UnitPowerMax("player",0)) or 0)>0
 end
+local function energyStep(b) b:SetValue(((GetTime()-tick.energyAt)%2)/2) end
+local function manaStep(b) b:SetValue(math.min(1,(GetTime()-tick.manaSpent)/5)) end
 register("tick",{title="Tick",
     active=function() return usesEnergy() or usesMana() end,
     build=function(parent,w,h)
@@ -1351,7 +1355,7 @@ register("tick",{title="Tick",
         if e then
             o.head:SetText("Energy tick")
             local t=tick.energyAt and ((now-tick.energyAt)%2)/2 or 0
-            o.bar:SetValue(t)
+            o.bar:SetValue(t); C.animate(o.bar,tick.energyAt and energyStep or nil)
             o.sub:SetText(tick.energyAt and string.format("next in %.1fs",2-t*2) or "waiting for a tick")
         end
         show(o.head2,o.bar2,o.sub2,m)
@@ -1359,8 +1363,8 @@ register("tick",{title="Tick",
             o.head2:SetText("Mana (5 s rule)")
             local since=tick.manaSpent and now-tick.manaSpent
             if since and since<5 then
-                o.bar2:SetValue(since/5); o.sub2:SetText(string.format("regen in %.1fs",5-since))
-            else o.bar2:SetValue(1); o.sub2:SetText("regenerating") end
+                o.bar2:SetValue(since/5); C.animate(o.bar2,manaStep); o.sub2:SetText(string.format("regen in %.1fs",5-since))
+            else C.animate(o.bar2,nil); o.bar2:SetValue(1); o.sub2:SetText("regenerating") end
         end
     end,
 })

@@ -45,6 +45,10 @@ local function updateBar(b,value,maxValue,name,r,g,blue)
     if present(value) and present(maxValue) and (not C.readable(maxValue) or maxValue>0) then
         local ok=pcall(b.f.SetMinMaxValues,b.f,0,maxValue)
         if ok then ok=pcall(b.f.SetValue,b.f,value) end
+        -- (the bar follows every tick, its numbers ten times a second)
+        local now=GetTime()
+        if ok and b.textAt and now-b.textAt<.095 and now>=b.textAt then return end
+        b.textAt=now
         local formatted=pcall(b.text.SetFormattedText,b.text,"%s  %.0f / %.0f",name,value,maxValue)
         if ok and formatted then return end
         -- If only the count format is rejected, try the current value alone.
@@ -340,6 +344,25 @@ function home:build(frame)
     b.questText=C.label(b.f,13); b.questText:SetFont(STANDARD_TEXT_FONT,13,"OUTLINE")
     b.questText:SetPoint("RIGHT",-6,0); b.questText:SetWidth(198); b.questText:SetJustifyH("RIGHT")
 end
+-- one frame of a bar (C.animate)
+local function castStep(b)
+    local now=GetTime()*1000
+    b:SetValue(math.max(0,math.min(b.finish-b.start,b.channel and b.finish-now or now-b.start)))
+end
+local function copySwing(to,from)
+    local sb=from.StatusBar
+    local okM,lo,hi=pcall(sb.GetMinMaxValues,sb)
+    if okM and lo~=nil and hi~=nil then pcall(to.SetMinMaxValues,to,lo,hi) end
+    local okV,v=pcall(sb.GetValue,sb)
+    if okV and v~=nil then pcall(to.SetValue,to,v) end
+end
+local function swingStep(b) copySwing(b,b.from) end
+local function wandStep(b)
+    local w=C.wandShot
+    if not w then b:SetMinMaxValues(0,1); b:SetValue(0) return end
+    b:SetMinMaxValues(0,w.dur); b:SetValue(math.min(w.dur,GetTime()-w.at))
+end
+local function setText(f,s) if f.was~=s then f.was=s; f:SetText(s) end end
 function home:live(dt)
     if self.padOn then self.padView:update(false) end
     local h,m=call(UnitHealth,"player"),call(UnitHealthMax,"player")
@@ -360,24 +383,34 @@ function home:live(dt)
         -- pushback: how far the end has moved since the cast began (later
         -- for a cast, earlier for a channel)
         local key=C.text(cast)..":"..start..(channel and ":c" or "")
-        if self.castKey~=key then self.castKey,self.castEnd=key,finish end
+        local b=self.cast.f
+        if self.castKey~=key then
+            self.castKey,self.castEnd=key,finish
+            b:SetStatusBarColor(.75,.53,.2,1)
+            if pcall(self.castIcon.SetTexture,self.castIcon,texture) then self.castIcon:Show() end
+        end
         local moved=(finish-self.castEnd)/1000
-        local duration=finish-start
-        local value=math.max(0,math.min(duration,channel and finish-now*1000 or now*1000-start))
-        self.cast.f:SetMinMaxValues(0,duration); self.cast.f:SetValue(value)
-        self.cast.f:SetStatusBarColor(.75,.53,.2,1)
-        self.cast.text:SetText(C.text(cast).."  "..string.format("%.1fs",math.max(0,finish-now*1000)/1000))
+        b.start,b.finish,b.channel=start,finish,channel
+        b:SetMinMaxValues(0,finish-start); castStep(b)
+        C.animate(b,castStep)
+        setText(self.cast.text,C.text(cast).."  "..string.format("%.1fs",math.max(0,finish-now*1000)/1000))
         if math.abs(moved)>=.05 then
-            self.castDelay:SetText(string.format("%+.1fs",moved))
-        else self.castDelay:SetText("") end
-        if pcall(self.castIcon.SetTexture,self.castIcon,texture) then self.castIcon:Show() end
-    else
-        self.castKey=nil
-        self.cast.f:SetMinMaxValues(0,1); self.cast.f:SetValue(0); self.cast.text:SetText("No cast")
-        self.castDelay:SetText("")
+            setText(self.castDelay,string.format("%+.1fs",moved))
+        else setText(self.castDelay,"") end
+    elseif self.castKey~=false then
+        self.castKey=false
+        C.animate(self.cast.f,nil)
+        self.cast.f:SetMinMaxValues(0,1); self.cast.f:SetValue(0); setText(self.cast.text,"No cast")
+        setText(self.castDelay,"")
         self.castIcon:SetTexture(nil); self.castIcon:Hide()
     end
-    self:swingLive(self.castKey~=nil)
+    -- (which swing bars show, and their texts: ten times a second, or at
+    -- once when a cast begins or ends)
+    local casting,t=self.castKey and true or false,GetTime()
+    if casting~=self.swingCasting or not self.swingAt or t-self.swingAt>=.095 then
+        self.swingCasting,self.swingAt=casting,t
+        self:swingLive(casting)
+    end
     if self.worldOn then self:followWorld(dt)
     elseif not C.nativeMinimapActive() then self.map:live(dt,true) end
 end
@@ -399,11 +432,14 @@ function home:swingLive(casting)
     elseif on(rg) and not on(mh) then first=rg
     elseif on(mh) then first=mh; second=on(oh) and oh or nil end
     local function copy(to,from)
-        local sb=from.StatusBar
-        local okM,lo,hi=pcall(sb.GetMinMaxValues,sb)
-        if okM and lo~=nil and hi~=nil then pcall(to.SetMinMaxValues,to,lo,hi) end
-        local okV,v=pcall(sb.GetValue,sb)
-        if okV and v~=nil then pcall(to.SetValue,to,v) end
+        to.from=from
+        copySwing(to,from); C.animate(to,swingStep)
+    end
+    -- (moved only when the layout changes)
+    local function put(bar,y,h)
+        if bar.y==y and bar.high==h then return end
+        bar.y,bar.high=y,h
+        bar:ClearAllPoints(); bar:SetPoint("TOPLEFT",0,y); bar:SetHeight(h)
     end
     -- the wand: the game has no swing bar for it; timed here from each
     -- Shoot that goes off and the wand's speed
@@ -417,10 +453,10 @@ function home:swingLive(casting)
         local w=C.wandShot or {at=now,dur=1}
         local left=math.max(0,w.dur-(now-w.at))
         local bar=casting and self.swingStrip or self.swingMH
-        bar:SetMinMaxValues(0,w.dur); bar:SetValue(math.min(w.dur,now-w.at))
+        wandStep(bar); C.animate(bar,wandStep)
         if casting then self.swingRow:Hide(); bar:Show() return end
         self.swingStrip:Hide()
-        bar:ClearAllPoints(); bar:SetPoint("TOPLEFT",0,0); bar:SetHeight(27)
+        put(bar,0,27)
         bar:SetStatusBarColor(.62,.48,.85,1)
         bar.text:SetText(wandName)
         if bar.time then bar.time:SetText(("%.1f"):format(left)) end
@@ -434,7 +470,7 @@ function home:swingLive(casting)
     end
     self.swingStrip:Hide()
     local function fill(bar,f,name,y,h,r,g,b)
-        bar:ClearAllPoints(); bar:SetPoint("TOPLEFT",0,y); bar:SetHeight(h)
+        put(bar,y,h)
         copy(bar,f)
         -- out of range: the game dims its bar; ours goes red
         local far=false

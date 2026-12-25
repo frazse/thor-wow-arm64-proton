@@ -757,6 +757,10 @@ function view:update(force)
     if not (P and P.applied) then return end
     local p=P.profile()
     local layer,hold=heldLayer(P.applied)
+    -- a trigger or shoulder shows at once; everything else is looked up ten
+    -- times a second
+    if not force and layer==self.lastLayer and hold==self.lastHold and self.lookAt and now-self.lookAt<.095 then return end
+    self.lastLayer,self.lastHold,self.lookAt=layer,hold,now
     local cond=P.condition(p)
     local form=P.currentForm()
     local sig=layer..hold..cond..form
