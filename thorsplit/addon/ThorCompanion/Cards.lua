@@ -1588,11 +1588,6 @@ do
     for e in pairs(KINDS) do pcall(ev.RegisterEvent,ev,"CHAT_MSG_"..e) end
     ev:SetScript("OnEvent",function(_,event,msg,author) pcall(addLine,event,msg,author) end)
 end
-local function openChat(prefix)
-    pcall(function()
-        if ChatFrame_OpenChat then ChatFrame_OpenChat(prefix) end
-    end)
-end
 local function buildChat(dock)
     local f=CreateFrame("Frame",nil,dock)
     f:SetFrameLevel(dock:GetFrameLevel()+14)
@@ -1626,8 +1621,8 @@ local function buildChat(dock)
     end
     for _,l in ipairs(chat.lines) do chat.add(l) end
     f.btns={}
-    for i,v in ipairs({{"Reply",function() if chat.last then openChat("/w "..chat.last.." ") end end},
-            {"Party",function() openChat("/p ") end},{"Raid",function() openChat("/ra ") end}}) do
+    for i,v in ipairs({{"Reply",function() if chat.last then C.chatEntry("WHISPER",chat.last) end end},
+            {"Party",function() C.chatEntry("PARTY") end},{"Raid",function() C.chatEntry("RAID") end}}) do
         local b=CreateFrame("Button",nil,f); b:SetHeight(26)
         b.bg=C.fill(b,.105,.13,.16)
         b.t=C.label(b,11,{.85,.88,.9}); b.t:SetPoint("CENTER"); b.t:SetText(v[1])

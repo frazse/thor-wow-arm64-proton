@@ -3,8 +3,7 @@
 -- yell, the numbered channels (General, Trade, LookingForGroup...) and the
 -- game's system lines. Drag (or turn the wheel) to scroll; it follows the
 -- newest line unless you've scrolled back. Tap a line to whisper its
--- sender; the buttons open the game's chat box (the keyboard comes up on
--- the main screen) with Reply / Say / Party / Guild / Whisper. The Chat
+-- sender; the buttons open a line to type in on the main screen for Reply / Say / Party / Guild / Whisper. The Chat
 -- card (Cards.lua) stays the alert for new whispers and party lines.
 local _, C = ...
 local page={filter="all",lines={},offset=0,follow=true}
@@ -29,6 +28,7 @@ local TAG={WHISPER="From",WHISPER_INFORM="To",BN_WHISPER="From",BN_WHISPER_INFOR
     GUILD="Guild",OFFICER="Officer",YELL="Yell"}
 local FILTERS={{"all","All"},{"whisper","Whisper"},{"party","Group"},{"guild","Guild"},{"say","Say"},{"channel","Channels"},{"system","System"}}
 
+local peers={} -- name shown -> the full name, or a Battle.net friend's id
 local function readable(v) return C.readable(v) and v end
 local function short(name)
     local ok,n=pcall(function() return Ambiguate and Ambiguate(name,"short") or name end)
@@ -63,17 +63,99 @@ end
 do
     local ev=CreateFrame("Frame")
     for key in pairs(KIND) do pcall(ev.RegisterEvent,ev,"CHAT_MSG_"..key) end
-    ev:SetScript("OnEvent",function(_,event,msg,author,lang,channelName)
+    ev:SetScript("OnEvent",function(_,event,msg,author,lang,channelName,...)
         page.heard=(page.heard or 0)+1
         -- (an error is shown in the status line, not lost)
         local ok,err=pcall(add,event,msg,author,lang,channelName)
+        -- (who a reply goes to: the full name, or the Battle.net friend)
+        if C.readable(author) and type(author)=="string" and event:find("WHISPER") then
+            local id=select(9,...)
+            if event:find("BN_") then
+                if C.readable(id) and type(id)=="number" then peers[short(author)]=id end
+            else peers[short(author)]=author end
+        end
         if not ok then page.err=C.text(err,"error"); page.dirty=true end
     end)
 end
-local function openChat(prefix)
-    local open=ChatFrameUtil and ChatFrameUtil.OpenChat or ChatFrame_OpenChat
-    if open then pcall(open,prefix) end
+-- Our own line to type in, on the main screen where the game's chat box
+-- sits (typing often needs the second screen for the keyboard). The game's
+-- box is never opened from here: once an addon has, closing it is blocked
+-- ("only available to the Blizzard UI").
+local entry={}
+local ENTRY={SAY={"Say",COLOR.SAY},PARTY={"Party",COLOR.PARTY},RAID={"Raid",COLOR.RAID},INSTANCE_CHAT={"Instance",COLOR.INSTANCE_CHAT},
+    GUILD={"Guild",COLOR.GUILD},WHISPER={"To",COLOR.WHISPER}}
+local function note(s) page.note=s; if page.frame and page.frame:IsVisible() then C.refresh() end end
+local function entryLabel()
+    local e=ENTRY[entry.kind]
+    local s=entry.kind=="WHISPER" and (entry.to and "To "..entry.to..":" or "Whisper to (name):") or e[1]..":"
+    entry.label:SetText(s); entry.label:SetTextColor(e[2][1],e[2][2],e[2][3])
+    entry.box:SetTextColor(e[2][1],e[2][2],e[2][3])
 end
+local function closeEntry()
+    if not (entry.f and entry.f:IsShown()) then return end
+    entry.box:SetText(""); entry.box:ClearFocus(); entry.f:Hide()
+    note(nil)
+end
+local function sendEntry()
+    local s=(entry.box:GetText() or ""):gsub("^%s+",""):gsub("%s+$","")
+    if s=="" then closeEntry() return end
+    if entry.kind=="WHISPER" and not entry.to then
+        entry.to=s; entry.box:SetText(""); entryLabel()
+        return
+    end
+    if s:sub(1,1)=="/" then entry.hint:SetText("Commands only work in the game's own chat (Enter)") return end
+    local ok
+    local peer=entry.kind=="WHISPER" and peers[entry.to]
+    if type(peer)=="number" then
+        local send=C_BattleNet and C_BattleNet.SendWhisper or BNSendWhisper
+        ok=send and pcall(send,peer,s)
+    else
+        local send=C_ChatInfo and C_ChatInfo.SendChatMessage or SendChatMessage
+        ok=send and pcall(send,s,entry.kind,nil,entry.kind=="WHISPER" and (peer or entry.to) or nil)
+    end
+    if ok then closeEntry() else entry.hint:SetText("The game didn't take that") end
+end
+local function buildEntry()
+    local f=CreateFrame("Frame",nil,UIParent)
+    f:SetFrameStrata("DIALOG"); f:SetSize(440,34); f:Hide()
+    C.fill(f,.03,.04,.05,.94)
+    entry.f=f
+    entry.label=C.label(f,14); entry.label:SetPoint("LEFT",8,0)
+    if entry.label.SetWordWrap then entry.label:SetWordWrap(false) end
+    entry.hint=C.label(f,11,{.95,.75,.4}); entry.hint:SetPoint("BOTTOMLEFT",f,"TOPLEFT",4,3)
+    local b=CreateFrame("EditBox",nil,f)
+    b:SetAutoFocus(false); b:SetFont(STANDARD_TEXT_FONT,14,""); b:SetMaxLetters(255); b:SetHeight(24)
+    b:SetPoint("LEFT",entry.label,"RIGHT",6,0); b:SetPoint("RIGHT",f,"RIGHT",-8,0)
+    b:SetScript("OnEnterPressed",sendEntry)
+    b:SetScript("OnEscapePressed",closeEntry)
+    b:SetScript("OnTextChanged",function() entry.hint:SetText("") end)
+    entry.box=b
+    -- the controller: A sends, B closes; not in a fight, where the buttons
+    -- stay the game's
+    if f.EnableGamePadButton then
+        f:SetScript("OnGamePadButtonDown",function(_,key)
+            if key=="PAD1" then sendEntry() elseif key=="PAD2" then closeEntry() end
+        end)
+        f:RegisterEvent("PLAYER_REGEN_DISABLED")
+        f:SetScript("OnEvent",function(self) pcall(self.EnableGamePadButton,self,false) end)
+    end
+end
+function C.chatEntry(kind,to)
+    if not entry.f then buildEntry() end
+    local f=entry.f
+    entry.kind,entry.to=kind,to
+    entryLabel(); entry.hint:SetText("")
+    f:ClearAllPoints()
+    local chat=_G.ChatFrame1
+    if not (chat and pcall(f.SetPoint,f,"BOTTOMLEFT",chat,"BOTTOMLEFT",0,-22)) then
+        f:ClearAllPoints(); f:SetPoint("BOTTOMLEFT",UIParent,"BOTTOMLEFT",80,20)
+    end
+    if f.EnableGamePadButton then pcall(f.EnableGamePadButton,f,not (InCombatLockdown and InCombatLockdown())) end
+    f:Show(); entry.box:SetFocus()
+    note("Typing on the main screen: Enter sends, Esc or B closes.")
+end
+function C.chatGroup() C.chatEntry(IsInGroup and LE_PARTY_CATEGORY_INSTANCE and IsInGroup(LE_PARTY_CATEGORY_INSTANCE) and "INSTANCE_CHAT"
+    or IsInRaid and IsInRaid() and "RAID" or "PARTY") end
 
 local LIST_TOP,ROWGAP=36,2
 function page:build(frame)
@@ -113,11 +195,11 @@ function page:build(frame)
     self.rows={}
     -- the game's chat box for each kind of message
     local acts={
-        {"Reply",function() if self.lastWhisper then openChat("/w "..self.lastWhisper.." ") else self.note="No whisper to answer yet."; C.refresh() end end},
-        {"Say",function() openChat("/s ") end},
-        {"Group",function() openChat((IsInRaid and IsInRaid()) and "/ra " or "/p ") end},
-        {"Guild",function() openChat("/g ") end},
-        {"Whisper...",function() openChat("/w ") end},
+        {"Reply",function() if self.lastWhisper then C.chatEntry("WHISPER",self.lastWhisper) else self.note="No whisper to answer yet."; C.refresh() end end},
+        {"Say",function() C.chatEntry("SAY") end},
+        {"Group",function() C.chatGroup() end},
+        {"Guild",function() C.chatEntry("GUILD") end},
+        {"Whisper...",function() C.chatEntry("WHISPER") end},
         {"Friends",function() if C.openFriends then C.openFriends() end end},
     }
     for i,a in ipairs(acts) do
@@ -170,7 +252,7 @@ function page:row(i)
     r:SetScript("OnClick",function()
         if self.drag and self.drag.moved then return end
         local l=r.line
-        if l and l.who and not l.mine and l.kind~="system" then openChat("/w "..l.who.." ") end
+        if l and l.who and not l.mine and l.kind~="system" then C.chatEntry("WHISPER",l.who) end
     end)
     self.rows[i]=r
     return r

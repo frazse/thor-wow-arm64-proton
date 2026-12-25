@@ -97,7 +97,7 @@ function page:build(frame)
     self.next=C.button(frame,"Next",70,30,function() self.offset=self.offset+ROWS; C.refresh() end)
     self.next:SetPoint("TOPLEFT",74,y)
     self.whisper=C.button(frame,"Whisper",120,30,function()
-        if self.sel then pcall(ChatFrame_OpenChat,"/w "..self.sel.." ") end
+        if self.sel then C.chatEntry("WHISPER",self.sel) end
     end)
     self.whisper:SetPoint("TOPLEFT",160,y)
     self.invite,self.inviteBg=C.button(frame,"Invite",120,30,function()

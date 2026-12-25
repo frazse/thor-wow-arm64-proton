@@ -128,24 +128,17 @@ local function take(f,group,name)
     end
     apply(f)
 end
--- The chat window comes back the moment its box opens. The box also keeps
--- its own alpha, so it can be read even if the window stays see-through
+-- The game's chat box keeps its own alpha, so it can be read at once; the
+-- window follows with the next look
 -- (not in the "im" style, where the box is always up).
-local boxHooked,boxOwn={},{}
+local boxOwn={}
 local function chatBoxes()
     local get=GetCVar or C_CVar and C_CVar.GetCVar
     local ok,style=pcall(function() return get("chatStyle") end)
     local own=settings().chat and not oneScreen() and not (ok and style=="im")
     for i=1,10 do
         local e=_G["ChatFrame"..i.."EditBox"]
-        if type(e)=="table" and e.HookScript then
-            if not boxHooked[e] then
-                boxHooked[e]=true
-                local function again()
-                    for f,g in pairs(owner) do if g=="chat" then apply(f) end end
-                end
-                for _,s in ipairs({"OnShow","OnHide","OnEditFocusGained","OnEditFocusLost"}) do pcall(e.HookScript,e,s,again) end
-            end
+        if type(e)=="table" then
             if e.SetIgnoreParentAlpha and (boxOwn[e] or false)~=own then
                 if pcall(e.SetIgnoreParentAlpha,e,own) then boxOwn[e]=own end
             end
