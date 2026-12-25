@@ -797,6 +797,20 @@ local function dressIcon(slot)
         pcall(slot.SetDurationCooldown,slot,cd)
     end
 end
+-- A row of a unit's auras drawn by the game, for where none can be read
+function C.auraRow(parent,unit,filter,max,size)
+    if InCombatLockdown and InCombatLockdown() then return end
+    local c=auraContainer(parent)
+    if not c then return end
+    local ok=pcall(c.AddAuraGroup,c,"tcRow",filter,{maxFrameCount=max,sortMethod=sortMethod("Expiration"),
+        layout={elementSpacing=2,groupSpacing=2,elementWidth=size,elementHeight=size,layoutIndex=1},
+        initializeFrame=function(slot) pcall(slot.SetSize,slot,size,size); pcall(dressIcon,slot) end})
+    if not ok then pcall(c.Hide,c) return end
+    pcall(c.SetSize,c,max*(size+2),size)
+    pcall(c.SetUnit,c,unit)
+    c:SetAlpha(0); c:Show()
+    return c
+end
 -- an orb: a dot in its heal's colour, its time a dark swipe over it
 local function dressOrb(slot,c)
     pcall(slot.EnableMouse,slot,false)
@@ -1238,6 +1252,15 @@ register("buffs",{title="Buffs",
             local left=dur and dur>0 and C.number(a.expirationTime) and (a.expirationTime-now) or nil
             list[#list+1]={icon=a.icon,name=C.text(a.name),dur=dur,start=dur and C.number(a.expirationTime) and a.expirationTime-dur,
                 left=left,proc=dur and dur>0 and dur<=60}
+        end
+        -- (in combat your buffs can't be read: the ones you went in with, as
+        -- long as they last)
+        if #list>0 or not (InCombatLockdown and InCombatLockdown()) then o.known=list
+        else
+            for _,a in ipairs(o.known or {}) do
+                local ends=a.start and a.dur and a.dur>0 and a.start+a.dur
+                if not ends or ends>now then a.left=ends and ends-now or nil; list[#list+1]=a end
+            end
         end
         -- procs first, then the rest by time left (longest last)
         table.sort(list,function(x,y)

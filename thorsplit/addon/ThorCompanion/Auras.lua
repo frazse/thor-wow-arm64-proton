@@ -68,6 +68,22 @@ function C.newHomeAuras(parent,level)
             list[i]={frame=f,icon=icon,count=count,cd=cd,extra=extra}
         end
     end
+    -- In combat your auras can't be read by addons: then the game draws
+    -- them itself, in one row at the same place.
+    overlay.rows={}
+    local function gameRow(filter)
+        if overlay.rows[filter]==nil and C.auraRow and not InCombatLockdown() then
+            local c=C.auraRow(parent,"player",filter,8,20)
+            overlay.rows[filter]=c or false
+            if c then
+                c:ClearAllPoints()
+                if filter=="HELPFUL" then c:SetPoint("TOPLEFT",parent,"TOPLEFT",4,-4)
+                else c:SetPoint("BOTTOMLEFT",parent,"BOTTOMLEFT",4,4) end
+                pcall(c.SetFrameStrata,c,"HIGH"); pcall(c.SetFrameLevel,c,level)
+            end
+        end
+        return overlay.rows[filter] or nil
+    end
     function overlay:refresh()
         for filter,list in pairs(self.groups) do
             local active={}
@@ -76,6 +92,8 @@ function C.newHomeAuras(parent,level)
                 if not a then break end
                 active[#active+1]=a
             end
+            local row=gameRow(filter)
+            if row then row:SetAlpha(#active==0 and 1 or 0) end
             for i,slot in ipairs(list) do
                 update(slot,active[i])
                 if i==#list and #active>#list then
