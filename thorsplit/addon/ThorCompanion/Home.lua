@@ -325,6 +325,8 @@ function home:build(frame)
     if self.zone.SetMaxLines then self.zone:SetMaxLines(2) end
     self.coords=C.label(place,12,{.8,.86,.9}); self.coords:SetFont(STANDARD_TEXT_FONT,12,"OUTLINE")
     self.coords:SetPoint("TOPRIGHT",self.zone,"BOTTOMRIGHT",0,-2); self.coords:SetJustifyH("RIGHT")
+    self.clock=C.label(place,12,{.8,.86,.9}); self.clock:SetFont(STANDARD_TEXT_FONT,12,"OUTLINE")
+    self.clock:SetPoint("TOPRIGHT",self.coords,"BOTTOMRIGHT",0,-2); self.clock:SetJustifyH("RIGHT")
     -- Home body ends at y=450 and the tabs start six units below it.
     self.xp=bar(frame,0,-428,576,22)
     local b=self.xp
@@ -607,6 +609,8 @@ function home:refresh()
     end
     self.zone:SetText(C.text(call(GetZoneText),""))
     self.coords:SetText(x and string.format("%.1f, %.1f",x,y) or "")
+    -- (the game's own clock text: 12/24 h and realm/local as set there)
+    self.clock:SetText(C.text(call(GameTime_GetTime,true),""))
     updateXP(self.xp)
     self.auras:refresh()
     self:live(0)

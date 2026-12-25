@@ -443,8 +443,19 @@ local function texture(self,pool,i)
     end
     return t
 end
+-- A city's own map also covers land around it, so from a neighbouring zone
+-- it would hide the ground you stand on. It shows while you're in the city,
+-- or when you look at it from outside its rectangle.
+function canvas:showsZone(zone)
+    if zone.area>=CITY_AREA or zone==self.playerZone then return true end
+    local function within(x,y) return x>=zone.x0 and x<=zone.x1 and y>=zone.y0 and y<=zone.y1 end
+    if not within(self.cx,self.cy) then return false end
+    local x,y=C.playerPosition(self.cid)
+    return not (x and y and within(x,y))
+end
 function canvas:draw()
     self.dirty=false
+    self.drawnZone=self.playerZone
     local b=self.base
     if not b then
         for _,t in ipairs(self.basePool) do t:Hide() end
@@ -469,12 +480,13 @@ function canvas:draw()
     local named
     for _,zone in ipairs(self.zones) do
         if zone.x0<=self.cx and zone.x1>=self.cx and zone.y0<=self.cy and zone.y1>=self.cy
-            and (not named or zone.area<named.area) then named=zone end
+            and self:showsZone(zone) and (not named or zone.area<named.area) then named=zone end
     end
     for _,zone in ipairs(self.zones) do
         local width=(zone.x1-zone.x0)/sx*self.w
         local alpha=clamp((width-DETAIL_FROM)/(DETAIL_FULL-DETAIL_FROM),0,1)
         local visible=zone.x1>l and zone.x0<l+sx and zone.y1>t and zone.y0<t+sy
+            and self:showsZone(zone)
         local n,m=0,0
         if alpha>0 and visible then
             local d=zone.d
@@ -519,13 +531,13 @@ function canvas:player()
 end
 -- Redraw the art and the Guide's overlays (cached, viewport only).
 function canvas:paint()
-    if self.dirty then self:draw() end
+    if self.dirty or self.drawnZone~=self.playerZone then self:draw() end
     if C.renderMapOverlays then C.renderMapOverlays(self,self.cid,true) end
     self.markerState=nil
     self:player()
 end
 function canvas:update()
-    if self.dirty then self:draw() end
+    if self.dirty or self.drawnZone~=self.playerZone then self:draw() end
     self:player()
 end
 function canvas:live(dt)

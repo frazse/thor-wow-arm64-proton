@@ -149,22 +149,34 @@ local function refreshAppearance()
     end
 
 end
--- The native day/night badge is not needed in Home's map viewport.
--- Keep it reversible and independent of the experimental mask/style modes.
-local function suppressDayNight()
-    if not state or not holder:IsVisible() or combat() then return end
+-- The day/night badge and the game's small bar (zone, clock, calendar)
+-- would sit under Home's own zone text. Kept reversible and independent of
+-- the mask/style modes. The bar's tracking button stays.
+local function badges()
     local cluster=_G.MinimapCluster
-    local diel=cluster and cluster.DielFrame
-    if not diel or not safe(diel) or not childOf(diel,state.f) or childOf(_G.Minimap,diel) then return end
-    local alpha=C.number(diel:GetAlpha())
-    if not alpha then return end
-    if not state.dayNight or alpha~=0 then state.dayNight={f=diel,alpha=alpha} end
-    if alpha~=0 then pcall(diel.SetAlpha,diel,0) end
+    return {cluster and cluster.DielFrame or false,cluster and cluster.BorderTop or false,
+        cluster and cluster.ZoneTextButton or false,_G.TimeManagerClockButton or false,_G.GameTimeFrame or false}
 end
-local function restoreDayNight(old)
-    local badge=old.dayNight
-    if badge and safe(badge.f) then pcall(badge.f.SetAlpha,badge.f,badge.alpha) end
-    old.dayNight=nil
+local function suppressBadges()
+    if not state or not holder:IsVisible() or combat() then return end
+    local tracking=_G.MinimapCluster and _G.MinimapCluster.Tracking
+    for _,f in ipairs(badges()) do
+        if f and safe(f) and f.GetAlpha and childOf(f,state.f) and not childOf(_G.Minimap,f)
+            and not (tracking and childOf(tracking,f)) then
+            local alpha=C.number(f:GetAlpha())
+            if alpha then
+                state.badges=state.badges or {}
+                if state.badges[f]==nil or alpha~=0 then state.badges[f]=alpha end
+                if alpha~=0 then pcall(f.SetAlpha,f,0) end
+            end
+        end
+    end
+end
+local function restoreBadges(old)
+    for f,alpha in pairs(old.badges or {}) do
+        if safe(f) then pcall(f.SetAlpha,f,alpha) end
+    end
+    old.badges=nil
 end
 local function restoreAppearance(old)
     local app=old.appearance
@@ -234,7 +246,7 @@ local function restore()
     if not state then return true end
     if combat() or not safe(state.f) then return false end
     local old=state
-    restoreDayNight(old)
+    restoreBadges(old)
     if not restoreAppearance(old) or not restoreRenderer(old) then return false end
     local ok=pcall(function()
         local f=old.f
@@ -429,7 +441,7 @@ local function applyFit(allowStyle)
             end
         end
     else fit() end
-    if allowStyle then pcall(suppressDayNight) end
+    if allowStyle then pcall(suppressBadges) end
 end
 local function attempt(f,name)
     if not f then return false,name.." unavailable" end
