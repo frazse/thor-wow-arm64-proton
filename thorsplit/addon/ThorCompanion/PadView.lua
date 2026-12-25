@@ -821,9 +821,12 @@ function view:update(force)
             if not atlas or atlas=="" then atlas=key=="LB" and "gamepad-targeting-friendly" or "gamepad-targeting-hostile" end
             a={native=true,art={atlas=atlas},name=key=="LB" and "Target friend" or "Target enemy"}
         else
-            a=P.resolve(p,key,l,cond,form)
+            local set
+            a,set=P.resolve(p,key,l,cond,form)
+            -- (blocked: nothing, not the game's; those keys have none to block)
+            if not a and set and P.keyIndex()[key] then a=false end
         end
-        local slot=hold=="" and not a and form~="none" and P.bleed and P.bleed[form] and P.bleed[form][key] and P.bleed[form][key][l]
+        local slot=hold=="" and a==nil and form~="none" and P.bleed and P.bleed[form] and P.bleed[form][key] and P.bleed[form][key][l]
         if slot and GetActionTexture and GetActionTexture(slot) then
             local kind,id=GetActionInfo(slot)
             a={native=true,icon=GetActionTexture(slot),slot=slot,

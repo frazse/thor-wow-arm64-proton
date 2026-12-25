@@ -265,7 +265,9 @@ for i=1,(self:GetAttribute("count") or 0) do
                 break
             end
         end
-        if kind=="clear" then kind,val=nil,nil end
+        -- (blocked: the key is ours and does nothing. Start / Select, the
+        -- sticks and LB / RB have no spell of the game's to block)
+        if kind=="clear" and (b:GetAttribute("own") or b:GetAttribute("menukey")) then kind,val=nil,nil end
         b:SetAttribute("r:"..layer..":k",kind)
         b:SetAttribute("r:"..layer..":v",val)
         local c=b:GetAttribute("L:"..layer)
@@ -403,6 +405,7 @@ else
     end
     return false
 end
+if kind=="clear" then return false end
 if kind=="spell" or kind=="item" or kind=="macro" then
     self:SetAttribute("type",kind)
     self:SetAttribute(kind=="macro" and "macrotext" or kind,val)

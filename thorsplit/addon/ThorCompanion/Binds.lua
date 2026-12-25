@@ -509,6 +509,40 @@ local function draw(tex,a)
 end
 local function nameOf(a) return a.native and (a.name~="" and a.name or "the game's action") or titleOf(a) end
 
+local function bindAt(p,at) return C.pad.get(p,at.set,at.key,at.layer) end
+-- The game's own spell (item, macro) showing on an empty place, if it's
+-- on the bar itself there
+local function onGameBar(p,at)
+    if bindAt(p,at) then return end
+    local g,where=behind(p,at.set,at.key,at.layer)
+    return where=="game" and g and g.slot and g or nil
+end
+-- everything as it is now, for Undo: the binds, and game bar slots emptied
+function binds:remember(what)
+    local u={sets=C.pad.copy(C.pad.profile().sets),what=what,slots={}}
+    self.undo[#self.undo+1]=u
+    if #self.undo>30 then table.remove(self.undo,1) end
+    return u
+end
+-- Takes an action off the game's bar
+local function emptySlot(slot,u)
+    local kind,id=GetActionInfo(slot)
+    local ok=pcall(function() ClearCursor(); PickupAction(slot); ClearCursor() end)
+    ok=ok and not HasAction(slot)
+    if ok then u.slots[#u.slots+1]={slot=slot,kind=kind,id=id} end
+    return ok
+end
+local function fillSlot(s)
+    pcall(function()
+        ClearCursor()
+        if s.kind=="spell" then ((C_Spell and C_Spell.PickupSpell) or PickupSpell)(s.id)
+        elseif s.kind=="item" then ((C_Item and C_Item.PickupItem) or PickupItem)(s.id)
+        elseif s.kind=="macro" then PickupMacro(s.id) end
+        if GetCursorInfo() then PlaceAction(s.slot) end
+        ClearCursor()
+    end)
+end
+local function later() if C_Timer then C_Timer.After(.4,function() C.refresh() end) end end
 -- the layer shown: a trigger held on the controller wins while it's held
 function binds:shownLayer()
     local P=C.pad
@@ -536,8 +570,10 @@ function binds:undoLast()
     local P=C.pad
     if u.sets then
         P.profile().sets=u.sets
+        for _,sl in ipairs(u.slots or {}) do fillSlot(sl) end
         P.apply()
-        notice("Undone: the shared binds")
+        notice("Undone: "..(u.what or "the shared binds"))
+        later()
         C.refresh()
         return
     end
@@ -562,41 +598,57 @@ function binds:tapKey(key)
     if self.moving then
         local from=self.moving
         self.moving=nil
-        if from~=key then
+        local to={set=self.set,key=key,layer=self:shownLayer()}
+        if from.set~=to.set or from.key~=key or from.layer~=to.layer then
             if combat() then notice("Leave combat to change binds.") C.refresh() return end
-            local P=C.pad
-            local p=P.profile()
-            local layer=self:shownLayer()
-            local a,b=P.get(p,self.set,from,layer),P.get(p,self.set,key,layer)
-            -- (a spell on the game's own bar moves too: as a bind of ours,
-            -- and the place it leaves is blocked if nothing takes it)
-            local function own(k)
-                local g,where=behind(p,self.set,k,layer)
-                return where=="game" and g and g.spell and {t="spell",v=g.spell} or nil
-            end
-            local ga,gb=not a and own(from),not b and own(key)
-            a,b=a or ga or nil,b or gb or nil
-            if ga and not b then b={t="clear"} end
-            if gb and not a then a={t="clear"} end
-            self:put(self.set,from,layer,b)
-            self:put(self.set,key,layer,a)
-            notice(keyName(from).." and "..keyName(key).." swapped")
+            self:moveBind(from,to)
         end
     end
     self.key=key
     C.refresh()
 end
+-- one bind to another button, trigger or set; what was there comes back
+function binds:moveBind(from,to)
+    local P=C.pad
+    local p=P.profile()
+    local a,b=bindAt(p,from),bindAt(p,to)
+    local g=onGameBar(p,from)
+    if not a and g then
+        local kind,id=GetActionInfo(g.slot)
+        if kind=="spell" or kind=="item" then a={t=kind,v=id} end
+    end
+    if not a then notice("Nothing of its own there to move.") return end
+    local u=self:remember("the move")
+    -- (its own place on the game's bar is emptied: the spell moved)
+    if g then emptySlot(g.slot,u) end
+    P.put(p,from.set,from.key,from.layer,b)
+    P.put(p,to.set,to.key,to.layer,a)
+    P.apply()
+    notice(titleOf(a)..": now on "..keyName(to.key).." · "..layerName(to.layer).." · "..setName(to.set)..(b and ", swapped with "..titleOf(b) or ""))
+    later()
+end
 function binds:startMove()
-    if not self.key then return notice("Tap a button first.") end
-    self.moving=self.key
-    notice("Tap the button to swap "..keyName(self.key).." with.")
+    if not self.key then notice("Tap a button first.") C.refresh() return end
+    self.moving={set=self.set,key=self.key,layer=self:shownLayer()}
     C.refresh()
 end
 function binds:clearKey()
-    if not self.key then return notice("Tap a button first.") end
-    if combat() then return notice("Leave combat to change binds.") end
-    self:put(self.set,self.key,self:shownLayer(),nil)
-    notice(keyName(self.key).." cleared (back to the default)")
+    if not self.key then notice("Tap a button first.") C.refresh() return end
+    if combat() then notice("Leave combat to change binds.") C.refresh() return end
+    local p=C.pad.profile()
+    local at={set=self.set,key=self.key,layer=self:shownLayer()}
+    local g=onGameBar(p,at)
+    if bindAt(p,at) then
+        self:put(at.set,at.key,at.layer,nil)
+        notice(keyName(self.key).." cleared (back to the default)")
+    elseif g then
+        local u=self:remember("the clearing")
+        if emptySlot(g.slot,u) then notice(nameOf(g).." taken off the game's bar.")
+        else table.remove(self.undo); notice("The game didn't let go of it.") end
+        later()
+    else
+        notice("Nothing of its own here. To block it: Change, Extras, Nothing.")
+    end
     C.refresh()
 end
 function binds:openPicker(rank)
@@ -674,7 +726,7 @@ function binds:refresh()
         else
             draw(b.icon,(behind(p,self.set,key,layer))); b.icon:SetAlpha(.5); b.bg:SetColorTexture(.08,.1,.12,1)
         end
-        b.sel:SetShown(key==self.key or key==self.moving)
+        b.sel:SetShown(key==self.key or (self.moving and key==self.moving.key and self.set==self.moving.set and layer==self.moving.layer))
     end
     -- the card
     local key=self.key
@@ -701,7 +753,8 @@ function binds:refresh()
         end
         self.cAlso:SetText(#also>0 and ("Also on "..keyName(key)..": "..table.concat(also,"  ·  ")) or "")
     end
-    self.cMsg:SetText(self.msg or (self.pending and ("Tap the button to put "..titleOf(self.pending).." on.")) or (combat() and "In combat: binds can't change." or ""))
+    local mv=self.moving
+    self.cMsg:SetText(self.msg or (mv and "Moving "..keyName(mv.key).." · "..layerName(mv.layer).." · "..setName(mv.set)..": tap where it goes. You can pick another trigger or set first.") or (self.pending and ("Tap the button to put "..titleOf(self.pending).." on.")) or (combat() and "In combat: binds can't change." or ""))
     self.msg=nil
 end
 function binds:refreshPicker()
