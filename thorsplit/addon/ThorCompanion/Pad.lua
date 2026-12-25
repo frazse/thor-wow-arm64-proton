@@ -78,9 +78,18 @@ function P.profile()
     if not p then
         p=a.default and copy(a.default.profile) or P.newProfile()
         p.fromDefault=a.default and a.default.from or nil
+        p.defaultStamp=a.default and a.default.stamp or nil
         a.chars[id]=p
     end
     p.sets=p.sets or {}
+    -- a default saved since this character was last here
+    if a.default and a.default.stamp and p.defaultStamp~=a.default.stamp then
+        p.defaultStamp=a.default.stamp
+        local n=P.fillFrom(p,a.default.profile)
+        if n>0 and DEFAULT_CHAT_FRAME then
+            DEFAULT_CHAT_FRAME:AddMessage("|cff7fd4f5ThorCompanion|r "..n.." shared binds from "..tostring(a.default.from).." put on empty buttons.")
+        end
+    end
     p.name=UnitName and UnitName("player") or p.name
     local _,class=UnitClass and UnitClass("player")
     p.class=class or p.class
@@ -921,7 +930,7 @@ function P.importCF()
     local def=type(D)=="table" and D.__defaultBinds
     if type(def)=="table" and type(def.binds)=="table" then
         local p=P.fromCF(def.binds,report)
-        a.default={profile=P.withoutClass(p),from=tostring(def.from or "ControllerForever"),time=date and date("%Y-%m-%d %H:%M") or nil}
+        a.default={profile=P.withoutClass(p),from=tostring(def.from or "ControllerForever"),time=date and date("%Y-%m-%d %H:%M") or nil,stamp=a.default and a.default.stamp or nil}
     end
     local seen,dropped={},{}
     for _,n in ipairs(report) do if not seen[n] then seen[n]=true; dropped[#dropped+1]=n end end
@@ -929,8 +938,21 @@ function P.importCF()
 end
 
 ---------------------------------------------------------------------------
--- The default profile: everything but class spells
+-- The default profile: every bind another class can use too
 ---------------------------------------------------------------------------
+-- A class spell, or a macro that casts one, is this character's own. Smart
+-- attack is built anew for each character, so it carries over.
+function P.shared(a)
+    if a.t=="spell" then return false end
+    if a.t~="macro" or a.smart or a.name=="Smart attack" then return true end
+    for line in tostring(a.v or ""):lower():gmatch("[^\n]+") do
+        local cmd,rest=line:match("^%s*/(%S+)%s*(.*)$")
+        if cmd=="cast" or cmd=="castsequence" or cmd=="castrandom" or cmd=="cancelaura" or cmd=="cancelform" then return false end
+        -- (/use of an item ID or an equipment slot is fine, a name may be a spell)
+        if cmd=="use" and not rest:gsub("%b[]",""):match("^%s*item:%d") and not rest:gsub("%b[]",""):match("^%s*%d") then return false end
+    end
+    return true
+end
 function P.withoutClass(p)
     local o=P.newProfile()
     o.hostileMode=p.hostileMode
@@ -939,38 +961,60 @@ function P.withoutClass(p)
         if not set:match("^form:") and not set:match("^hostile:") then
             for key,layers in pairs(keys) do
                 for layer,a in pairs(layers) do
-                    if a.t~="spell" then P.put(o,set,key,layer,copy(a)) end
+                    if P.shared(a) then P.put(o,set,key,layer,copy(a)) end
                 end
             end
         end
     end
     return o
 end
+local function count(p)
+    local n=0
+    for _,keys in pairs(p.sets) do for _,layers in pairs(keys) do for _ in pairs(layers) do n=n+1 end end end
+    return n
+end
+-- Saves this character's shared binds. Characters you already have get
+-- them once, at their next login (P.profile), new ones start from them.
 function P.makeDefault()
     local p=P.profile()
-    account().default={profile=P.withoutClass(p),from=p.name or "?",time=date and date("%Y-%m-%d %H:%M") or nil}
+    local a=account()
+    local o=P.withoutClass(p)
+    local stamp=((a.default and a.default.stamp) or 0)+1
+    a.default={profile=o,from=p.name or "?",class=p.class,time=date and date("%Y-%m-%d %H:%M") or nil,stamp=stamp}
+    p.defaultStamp=stamp
+    return count(o)
+end
+-- Only empty places are filled, and nothing the set already has elsewhere.
+function P.fillFrom(p,default)
+    local n=0
+    for set,keys in pairs(default.sets) do
+        local has={}
+        for _,layers in pairs(p.sets[set] or {}) do
+            for _,a in pairs(layers) do if a.v then has[a.t..":"..tostring(a.v)]=true end end
+        end
+        for key,layers in pairs(keys) do
+            for layer,act in pairs(layers) do
+                if not P.get(p,set,key,layer) and not (act.v and has[act.t..":"..tostring(act.v)]) then
+                    P.put(p,set,key,layer,copy(act)); n=n+1
+                end
+            end
+        end
+    end
+    return n
 end
 -- replace: this character's binds become the default's (its class spells
 -- go); fill: only empty places are filled from the default.
 function P.loadDefault(mode)
     local a=account()
     if not a.default then return false end
-    local id=guid()
     local p=P.profile()
+    p.defaultStamp=a.default.stamp
     if mode=="replace" then
-        local n=copy(a.default.profile)
-        n.name,n.class=p.name,p.class
-        a.chars[id]=n
-    else
-        for set,keys in pairs(a.default.profile.sets) do
-            for key,layers in pairs(keys) do
-                for layer,act in pairs(layers) do
-                    if not P.get(p,set,key,layer) then P.put(p,set,key,layer,copy(act)) end
-                end
-            end
-        end
+        p.sets=copy(a.default.profile.sets)
+        p.hostileMode=a.default.profile.hostileMode
+        return true,count(p)
     end
-    return true
+    return true,P.fillFrom(p,a.default.profile)
 end
 function P.defaultInfo() return account().default end
 
@@ -1378,7 +1422,7 @@ function P.command(rest)
     elseif cmd=="on" then account().off=nil; P.apply(); say("Controller bar on. "..(P.blocked() or ""))
     elseif cmd=="off" then account().off=true; P.disable(); say("Controller bar off.")
     elseif cmd=="default" then
-        if arg=="make" then P.makeDefault(); say("This character's binds (without class spells) are now the default for new characters.")
+        if arg=="make" then P.makeDefault(); say("This character's binds (without class spells) are now the default for all characters.")
         elseif arg=="load" or arg=="fill" then
             if P.loadDefault(arg=="load" and "replace" or "fill") then P.apply(); say(arg=="load" and "Binds replaced with the default." or "Empty places filled from the default.")
             else say("No default profile yet: /thorcompanion pad default make") end

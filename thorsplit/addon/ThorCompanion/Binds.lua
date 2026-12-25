@@ -322,6 +322,10 @@ function binds:build(frame)
     end
     self.undoBtn=textButton(m,"Undo",128,24,function() self:undoLast() end)
     self.undoBtn:SetPoint("TOPLEFT",0,-12*24-4)
+    -- the binds every character shares
+    self.shareBtn=textButton(m,"Shared binds",128,24,function() self.sharing=true; self.sure=nil; C.refresh() end)
+    self.shareBtn:SetPoint("TOPLEFT",0,-13*24-8)
+    self:buildShare(frame)
     -- layers along the top
     self.layerBtns={}
     for i,l in ipairs(LAYERS) do
@@ -401,6 +405,73 @@ function binds:build(frame)
     self.pMsg=C.label(p,11,{.75,.8,.84}); self.pMsg:SetPoint("BOTTOMLEFT",252,6); self.pMsg:SetWidth(320); self.pMsg:SetJustifyH("LEFT")
 end
 
+-- Shared binds: what this character would share, saving it, and taking it
+function binds:buildShare(frame)
+    local s=CreateFrame("Frame",nil,frame); s:SetAllPoints(frame); s:Hide()
+    self.share=s
+    textButton(s,"< Back",76,24,function() self.sharing=false; self.sure=nil; C.refresh() end):SetPoint("TOPLEFT",0,0)
+    local title=C.label(s,14,{.92,.95,.98}); title:SetPoint("TOPLEFT",90,-5); title:SetText("Shared binds")
+    local function text(y,h,size,color)
+        local t=C.label(s,size,color); t:SetPoint("TOPLEFT",0,y); t:SetWidth(570); t:SetHeight(h)
+        t:SetJustifyH("LEFT"); if t.SetJustifyV then t:SetJustifyV("TOP") end
+        return t
+    end
+    self.sInfo=text(-36,34,12,{.75,.8,.84})
+    self.sList=text(-76,150,11,{.62,.69,.75})
+    self.sMsg=text(-232,30,12,{.88,.75,.35})
+    local function act(label,x,w,fn)
+        local b,bg,l=textButton(s,label,w,32,function()
+            if combat() then self.sMsgText="Leave combat to change binds." else fn() end
+            C.refresh()
+        end)
+        b:SetPoint("TOPLEFT",x,-268)
+        return b,bg,l
+    end
+    act("Save from this character",0,190,function()
+        self.sure=nil
+        self.sMsgText=C.pad.makeDefault().." binds saved. Your other characters get them when they log in."
+    end)
+    act("Fill empty buttons",198,160,function() self:takeDefault("fill") end)
+    local _,bg,l=act("Replace all my binds",366,190,function()
+        if self.sure then self:takeDefault("replace") else self.sure=true end
+    end)
+    bg:SetColorTexture(.23,.12,.13,1)
+    self.sReplace=l
+end
+function binds:takeDefault(mode)
+    local P=C.pad
+    self.sure=nil
+    local before=P.copy(P.profile().sets)
+    local ok,n=P.loadDefault(mode)
+    if not ok then self.sMsgText="Nothing saved yet." return end
+    self.undo[#self.undo+1]={sets=before}
+    P.apply()
+    self.sMsgText=(mode=="fill" and n==0) and "Nothing to fill: you have them all." or n.." binds put on. Undo is on the Binds page."
+end
+function binds:refreshShare()
+    local P=C.pad
+    local d=P.defaultInfo()
+    self.sInfo:SetText(d and ("Saved from "..tostring(d.from)..(d.class and (" ("..d.class:sub(1,1)..d.class:sub(2):lower()..")") or "")..(d.time and (", "..d.time) or "")..". New characters start with these; class spells never carry over.")
+        or "Nothing saved yet. Save from the character whose radars, Auto Run, Hearthstone and so on every character should have.")
+    local lines={}
+    if d then
+        for _,set in ipairs({"base","friendly","hostile","holdlb","holdrb","lbrb"}) do
+            local parts={}
+            for _,key in ipairs(P.ORDER) do
+                for _,l in ipairs(LAYERS) do
+                    local a=P.get(d.profile,set,key,l[1])
+                    if a then parts[#parts+1]=(l[1]=="bare" and "" or l[2].." + ")..(KEYNAME[key] or key).." "..titleOf(a) end
+                end
+            end
+            if #parts>0 then lines[#lines+1]="|cffe8c24a"..setName(set).."|r  "..table.concat(parts,",  ") end
+        end
+    end
+    self.sList:SetText(table.concat(lines,"\n"))
+    self.sReplace:SetText(self.sure and "Tap again to replace" or "Replace all my binds")
+    self.sMsg:SetText(self.sMsgText or (self.sure and "This character's own spells go off its buttons too." or ""))
+    self.sMsgText=nil
+end
+
 -- the layer shown: a trigger held on the controller wins while it's held
 function binds:shownLayer()
     local P=C.pad
@@ -426,6 +497,13 @@ function binds:undoLast()
     local u=table.remove(self.undo)
     if not u then notice("Nothing to undo.") C.refresh() return end
     local P=C.pad
+    if u.sets then
+        P.profile().sets=u.sets
+        P.apply()
+        notice("Undone: the shared binds")
+        C.refresh()
+        return
+    end
     P.put(P.profile(),u.set,u.key,u.layer,u.old)
     if P.apply then P.apply() end
     notice("Undone: "..keyName(u.key).." "..setName(u.set))
@@ -520,7 +598,11 @@ function binds:refresh()
     local known=false
     for _,s in ipairs(list) do if s==self.set then known=true end end
     if not known then self.set="base" end
-    self.main:SetShown(not self.picking); self.picker:SetShown(self.picking and true or false)
+    if self.pending then self.sharing=false end
+    local sharing=self.sharing and P and P.defaultInfo and true or false
+    self.share:SetShown(sharing)
+    self.main:SetShown(not self.picking and not sharing); self.picker:SetShown(self.picking and not sharing and true or false)
+    if sharing then return self:refreshShare() end
     if self.picking then return self:refreshPicker() end
     -- sets with their bind counts
     self.setRowsData=list
