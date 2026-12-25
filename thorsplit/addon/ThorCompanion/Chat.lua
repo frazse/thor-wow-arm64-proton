@@ -71,14 +71,18 @@ do
     end)
 end
 local function openChat(prefix)
-    pcall(function() if ChatFrame_OpenChat then ChatFrame_OpenChat(prefix) end end)
+    local open=ChatFrameUtil and ChatFrameUtil.OpenChat or ChatFrame_OpenChat
+    if open then pcall(open,prefix) end
 end
 
 local LIST_TOP,ROWGAP=36,2
 function page:build(frame)
     self.frame=frame
     local H=C.PAGE_H or 396
-    self.listH=H-LIST_TOP-42
+    -- (the page is taller than its frame: the buttons sit at the page's own
+    -- bottom, the status line between them and the list)
+    local drop=H-360
+    self.listH=H-LIST_TOP-52
     self.tabs={}
     local w=(576-(#FILTERS-1)*4)/#FILTERS
     for i,f in ipairs(FILTERS) do
@@ -118,10 +122,10 @@ function page:build(frame)
     }
     for i,a in ipairs(acts) do
         local b,bg,l=C.button(frame,a[1],92,32,a[2])
-        b:SetPoint("BOTTOMLEFT",(i-1)*96,0)
+        b:SetPoint("BOTTOMLEFT",(i-1)*96,-drop)
         l:SetFont(STANDARD_TEXT_FONT,13,"")
     end
-    self.status=C.label(frame,11,{.62,.69,.75}); self.status:SetPoint("BOTTOMRIGHT",-4,36); self.status:SetJustifyH("RIGHT"); self.status:SetWidth(400)
+    self.status=C.label(frame,11,{.62,.69,.75}); self.status:SetPoint("BOTTOMRIGHT",-4,36-drop); self.status:SetJustifyH("RIGHT"); self.status:SetWidth(400)
     self.offset=0
 end
 local function cursorY(f)

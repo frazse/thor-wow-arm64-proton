@@ -65,17 +65,27 @@ local NAMES={pad="the game's controller bar",player="the player frame",xp="the X
     books="the spellbook and talents",rolls="the loot roll popups",requests="invite, ready check, summon and resurrect popups",
     target="the target frame",party="the party frames",raid="the raid frames",chat="the chat window",tracker="the quest tracker"}
 -- a group that's hidden only some of the time
+-- the game's chat box, while it's open for typing
+local function chatTyping()
+    local get=ChatFrameUtil and ChatFrameUtil.GetActiveWindow or ChatEdit_GetActiveWindow
+    if get then
+        local ok,on=pcall(function() local e=get() return e and e:IsShown() end)
+        if ok and on then return true end
+    end
+    for i=1,10 do
+        local e=_G["ChatFrame"..i.."EditBox"]
+        local ok,on=pcall(function() return e and e:IsShown() and e:HasFocus() end)
+        if ok and on then return true end
+    end
+    return false
+end
 local function cardSide(k) local c=C.db and C.db.cards return not c or c[k]~="off" end
 local WHEN={minimap=function() return not (C.nativeMinimapActive and C.nativeMinimapActive()) end,
     -- (only while the card that answers them is on)
     rolls=function() return cardSide("rolls") end,
     requests=function() return cardSide("group") end,
     -- (the chat box stays visible while you type)
-    chat=function()
-        local e=_G.ChatFrame1EditBox
-        local ok,typing=pcall(function() return e and e:IsShown() and e:HasFocus() end)
-        return not (ok and typing)
-    end}
+    chat=function() return not chatTyping() end}
 
 local function settings()
     C.db.hideGame=C.db.hideGame or {}
@@ -118,9 +128,34 @@ local function take(f,group,name)
     end
     apply(f)
 end
+-- The chat window comes back the moment its box opens. The box also keeps
+-- its own alpha, so it can be read even if the window stays see-through
+-- (not in the "im" style, where the box is always up).
+local boxHooked,boxOwn={},{}
+local function chatBoxes()
+    local get=GetCVar or C_CVar and C_CVar.GetCVar
+    local ok,style=pcall(function() return get("chatStyle") end)
+    local own=settings().chat and not oneScreen() and not (ok and style=="im")
+    for i=1,10 do
+        local e=_G["ChatFrame"..i.."EditBox"]
+        if type(e)=="table" and e.HookScript then
+            if not boxHooked[e] then
+                boxHooked[e]=true
+                local function again()
+                    for f,g in pairs(owner) do if g=="chat" then apply(f) end end
+                end
+                for _,s in ipairs({"OnShow","OnHide","OnEditFocusGained","OnEditFocusLost"}) do pcall(e.HookScript,e,s,again) end
+            end
+            if e.SetIgnoreParentAlpha and (boxOwn[e] or false)~=own then
+                if pcall(e.SetIgnoreParentAlpha,e,own) then boxOwn[e]=own end
+            end
+        end
+    end
+end
 local function scan()
     if not C.db then return end
     settings()
+    chatBoxes()
     for group,names in pairs(GROUPS) do
         for _,name in ipairs(names) do
             local f=_G[name]

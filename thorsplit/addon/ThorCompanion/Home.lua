@@ -254,13 +254,13 @@ function home:build(frame)
     -- The current Polestar step in the Guide tab's style: gold step title,
     -- then goal rows from the current one on (current row highlighted,
     -- finished ones dimmed), as many as fit.
-    local objective=box(frame,0,-272,305,106)
+    local objective=box(frame,0,-272,305,151)
     self.objectiveBox=objective
     self.objective=label(objective,9,-6,287,17)
     self.objective:SetTextColor(.9,.8,.55)
     if self.objective.SetMaxLines then self.objective:SetMaxLines(1) end
     self.goalRows={}
-    for i=1,4 do
+    for i=1,6 do
         local row=CreateFrame("Frame",nil,objective)
         local bg=C.fill(row,.095,.105,.12)
         local text=label(row,6,-4,275,14)
@@ -313,8 +313,15 @@ function home:build(frame)
         l:SetFont(STANDARD_TEXT_FONT,20,"OUTLINE")
     end
     zoomButton("+",34,1.4); zoomButton("-",3,1/1.4)
-    self.zone=label(frame,0,-387,305,15)
-    self.mapStatus=label(frame,0,-407,305,13)
+    -- where you are, over the map's top right (buffs and debuffs keep the left)
+    local place=CreateFrame("Frame",nil,mapBox)
+    place:SetPoint("TOPRIGHT",-6,-5); place:SetSize(108,60)
+    place:SetFrameLevel(level+3); place:SetFrameStrata("HIGH")
+    self.zone=C.label(place,13); self.zone:SetFont(STANDARD_TEXT_FONT,13,"OUTLINE")
+    self.zone:SetPoint("TOPRIGHT"); self.zone:SetWidth(108); self.zone:SetJustifyH("RIGHT")
+    if self.zone.SetMaxLines then self.zone:SetMaxLines(2) end
+    self.coords=C.label(place,12,{.8,.86,.9}); self.coords:SetFont(STANDARD_TEXT_FONT,12,"OUTLINE")
+    self.coords:SetPoint("TOPRIGHT",self.zone,"BOTTOMRIGHT",0,-2); self.coords:SetJustifyH("RIGHT")
     -- Home body ends at y=450 and the tabs start six units below it.
     self.xp=bar(frame,0,-428,576,22)
     local b=self.xp
@@ -574,8 +581,8 @@ function home:refresh()
         self.map:update(id)
         if C.renderMapOverlays then C.renderMapOverlays(self.map,id) end
     end
-    self.zone:SetText(C.text(call(GetZoneText),"Nearby map")..(x and string.format("  %.1f, %.1f",x,y) or ""))
-    self.mapStatus:SetText(cid and "" or (C.minimapDockSummary and C.minimapDockSummary() or ""))
+    self.zone:SetText(C.text(call(GetZoneText),""))
+    self.coords:SetText(x and string.format("%.1f, %.1f",x,y) or "")
     updateXP(self.xp)
     self.auras:refresh()
     self:live(0)

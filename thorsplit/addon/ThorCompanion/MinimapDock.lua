@@ -2,7 +2,7 @@
 -- try the ordinary map renderer alone if the cluster cannot be moved.
 local _, C = ...
 local holder,preview,tap,state,failure,box
-local failureShort,retryTicks,retries,styleBlocked
+local retryTicks,retries,styleBlocked
 local MAX_RETRIES=2
 local function combat() return InCombatLockdown and InCombatLockdown() end
 local function safe(f)
@@ -268,23 +268,12 @@ function C.minimapDockStatus()
     if C.db and nativeMode(C.db.minimapMode) then return "Native minimap requested; waiting for canvas or combat to end." end
     return "Custom map active."
 end
-function C.minimapDockSummary()
-    if state then
-        if state.rectangle then
-            if C.db.minimapMode=="plain" then return "Native map: plain rectangle" end
-            return styleBlocked and "Native map: plain (style skipped)" or state.appearance and state.appearance.maskApplied and "Native map: rectangle + mask" or "Native map: rectangle"
-        end
-        return "Native map: aspect fit"
-    end
-    if not C.db or not nativeMode(C.db.minimapMode) then return "" end
-    return failure and ("Native blocked: "..(failureShort or "dock rejected")) or "Native minimap pending"
-end
 function C.setMinimapMode(mode)
     if combat() then return false,"Leave combat to change the minimap layout." end
     if mode~="custom" and not nativeMode(mode) then return false,"Use minimap native, plain, fit, custom or status." end
     if state and (mode=="custom" or C.db.minimapMode~=mode or (mode=="native" and not state.rectangle)) and not restore() then return false,"Native minimap restore deferred." end
     C.db.minimapMode=mode
-    failure,failureShort,retryTicks,retries,styleBlocked=nil,nil,nil,0,nil
+    failure,retryTicks,retries,styleBlocked=nil,nil,0,nil
     return true
 end
 -- Frame sizes alone are misleading: the native cluster can have a small
@@ -511,7 +500,6 @@ function C.syncMinimapDock(enabled)
             if state.appearance then styleBlocked=reason end
             if restore() then
                 failure="Native minimap "..reason.."; using custom preview."
-                failureShort=reason
                 if (retries or 0)<MAX_RETRIES then retryTicks=3 end
             end
         else
@@ -529,7 +517,7 @@ function C.syncMinimapDock(enabled)
         retryTicks=retryTicks-1
         if retryTicks>0 then return end
         retries=(retries or 0)+1
-        failure,failureShort,retryTicks=nil,nil,nil
+        failure,retryTicks=nil,nil
     end
     local f,m=_G.MinimapCluster,_G.Minimap
     local clusterReason="MinimapCluster unavailable or does not contain Minimap"
@@ -546,8 +534,6 @@ function C.syncMinimapDock(enabled)
     local ok,reason=attempt(m,"Minimap")
     if not ok then
         failure=clusterReason.."; "..reason.."; using custom preview."
-        failureShort=reason and reason:gsub("^Minimap: ","") or "dock rejected"
-        if #failureShort>35 then failureShort=failureShort:sub(1,32).."..." end
         if (retries or 0)<MAX_RETRIES then retryTicks=3 end
     end
 end
