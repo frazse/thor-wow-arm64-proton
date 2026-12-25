@@ -116,6 +116,24 @@ local function blobRings(m,on)
         if al then pcall(al,m,on and 1 or 0) end
     end
 end
+-- The renderer always draws a square piece of the world, so a wide frame
+-- stretches it: buildings skew as the map turns and marks miss their spot.
+-- WideMask keeps only the middle band of a square renderer as wide as the
+-- box. It fits one box shape only; elsewhere, or if the file isn't loaded
+-- yet (new files need a game restart), the map is stretched as before.
+local WIDE_MASK="Interface\\AddOns\\ThorCompanion\\Media\\MinimapWide.tga"
+local WIDE_BAND=143/256 -- the box (256 x 143)
+local wideLoaded
+local function wideFits()
+    if wideLoaded==nil then
+        local probe=holder:CreateTexture(nil,"ARTWORK"); probe:Hide()
+        local ok,loaded=pcall(probe.SetTexture,probe,WIDE_MASK)
+        wideLoaded=ok and loaded==true
+        probe:SetTexture(nil)
+    end
+    local w,h=holder:GetWidth(),holder:GetHeight()
+    return wideLoaded and w>0 and math.abs(h/w-WIDE_BAND)<.01
+end
 local function refreshAppearance()
     if not state or not state.rectangle or combat() or not holder:IsVisible() then return end
     local m=_G.Minimap
@@ -127,7 +145,8 @@ local function refreshAppearance()
         state.appearance=app
     end
     if app.dirty then
-        app.maskApplied=setMask(app,SQUARE_MASK)
+        app.wide=wideFits() and setMask(app,WIDE_MASK)
+        app.maskApplied=app.wide or setMask(app,SQUARE_MASK)
         squareShape(app.maskApplied)
         if app.maskApplied then blobRings(m,false); app.rings=true end
         app.masked=app.masked or app.maskApplied
@@ -236,6 +255,7 @@ local function restoreRenderer(old)
     if not safe(map.f) then return false end
     local ok=pcall(function()
         map.f:SetSize(map.w,map.h)
+        if map.hit and map.f.SetHitRectInsets then map.f:SetHitRectInsets(unpack(map.hit)) end
         map.f:ClearAllPoints()
         for _,p in ipairs(map.points) do map.f:SetPoint(unpack(p)) end
     end)
@@ -360,8 +380,12 @@ local function fitRectangle()
     if not safe(m) or not childOf(m,state.f) then return end
     local ms,hs=C.number(m:GetEffectiveScale()),C.number(holder:GetEffectiveScale())
     if not ms or not hs or ms<=0 or hs<=0 then return end
-    -- The renderer is not clipped by its parent: it must stay box-sized.
+    -- The renderer is not clipped by its parent: it must stay box-sized,
+    -- unless the wide mask cuts off what's above and below the box.
     local w,h=holder:GetWidth()*hs/ms,holder:GetHeight()*hs/ms
+    local wide=state.appearance and state.appearance.wide
+    local cut=wide and (w-h)/2 or 0
+    if wide then h=w end
     local mw,mh=C.number(m:GetWidth()),C.number(m:GetHeight())
     if not mw or not mh or mw<=0 or mh<=0 then return end
     local point,relative,rp,x,y=m:GetPoint()
@@ -375,6 +399,7 @@ local function fitRectangle()
         local points={}
         for i=1,m:GetNumPoints() do points[i]={m:GetPoint(i)} end
         state.renderer={f=m,w=mw,h=mh,points=points}
+        if m.GetHitRectInsets then state.renderer.hit={m:GetHitRectInsets()} end
     elseif state.rectW then
         state.overrides=(state.overrides or 0)+1
     end
@@ -383,6 +408,8 @@ local function fitRectangle()
         ok=pcall(function()
             m:ClearAllPoints(); m:SetPoint("CENTER",holder,"CENTER",0,0)
             m:SetSize(w,h)
+            -- (touches on what's above and below the box aren't the map's)
+            if m.SetHitRectInsets then m:SetHitRectInsets(0,0,cut,cut) end
         end)
     end
     local actualW,actualH=C.number(m:GetWidth()),C.number(m:GetHeight())
@@ -439,6 +466,8 @@ local function applyFit(allowStyle)
                 styleBlocked=reason or tostring(err)
                 pcall(restoreAppearance,state)
             end
+            -- the mask decides the renderer's shape
+            fitRectangle()
         end
     else fit() end
     if allowStyle then pcall(suppressBadges) end
