@@ -68,6 +68,29 @@ local KINDS={
     {"trainer","Profession trainer","Interface\\Icons\\Trade_Engineering"},
     {"weapon master","Weapon master","Interface\\Icons\\INV_Sword_04"},
 }
+-- What a profession trainer teaches: { name, icon } for each, from the
+-- skill lines Polestar lists for them ("trainer:<skill line>").
+local LINES={
+    [171]={"Alchemy","Trade_Alchemy"},[164]={"Blacksmithing","Trade_BlackSmithing"},[333]={"Enchanting","Trade_Engraving"},
+    [202]={"Engineering","Trade_Engineering"},[182]={"Herbalism","Spell_Nature_NatureTouchGrow"},[165]={"Leatherworking","INV_Misc_ArmorKit_17"},
+    [186]={"Mining","Trade_Mining"},[393]={"Skinning","INV_Misc_Pelt_Wolf_01"},[197]={"Tailoring","Trade_Tailoring"},
+    [185]={"Cooking","INV_Misc_Food_15"},[129]={"First Aid","Spell_Holy_SealOfSacrifice"},[356]={"Fishing","Trade_Fishing"},
+}
+local function teaches(p)
+    local X=PS() and PS().Codex
+    local npc=X and p.kind=="npc" and p.id and call(X.Npc,p.id)
+    local out={}
+    for _,role in ipairs(type(npc)=="table" and type(npc.roles)=="table" and npc.roles or {}) do
+        local line=type(role)=="string" and tonumber(role:match("^trainer:(%d+)$"))
+        if line then
+            local own=LINES[line]
+            local name=txt(call(C_TradeSkillUI and C_TradeSkillUI.GetTradeSkillDisplayName,line))
+            if name=="" then name=own and own[1] or "" end
+            if name~="" then out[#out+1]={name,own and "Interface\\Icons\\"..own[2] or nil} end
+        end
+    end
+    return out
+end
 local find={}
 local ROWS=6
 function find:build(frame)
@@ -137,8 +160,17 @@ function find:refresh()
         local p=list[self.offset+i]
         if p then
             r.icon:SetTexture(self.kind and self.kind[3] or nil)
-            r.name:SetText(txt(p.label or p.name,"?"))
-            local sub={}
+            local title,sub=txt(p.label or p.name,"?"),{}
+            local prof=self.kind and self.kind[1]=="trainer" and teaches(p) or {}
+            if #prof>0 then
+                -- the professions first, the trainer's name under them
+                sub[1]=title
+                local names={}
+                for _,x in ipairs(prof) do names[#names+1]=x[1] end
+                title=table.concat(names,", ")
+                if prof[1][2] then r.icon:SetTexture(prof[1][2]) end
+            end
+            r.name:SetText(title)
             if p.sub and txt(p.sub)~="" then sub[#sub+1]=txt(p.sub) end
             local z=zoneName(p.map)
             if z then sub[#sub+1]=z end
