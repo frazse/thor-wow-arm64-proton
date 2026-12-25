@@ -335,7 +335,8 @@ function prof:refresh()
     end
     self.dInfo:SetText(table.concat(lines,"\n"))
     for _,b in ipairs(self.track or {}) do
-        local known=IsPlayerSpell and IsPlayerSpell(b.id)
+        local known=(IsPlayerSpell and IsPlayerSpell(b.id)) or (IsSpellKnown and IsSpellKnown(b.id))
+            or (C_SpellBook and call(C_SpellBook.IsSpellKnown,b.id))
         if not InCombatLockdown() then b:SetShown(known and true or false) end
         local on=known and tracking(b.id)
         b.bg:SetColorTexture(on and .16 or .105,on and .36 or .13,on and .2 or .16,1)

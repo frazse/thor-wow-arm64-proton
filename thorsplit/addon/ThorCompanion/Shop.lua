@@ -90,11 +90,28 @@ local function listPage(spec)
         if self.dInfo.SetWordWrap then self.dInfo:SetWordWrap(true) end
         self.dActs={}
         for i,a in ipairs(spec.actions) do
-            local b,bg,l=C.button(d,a.label,DETW-16,30,function()
-                local e=self:current()
-                if e then self.msg=a.fn(e,self) end
-                C.refresh()
-            end)
+            local b,bg,l
+            if a.secure then
+                -- (casting is only allowed from the game's secure buttons)
+                b=CreateFrame("Button",a.secure,d,"SecureActionButtonTemplate")
+                b:SetSize(DETW-16,30)
+                b:RegisterForClicks("AnyUp"); b:SetAttribute("useOnKeyDown",false)
+                bg=C.fill(b,.12,.29,.21)
+                l=C.label(b,13,{.79,.96,.85}); l:SetPoint("CENTER"); l:SetJustifyH("CENTER"); l:SetText(a.label)
+                b:SetScript("OnEnter",function() bg:SetColorTexture(.17,.38,.28,1) end)
+                b:SetScript("OnLeave",function() bg:SetColorTexture(.12,.29,.21,1) end)
+                b:HookScript("OnClick",function()
+                    local e=self:current()
+                    if e and a.fn then self.msg=a.fn(e,self) end
+                    C.refresh()
+                end)
+            else
+                b,bg,l=C.button(d,a.label,DETW-16,30,function()
+                    local e=self:current()
+                    if e then self.msg=a.fn(e,self) end
+                    C.refresh()
+                end)
+            end
             b:SetPoint("BOTTOMLEFT",8,8+(#spec.actions-i)*36)
             l:SetFont(STANDARD_TEXT_FONT,13,"")
             if a.color then bg:SetColorTexture(a.color[1],a.color[2],a.color[3],1) end
@@ -154,7 +171,12 @@ local function listPage(spec)
         local shown=0
         for _,x in ipairs(self.dActs) do
             local show=e and (not x.a.show or x.a.show(e,self))
-            x.b:SetShown(show and true or false)
+            -- (a secure button stays as it is in combat)
+            if not x.a.secure then x.b:SetShown(show and true or false)
+            elseif not InCombatLockdown() then
+                if show then x.a.set(x.b,e) end
+                x.b:SetShown(show and true or false)
+            else show=x.b:IsShown() end
             -- (each button keeps its place, counted from the bottom)
             if show then shown=math.max(shown,x.up); if x.a.label2 then x.l:SetText(x.a.label2(e)) end end
         end

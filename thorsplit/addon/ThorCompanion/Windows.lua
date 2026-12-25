@@ -247,12 +247,14 @@ if C.listPage then
         end,
         empty="No spells",
         actions={
+            {label="Cast",secure="ThorCompanionBookCast",
+                set=function(b,e) b:SetAttribute("type","spell"); b:SetAttribute("spell",e.spell.v) end},
             {label="Put on a button",fn=function(e)
                 if C.bindSpell then C.bindSpell({t="spell",v=e.spell.v,name=e.spell.name}) end
                 return nil
             end},
         },
-        status=function() return "Tap a spell, then Put on a button to bind it." end,
+        status=function() return "Tap a spell, then Cast it or put it on a button." end,
     })
     C.register("spellbook","Spellbook",book,true)
     -- (the newer client has talents and spellbook in one window: its
