@@ -89,7 +89,8 @@ local owner,gameAlpha,busy,hooked,names={},{},{},{},{}
 local function oneScreen() return C.windowMode and C.windowMode() end
 local function wanted(f)
     local g=owner[f]
-    if oneScreen() then return false end
+    -- (the quest tracker is only ever hidden by choice, so there too)
+    if oneScreen() and g~="tracker" then return false end
     if not (g and C.db and settings()[g]) then return false end
     if WHEN[g] and not WHEN[g]() then return false end
     local fw=FRAMEWHEN[names and names[f] or ""]
@@ -127,7 +128,6 @@ local function scan()
         end
     end
 end
-C.hideGameFrames=scan
 -- frames that load later (the controller bar, the status bars) are taken
 -- up when they appear
 local watch=CreateFrame("Frame")
@@ -154,6 +154,23 @@ function C.minimapRelease()
     local m=_G.Minimap
     if hidMap and m and not (InCombatLockdown and InCombatLockdown()) then pcall(m.Show,m); hidMap=false end
 end
+-- A see-through quest tracker would still take the mouse, so out of
+-- combat it's hidden as well (in combat it stays see-through).
+local hidTracker={}
+local function syncTracker()
+    if not C.db or (InCombatLockdown and InCombatLockdown()) then return end
+    local want=settings().tracker
+    for _,name in ipairs(GROUPS.tracker) do
+        local f=_G[name]
+        if type(f)=="table" and f.Hide and f.IsShown then
+            if want and f:IsShown() then
+                if pcall(f.Hide,f) then hidTracker[f]=true end
+            elseif not want and hidTracker[f] then
+                pcall(f.Show,f); hidTracker[f]=nil
+            end
+        end
+    end
+end
 -- Other swing displays the game draws (the controller UI's ring): any
 -- named frame with "Swing" in its name joins the swing group; looked for
 -- now and then, not every scan.
@@ -172,6 +189,7 @@ local function findSwing()
         f=EnumerateFrames(f)
     end
 end
+C.hideGameFrames=function() scan(); syncTracker() end
 local wait=0
 watch:SetScript("OnUpdate",function(_,dt)
     wait=wait-dt
@@ -182,6 +200,7 @@ watch:SetScript("OnUpdate",function(_,dt)
     if lookAt<=0 then lookAt=20; pcall(findSwing) end
     scan()
     syncMinimap()
+    syncTracker()
 end)
 -- /thorcompanion frames <text>: named frames containing <text>, shown or not, to the log
 function C.framesLog(text)
@@ -212,7 +231,7 @@ function C.hideCommand(arg)
     local h=settings()
     if GROUPS[group] and (state=="on" or state=="off") then
         h[group]=state=="on"
-        scan(); syncMinimap()
+        scan(); syncMinimap(); syncTracker()
         print("|cff66ccffThorCompanion|r: "..NAMES[group]..(h[group] and " hidden" or " shown"))
         return
     end
