@@ -8,6 +8,8 @@
 # The same launch options also work on an entry that starts the game's own .exe.
 #
 #   * The private Turnip driver (built by this project) is selected for this launch only.
+#     With the word system in ~/wow-arm64-work/driver, the system's own driver is used instead
+#     (it needs Mesa 26.3.0 or later, which has the fix the private one was built for).
 #   * The game gets -d3d11: on its command line when Steam starts it directly, or through
 #     Battle.net's own "Additional command line arguments" setting when Battle.net starts it.
 #   * On ArmadaOS the launch goes through armada-game-launch (ArmadaOS's per-game settings).
@@ -21,7 +23,9 @@ log() { ( unset LD_PRELOAD; mkdir -p "$work/logs" && echo "$(date '+%F %T') $*" 
 turnip="$work/turnip-root"
 lib="$turnip/lib64"; [[ -d "$lib" ]] || lib="$turnip/lib"
 icd="$turnip/share/vulkan/icd.d/freedreno_icd.aarch64.json"
-if [[ -f "$icd" ]]; then
+if [[ "$(tr -d '[:space:]' < "$work/driver" 2>/dev/null)" == system ]]; then
+    log "graphics driver: the system's"
+elif [[ -f "$icd" ]]; then
     export VK_DRIVER_FILES="$icd"
     export LD_LIBRARY_PATH="$lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 else
