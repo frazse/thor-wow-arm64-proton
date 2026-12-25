@@ -364,6 +364,11 @@ local function window()
     placeWindow()
     return win
 end
+-- The dashboard holds secure buttons, so in combat the game lets nobody
+-- resize, move, show or hide it.
+local function rootFree()
+    return not InCombatLockdown() or not (root.IsProtected and root:IsProtected())
+end
 local function sync()
     local candidate=_G.ThorSplitBottom
     if windowMode() then
@@ -371,7 +376,7 @@ local function sync()
         else candidate=nil; if win then win:Hide() end end
     elseif win then win:Hide() end
     if not db or not db.enabled or not candidate or not candidate:IsVisible() then
-        if root then root:Hide() end
+        if root and rootFree() then root:Hide() end
         if C.syncMinimapDock then C.syncMinimapDock(false) end
         if C.releaseWorldMap then C.releaseWorldMap() end
         releaseNative()
@@ -379,24 +384,25 @@ local function sync()
     end
     local w,h=candidate:GetWidth(),candidate:GetHeight()
     if not w or not h or w<1 or h<1 then
-        if root then root:Hide() end
+        if root and rootFree() then root:Hide() end
         if C.syncMinimapDock then C.syncMinimapDock(false) end
         if C.releaseWorldMap then C.releaseWorldMap() end
         releaseNative()
         return
     end
-    if root and host~=candidate then
+    if root and host~=candidate and rootFree() then
         -- (switched between the second screen and window mode)
         root:SetParent(candidate)
         root:ClearAllPoints(); root:SetPoint("CENTER",candidate,"CENTER")
         if C.syncGameCastbar then C.syncGameCastbar() end
         if C.hideGameFrames then C.hideGameFrames() end
     end
-    host=candidate
+    if not root or rootFree() then host=candidate end
     if not root then build() end
     local k=math.min(w/W,h/H)
-    if root:GetScale()~=k then root:SetScale(k) end
-    if not root:IsShown() then root:Show(); dirty=true end
+    -- (the scale read back is rounded, so never exactly k)
+    if math.abs(root:GetScale()-k)>.001 and rootFree() then root:SetScale(k) end
+    if not root:IsShown() and rootFree() then root:Show(); dirty=true end
     syncCombat()
     if C.syncMinimapDock then C.syncMinimapDock(true) end
     if page~="guide" and page~="map" and C.releaseWorldMap then C.releaseWorldMap() end
