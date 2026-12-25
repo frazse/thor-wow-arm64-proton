@@ -58,10 +58,11 @@ end
 local function rankNumber(sub) return tonumber((sub or ""):match("(%d+)")) end
 local function spells()
     local out,at={},{}
-    local function add(id,name,icon,group)
+    local function add(id,name,icon,group,rank)
         id=C.number(id); name=txt(name)
         if not id or name=="" then return end
         local sub=rankText(id)
+        if sub=="" then sub=txt(rank) end
         local a=at[name] and out[at[name]]
         if not a then
             a={t="spell",v=id,name=name,icon=icon or spellIcon(id),ranks={},group=group}
@@ -87,7 +88,12 @@ local function spells()
                 for i=first+1,first+(C.number(line.numSpellBookItems) or 0) do
                     local ok,info=pcall(SB.GetSpellBookItemInfo,i,bank)
                     if ok and type(info)=="table" and not info.isPassive and (spellType==nil or info.itemType==spellType) then
-                        add(info.spellID or info.actionID,info.name,info.iconID,C.text(line.name))
+                        local rank=info.subName
+                        if (not rank or rank=="") and SB.GetSpellBookItemName then
+                            local got,_,s=pcall(SB.GetSpellBookItemName,i,bank)
+                            rank=got and s or nil
+                        end
+                        add(info.spellID or info.actionID,info.name,info.iconID,C.text(line.name),rank)
                     end
                 end
             end
@@ -98,7 +104,7 @@ local function spells()
             for i=(first or 0)+1,(first or 0)+(count or 0) do
                 local kind,id=GetSpellBookItemInfo(i,"spell")
                 local passive=IsPassiveSpell and IsPassiveSpell(i,"spell")
-                if kind=="SPELL" and not passive then add(id,GetSpellBookItemName(i,"spell"),nil,C.text(tabName)) end
+                if kind=="SPELL" and not passive then local name,rank=GetSpellBookItemName(i,"spell"); add(id,name,nil,C.text(tabName),rank) end
             end
         end
     end

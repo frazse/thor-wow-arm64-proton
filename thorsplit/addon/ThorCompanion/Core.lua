@@ -549,6 +549,19 @@ events:SetScript("OnUpdate",function(_,dt)
     if (page=="map" or page=="guide" or page=="home") and root and root:IsVisible() then dirty=true end
     sync()
 end)
+-- What the game blocked and which addon it blames, kept for looking into
+-- (ThorCompanionAccountDB.blocked, the last 20)
+local guard=CreateFrame("Frame")
+for _,e in ipairs({"ADDON_ACTION_BLOCKED","ADDON_ACTION_FORBIDDEN","MACRO_ACTION_BLOCKED","MACRO_ACTION_FORBIDDEN"}) do pcall(guard.RegisterEvent,guard,e) end
+guard:SetScript("OnEvent",function(_,event,who,what)
+    ThorCompanionAccountDB=ThorCompanionAccountDB or {}
+    local list=ThorCompanionAccountDB.blocked or {}
+    ThorCompanionAccountDB.blocked=list
+    list[#list+1]=table.concat({date("%Y-%m-%d %H:%M:%S"),event,C.text(who,"?"),C.text(what,"?"),
+        "page="..tostring(page),"combat="..tostring(InCombatLockdown() and true or false),
+        C.text(debugstack and debugstack(2,8,0))}," | ")
+    while #list>20 do table.remove(list,1) end
+end)
 SLASH_THORCOMPANION1="/thorcompanion"
 SlashCmdList.THORCOMPANION=function(arg)
     if not db then return end

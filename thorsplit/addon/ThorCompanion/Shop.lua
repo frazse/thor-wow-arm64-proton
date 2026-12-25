@@ -161,7 +161,8 @@ local function listPage(spec)
         -- what it does, in the game's words, as far as there's room
         local info=e and e.info or ""
         if e and e.tip and C.tooltipLines then
-            local text=C.tooltipLines(e.tip)
+            local text,rank=C.tooltipLines(e.tip)
+            if rank~="" and not info:find(rank,1,true) then info=rank.."\n"..info end
             if text~="" then info=info.."\n\n"..text
             elseif self.asked~=e.key..e.name and C_Timer then
                 -- (the game may still be fetching it: one more look)

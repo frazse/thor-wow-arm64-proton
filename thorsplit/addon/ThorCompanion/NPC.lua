@@ -349,6 +349,9 @@ local function tooltipLines(setup)
     tip:ClearLines()
     if not pcall(setup,tip) then return "" end
     local out={}
+    -- (the rank stands right of the name)
+    local rf=_G.ThorCompanionLootTipTextRight1
+    local rank=rf and rf:IsShown() and txt(rf:GetText()) or ""
     for i=2,tip:NumLines() do
         local l=_G["ThorCompanionLootTipTextLeft"..i]
         local r=_G["ThorCompanionLootTipTextRight"..i]
@@ -362,7 +365,7 @@ local function tooltipLines(setup)
         end
     end
     tip:Hide()
-    return table.concat(out,"\n")
+    return table.concat(out,"\n"),rank
 end
 C.tooltipLines=tooltipLines
 -- "Mail · Chest  ·  Upgrade" for a link
@@ -390,7 +393,7 @@ function loot:refresh()
         self.dIcon:SetTexture(icon)
         local up=C.gearScore and link and C.gearScore(link,true)
         self.dUp:SetText(up and "Upgrade for your spec" or (up==false and "|cffa0a0a0Not an upgrade|r" or ""))
-        local body=string.format("|cff%02x%02x%02x%s|r\n",c[1]*255,c[2]*255,c[3]*255,txt(name,"?"))..tooltipLines(function(t) t:SetLootRollItem(id) end)
+        local body=string.format("|cff%02x%02x%02x%s|r\n",c[1]*255,c[2]*255,c[3]*255,txt(name,"?"))..(tooltipLines(function(t) t:SetLootRollItem(id) end))
         if body~=self.lastDet then self.dText.set(body); self.lastDet=body end
         self.dBtn[1]:SetShown(canNeed and true or false)
         self.dBtn[2]:SetShown(canGreed~=false)

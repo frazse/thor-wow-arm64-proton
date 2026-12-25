@@ -238,8 +238,10 @@ if C.listPage then
             end)
             for _,a in ipairs(list) do
                 local ranks=a.ranks and #a.ranks or 1
-                out[#out+1]={key="s"..a.v,name=a.name,icon=a.icon,sub=(a.group or "")..(ranks>1 and ("  ·  "..ranks.." ranks") or ""),
-                    info=(a.group or "").."\n"..(ranks>1 and (ranks.." ranks: the highest is used unless you pick one in the Binds editor") or ""),spell=a}
+                local rank=a.ranks and a.ranks[ranks] and a.ranks[ranks].sub or ""
+                out[#out+1]={key="s"..a.v,name=a.name,icon=a.icon,sub=rank~="" and rank or (a.group or ""),
+                    info=(rank~="" and rank..(ranks>1 and " (you know "..ranks..")" or "") or "")..(rank~="" and "  ·  " or "")..(a.group or ""),
+                    tip=function(t) t:SetSpellByID(a.v) end,spell=a}
             end
             return out
         end,
