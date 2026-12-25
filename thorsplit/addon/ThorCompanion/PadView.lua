@@ -117,11 +117,13 @@ function C.newPadView(dock,row)
     self.dcx,self.fcx=150,426
     self:placeCrosses(self.dcx,self.fcx)
     self.state=C.label(holder,14,{.62,.78,.9})
-    self.state:SetPoint("TOP",holder,"TOP",0,-8)
-    self.state:SetWidth(96)
+    self.state:SetJustifyH("CENTER")
+    if self.state.SetMaxLines then self.state:SetMaxLines(3) end
     self.layer=C.label(holder,20,{.9,.8,.55})
     self.layer:SetFont(STANDARD_TEXT_FONT,20,"OUTLINE")
-    self.layer:SetPoint("CENTER",holder,"CENTER",0,-6)
+    self.layer:SetJustifyH("CENTER")
+    if self.layer.SetWordWrap then self.layer:SetWordWrap(false) end
+    -- (both placed by placeCrosses, between the crosses)
     local band=CreateFrame("Frame",nil,row)
     band:SetAllPoints(row)
     band:SetFrameLevel(row:GetFrameLevel()+3)
@@ -148,6 +150,23 @@ function view:placeCrosses(dcx,fcx)
             s.f:SetPoint("CENTER",self.holder,"TOPLEFT",cx+s.pos[1]*STEP,-66+s.pos[2]*STEP)
         end
     end
+    -- the texts go midway between the crosses: the state between Up and Y,
+    -- the layer between Down and A (the middle row has no room for them
+    -- when both crosses are slid in); smaller while the gap is narrow
+    local mid,gap=(dcx+fcx)/2,fcx-dcx-SIZE-8
+    local narrow=gap<120
+    local w=math.max(60,math.min(gap,160))
+    if self.textNarrow~=narrow then
+        self.textNarrow=narrow
+        self.state:SetFont(STANDARD_TEXT_FONT,narrow and 12 or 14,"")
+        self.layer:SetFont(STANDARD_TEXT_FONT,narrow and 17 or 20,"OUTLINE")
+    end
+    self.state:SetWidth(w)
+    self.state:ClearAllPoints()
+    self.state:SetPoint("CENTER",self.holder,"TOPLEFT",mid,-66+STEP)
+    self.layer:SetWidth(w)
+    self.layer:ClearAllPoints()
+    self.layer:SetPoint("CENTER",self.holder,"TOPLEFT",mid,-66-STEP)
 end
 -- ease the crosses toward where the cards want them (a quick slide)
 -- Tap to cast: a secure button over each cross button that does what
