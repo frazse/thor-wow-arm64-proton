@@ -537,7 +537,8 @@ function home:goalList(view)
     end
     local t=view and plain(view.note) or ""
     if t~="" then notes[#notes+1]=t end
-    local lines=math.floor((bottom-top-2)/14)
+    local lh=self.note.GetLineHeight and C.number(self.note:GetLineHeight()) or 14
+    local lines=math.floor((bottom-top-2)/math.max(12,lh+.2))
     if #notes>0 and lines>=1 then
         if self.note.SetMaxLines then self.note:SetMaxLines(lines) end
         self.note:ClearAllPoints()
