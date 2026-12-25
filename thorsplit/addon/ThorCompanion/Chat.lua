@@ -63,7 +63,12 @@ end
 do
     local ev=CreateFrame("Frame")
     for key in pairs(KIND) do pcall(ev.RegisterEvent,ev,"CHAT_MSG_"..key) end
-    ev:SetScript("OnEvent",function(_,event,msg,author,lang,channelName) pcall(add,event,msg,author,lang,channelName) end)
+    ev:SetScript("OnEvent",function(_,event,msg,author,lang,channelName)
+        page.heard=(page.heard or 0)+1
+        -- (an error is shown in the status line, not lost)
+        local ok,err=pcall(add,event,msg,author,lang,channelName)
+        if not ok then page.err=C.text(err,"error"); page.dirty=true end
+    end)
 end
 local function openChat(prefix)
     pcall(function() if ChatFrame_OpenChat then ChatFrame_OpenChat(prefix) end end)
@@ -116,7 +121,7 @@ function page:build(frame)
         b:SetPoint("BOTTOMLEFT",(i-1)*96,0)
         l:SetFont(STANDARD_TEXT_FONT,13,"")
     end
-    self.status=C.label(frame,11,{.62,.69,.75}); self.status:SetPoint("BOTTOMRIGHT",-4,36); self.status:SetJustifyH("RIGHT"); self.status:SetWidth(200)
+    self.status=C.label(frame,11,{.62,.69,.75}); self.status:SetPoint("BOTTOMRIGHT",-4,36); self.status:SetJustifyH("RIGHT"); self.status:SetWidth(400)
     self.offset=0
 end
 local function cursorY(f)
@@ -172,7 +177,8 @@ function page:refresh()
         local on=t.id==self.filter
         t.bg:SetColorTexture(on and .13 or .105,on and .27 or .13,on and .35 or .16,1)
     end
-    self.status:SetText(self.note or (#self.lines.." lines")); self.note=nil
+    self.status:SetText(self.note or (#self.lines.." lines"..((self.heard or 0)>#self.lines and #self.lines<MAXLINES and (" of "..self.heard) or "")
+        ..(self.err and ("  ·  "..self.err) or ""))); self.note=nil
     if not self.dirty and self.builtFilter==self.filter then return end
     self.dirty=false; self.builtFilter=self.filter
     local shown={}

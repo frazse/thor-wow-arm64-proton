@@ -680,6 +680,12 @@ function guide:row(i)
     row:SetScript("OnClick",function()
         local d=self.drag
         if d and d.moved then return end
+        if row.goal and row.goal.status=="trip" then
+            local nav=ps() and ps().Nav
+            if nav and nav.BackToGuide then pcall(nav.BackToGuide) end
+            C.refresh()
+            return
+        end
         if row.goal and row.goal.map then
             self.follow=false
             self.selectedGoal=row.goal
@@ -714,6 +720,16 @@ function guide:refresh()
     self.step:SetText(idx and ("Step "..C.text(step,"?").." / "..C.text(count,"?")) or "Open Polestar to select a guide")
     for _,b in ipairs(self.stepButtons) do b:SetShown(view~=nil) end
     local goals={}
+    -- A place picked in Find or Training (or Polestar's own search) has the
+    -- arrow until you're there: said first, and a tap gives it back.
+    local nav=ps() and ps().Nav
+    local okTrip,trip=pcall(function() return nav and nav.Trip and nav.Trip() end)
+    if okTrip and type(trip)=="table" then
+        local name,kind=limit(trip.name),limit(trip.label)
+        local what=name
+        if kind~="" and not name:lower():find(kind:lower(),1,true) then what=kind..(name~="" and " "..name or "") end
+        goals[1]={status="trip",text="Navigating to "..(what~="" and what or "the place you picked"),note="Tap to go back to the guide"}
+    end
     for _,goal in ipairs(view and view.goals or {}) do
         if not goal.folded and goal.status~="na" then goals[#goals+1]=goal end
         if #goals>=96 then break end
@@ -737,11 +753,12 @@ function guide:refresh()
         r[1].goal=goal
         r[1]:Show()
         r[2]:SetWidth(lw-28)
-        local current=goal.index==view.current
+        local current=view and goal.index and goal.index==view.current
         -- ASCII prefixes also work with the client's limited game font.
         local whileHere=goal.status=="here"
         local info=goal.status=="note" or whileHere
-        local prefix=info and "" or goal.status=="done" and "[Done] " or current and "> " or "- "
+        local onTrip=goal.status=="trip"
+        local prefix=(info or onTrip) and "" or goal.status=="done" and "[Done] " or current and "> " or "- "
         local count=goal.countText and C.text(goal.countText) or questCount(goal)
         local message=prefix..limit(goal.text or goal.t)..(count and count~="" and ("  "..count) or "")
         -- A goal's own note (Polestar's goal.note), on the next line.
@@ -760,7 +777,8 @@ function guide:refresh()
         if whileHere then r[2]:SetTextColor(.6,.87,.61)
         elseif info then r[2]:SetTextColor(.76,.73,.66)
         else r[2]:SetTextColor(goal.status=="done" and .55 or .92,goal.status=="done" and .8 or .94,.82) end
-        if info then r[3]:SetColorTexture(.07,.075,.085,1)
+        if onTrip then r[2]:SetTextColor(1,.85,.4); r[3]:SetColorTexture(.2,.17,.07,1)
+        elseif info then r[3]:SetColorTexture(.07,.075,.085,1)
         else r[3]:SetColorTexture(current and .15 or .095,current and .22 or .105,current and .26 or .12,1) end
     end
     for i=#goals+1,#self.rows do self.rows[i][1]:Hide(); self.rows[i][1].goal=nil end
