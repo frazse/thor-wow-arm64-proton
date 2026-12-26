@@ -429,10 +429,11 @@ local function setCooldown(s,start,dur)
     if ok and not long then s.cd:Clear() return end
     if not pcall(s.cd.SetCooldown,s.cd,start,dur) then s.cd:Clear() end
 end
--- Out of range (red) or short of mana / rage / energy (blue), as the
--- game's bar tints its icons. Read safely: in combat some answers may
--- come back unreadable, and then the icon is left as it is.
-local function plain(v) return C.readable(v) and v or nil end
+-- Short of mana / rage / energy (blue), can't be used now (grey: Judgement
+-- without a seal, a spell for another form) or out of range (red). Read
+-- safely: in combat some answers may come back unreadable, and then the
+-- icon is left as it is.
+local function plain(v) if C.readable(v) then return v end end
 local function rawRange(id)
     local S=C_Spell
     local r=S and S.IsSpellInRange and S.IsSpellInRange(id,"target")
@@ -466,23 +467,30 @@ end
 local function slotState(slot)
     local range,usable,noPower,raw
     pcall(function()
-        local r=(C_ActionBar and C_ActionBar.IsActionInRange and C_ActionBar.IsActionInRange(slot)) or (IsActionInRange and IsActionInRange(slot))
+        local f=(C_ActionBar and C_ActionBar.IsActionInRange) or IsActionInRange
+        local r=f and f(slot)
         raw=r
         if r==1 then r=true elseif r==0 then r=false end
         range=plain(r)
     end)
     pcall(function()
-        local u,n=IsUsableAction(slot)
+        local u,n=((C_ActionBar and C_ActionBar.IsUsableAction) or IsUsableAction)(slot)
         usable,noPower=plain(u),plain(n)
     end)
     return range,usable,noPower,raw
 end
 local WHITE,RED
+local function grey(s,on)
+    if (s.grey or false)~=on then s.grey=on; s.icon:SetDesaturated(on) end
+end
 local function tint(s)
     local range,usable,noPower,raw
     if s.gslot then range,usable,noPower,raw=slotState(s.gslot)
     elseif s.act and s.act.t=="spell" then range,usable,noPower,raw=spellState(s.act.v)
-    else s.icon:SetVertexColor(1,1,1) return end
+    else s.grey=nil; s.icon:SetVertexColor(1,1,1) return end
+    local unusable=usable==false and not noPower
+    grey(s,unusable)
+    if unusable then s.icon:SetVertexColor(.45,.45,.45) return end
     local hasTarget=UnitExists("target")
     -- (an answer the addon can't read: the game paints it itself)
     if hasTarget and range==nil and raw~=nil and not noPower and s.icon.SetVertexColorFromBoolean and CreateColor then
@@ -491,7 +499,6 @@ local function tint(s)
     end
     if hasTarget and range==false then s.icon:SetVertexColor(.95,.25,.25)
     elseif noPower then s.icon:SetVertexColor(.35,.45,1)
-    elseif usable==false then s.icon:SetVertexColor(.45,.45,.45)
     else s.icon:SetVertexColor(1,1,1) end
 end
 C.padTint=tint
@@ -688,7 +695,7 @@ local function fill(s,a,combo,key,layer)
     s.f:SetAlpha(1)
     if a==false then a=nil elseif not a then a=gameAction(key,layer) or native(combo,key) end
     if a and a.native then
-        s.icon:SetDesaturated(false)
+        s.icon:SetDesaturated(s.grey or false)
         if a.art and a.art.atlas then
             s.icon:SetAtlas(a.art.atlas)
         elseif a.art then
@@ -746,7 +753,7 @@ local function fill(s,a,combo,key,layer)
         s.cd:Clear(); setOn(s,false); s.act,s.gslot=nil,nil
         return
     end
-    s.icon:SetDesaturated(false)
+    s.icon:SetDesaturated(s.grey or false)
     s.icon:SetTexture(iconOf(a))
     s.icon:SetTexCoord(0,1,0,1)
     s.name:SetTextColor(.92,.94,.82)

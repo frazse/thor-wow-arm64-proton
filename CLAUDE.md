@@ -175,6 +175,8 @@ Forever Leveling BiS (FLB).
 - Cooldown swipes on the pads in combat (alpha.227, 228). Seen on alpha.226
   (screen recording): Judgement on cooldown shows nothing in combat, also
   after RT is pressed again, and its swipe appears the moment combat ends.
+- Spells you can't use now are grey on the pads (alpha.229): Judgement
+  without a seal. Before, `readable and v or nil` lost every `false`.
 - The touch keyboard and the bag gestures (alpha.226), above all destroying
   an item, selling by dropping it, and a tap to equip.
 - Settings > Main screen: each toggle hides the game's version. Frames that
