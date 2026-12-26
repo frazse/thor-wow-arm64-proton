@@ -18,6 +18,37 @@ end
 function C.number(v)
     if C.readable(v) and type(v)=="number" and v==v and v~=math.huge and v~=-math.huge then return v end
 end
+-- Cooldown swipes. In combat the times are secret, and SetCooldown refuses
+-- secret values from an addon; a duration object is the way the game allows.
+-- The global cooldown is left out. Without an object: the plain times.
+local function swipe(cd,okD,object,okT,start,dur)
+    if okD and object and cd.SetCooldownFromDurationObject
+        and pcall(cd.SetCooldownFromDurationObject,cd,object) then return end
+    if not okT or start==nil or dur==nil then cd:Clear() return end
+    local ok,long=pcall(function() return dur>1.5 end)
+    if ok and not long then cd:Clear() return end
+    if not pcall(cd.SetCooldown,cd,start,dur) then cd:Clear() end
+end
+local function times(modern,old,id)
+    if modern then
+        local ok,info=pcall(modern,id)
+        if ok and type(info)=="table" then return true,info.startTime,info.duration end
+    end
+    if old then return pcall(old,id) end
+    return false
+end
+function C.spellCooldown(cd,id)
+    local S=C_Spell
+    local okD,object=false,nil
+    if S and S.GetSpellCooldownDuration then okD,object=pcall(S.GetSpellCooldownDuration,id,true) end
+    swipe(cd,okD,object,times(S and S.GetSpellCooldown,GetSpellCooldown,id))
+end
+function C.slotCooldown(cd,slot)
+    local A=C_ActionBar
+    local okD,object=false,nil
+    if A and A.GetActionCooldownDuration then okD,object=pcall(A.GetActionCooldownDuration,slot,true) end
+    swipe(cd,okD,object,times(A and A.GetActionCooldown,GetActionCooldown,slot))
+end
 function C.label(parent,size,color)
     local f=parent:CreateFontString(nil,"OVERLAY","GameFontNormal")
     f:SetFont(STANDARD_TEXT_FONT,size,"")

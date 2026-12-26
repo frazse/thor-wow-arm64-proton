@@ -51,7 +51,11 @@ Forever Leveling BiS (FLB).
 
 - **Secret values in combat.** Use `C.readable`, `C.number` and `pcall`.
   An unreadable number can still be passed straight to
-  `StatusBar:SetValue` or `SetCooldown`.
+  `StatusBar:SetValue`, but not to `Cooldown:SetCooldown` (it errors from an
+  addon). Spells and action slots: `C.spellCooldown(cd,id)` and
+  `C.slotCooldown(cd,slot)` in Core.lua, which use duration objects
+  (alpha.227). The API docs for this client: the `forever` branch of
+  github.com/Gethe/wow-ui-source.
 - **Auras are closed in combat.** Every aura API errors there:
   `GetAuraDataByIndex`, `GetUnitAuraInstanceIDs` ("Auras cannot be accessed
   when secret while tainted"). The target card therefore times your own
@@ -168,6 +172,7 @@ Forever Leveling BiS (FLB).
   cast (alpha.193, crosses fixed in combat while on); hold LB and tap a party row to dispel anything (both dispels in turn), RB and tap
   for the second alone (alpha.194, 196); the Nearby card (alpha.195);
   party members' pets beside their rows (alpha.197).
+- Cooldown swipes on the pads in combat (alpha.227).
 - The touch keyboard and the bag gestures (alpha.226), above all destroying
   an item, selling by dropping it, and a tap to equip.
 - Settings > Main screen: each toggle hides the game's version. Frames that

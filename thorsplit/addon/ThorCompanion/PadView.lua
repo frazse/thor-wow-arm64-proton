@@ -409,8 +409,20 @@ local function titleOf(a)
     end
     return tostring(a.name or (a.t=="bind" and a.v) or "")
 end
--- In combat cooldown times are protected values: they can be handed to
--- the swipe but not compared. Only readable times skip the short ones.
+-- The spell a macro would cast now: its #showtooltip or first cast line,
+-- with the [conditions] worked out by the game.
+local function macroSpell(a)
+    local body=tostring(a.v or "")
+    local line=body:match("#showtooltip[ \t]+([^\n]+)") or body:match("/cast[ \t]+([^\n]+)")
+    if not line or line:find("item:",1,true) then return end
+    if SecureCmdOptionParse then
+        local ok,v=pcall(SecureCmdOptionParse,line)
+        line=ok and C.text(v) or ""
+    else line=line:gsub("%b[]",""):match("^[^;]+") or "" end
+    line=line:gsub("^%s*!?",""):gsub("%s+$","")
+    return line~="" and line or nil
+end
+-- (items: the game gives them no duration object, only times)
 local function setCooldown(s,start,dur)
     if start==nil or dur==nil then s.cd:Clear() return end
     local ok,long=pcall(function() return dur>1.5 end)
@@ -565,10 +577,9 @@ local function cooldown(s,a)
         s.cd:Clear() return
     end
     if a and a.t=="spell" then
-        if C_Spell and C_Spell.GetSpellCooldown then
-            local info=C_Spell.GetSpellCooldown(a.v)
-            if type(info)=="table" then start,dur=info.startTime,info.duration end
-        elseif GetSpellCooldown then start,dur=GetSpellCooldown(a.v) end
+        C.spellCooldown(s.cd,a.v) return
+    elseif a and a.t=="macro" and not a.radar and macroSpell(a) then
+        C.spellCooldown(s.cd,macroSpell(a)) return
     elseif a and a.t=="item" then
         local fn=(C_Container and C_Container.GetItemCooldown) or GetItemCooldown
         if fn then start,dur=fn(a.v) end
@@ -692,7 +703,7 @@ local function fill(s,a,combo,key,layer)
         s.name:SetText(a.name or "")
         if s.text then s.text:SetText(a.name or "") end
         s.f:SetAlpha(.75)
-        if a.slot and GetActionCooldown then setCooldown(s,GetActionCooldown(a.slot))
+        if a.slot then C.slotCooldown(s.cd,a.slot)
         else s.cd:Clear() end
         setOn(s,a.slot and IsCurrentAction and IsCurrentAction(a.slot))
         s.act,s.gslot=nil,a.slot

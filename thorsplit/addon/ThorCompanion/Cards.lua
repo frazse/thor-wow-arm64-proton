@@ -1146,12 +1146,7 @@ register("cooldowns",{title="Cooldowns",
             if id then
                 local tex=(C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(id)) or (GetSpellTexture and GetSpellTexture(id))
                 a.icon:SetTexture(tex)
-                local start,dur
-                if C_Spell and C_Spell.GetSpellCooldown then
-                    local ok,info=pcall(C_Spell.GetSpellCooldown,id)
-                    if ok and type(info)=="table" then start,dur=info.startTime,info.duration end
-                elseif GetSpellCooldown then start,dur=GetSpellCooldown(id) end
-                if start and dur then pcall(a.cd.SetCooldown,a.cd,start,dur) else a.cd:Clear() end
+                C.spellCooldown(a.cd,id)
                 a:Show()
             else a:Hide() end
         end
@@ -2179,17 +2174,7 @@ local function buildCooldownRow()
         if (self.cdAt or 0)>now-.25 then return end
         self.cdAt=now
         for _,a in ipairs(self.icons) do
-            if a.id then
-                local ok,info=pcall(C_Spell.GetSpellCooldown,a.id)
-                if ok and type(info)=="table" then
-                    -- (the global cooldown isn't the spell's: no swipe for it)
-                    local gcd=false
-                    pcall(function() gcd=info.isOnGCD==true end)
-                    if not gcd then pcall(function() local d=info.duration; if d>0 and d<=1.5 then gcd=true end end) end
-                    if gcd then a.cd:Clear()
-                    elseif not pcall(a.cd.SetCooldown,a.cd,info.startTime,info.duration) then a.cd:Clear() end
-                end
-            end
+            if a.id then C.spellCooldown(a.cd,a.id) end
         end
     end)
     cdFrame=f
