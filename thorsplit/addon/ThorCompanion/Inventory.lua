@@ -384,7 +384,7 @@ function inv:drop(d)
             self.asking=o; self.askUse:Show(); self.askNo:Show()
         end
     elseif over=="destroy" then
-        self.askDestroy.label:SetText("Tap to destroy "..shortened(o).."\nIt can't be undone")
+        self.askDestroy.label:SetText("Tap to destroy "..shortened(o).."\nThe game asks you once more")
         self.asking=o; self.askDestroy:Show(); self.askNo:Show()
     elseif over=="split" then
         self:splitHalf(o)
@@ -432,15 +432,32 @@ function inv:destroy()
     if not o or combat() or cursorBusy() then return notice(self,"Not now: finish what you're doing first.") end
     local live=readSlot(o.bag,o.slot)
     if not same(o,live) or live.locked then return notice(self,"Slot changed or locked. Try again.") end
+    -- Deleting is closed to addons, but the game's own box may. Asked for as
+    -- its controller menu does; where that is closed too, the item goes on
+    -- the cursor, and dropping it on the world opens the same box.
+    local account=ThorCompanionAccountDB
+    if C_Item and C_Item.ConfirmDeleteItem and ItemLocation and not (account and account.noDeleteBox) then
+        local ok,guid=pcall(function() return C_Item.GetItemGUID(ItemLocation:CreateFromBagAndSlot(o.bag,o.slot)) end)
+        if ok and guid then
+            local asked=false
+            local ev=CreateFrame("Frame")
+            ev:RegisterEvent("DELETE_ITEM_CONFIRM")
+            ev:SetScript("OnEvent",function() asked=true end)
+            pcall(C_Item.ConfirmDeleteItem,guid)
+            ev:UnregisterAllEvents()
+            if asked then self.selected=nil; return notice(self,"Answer the game's question on the top screen.") end
+            if account then account.noDeleteBox=true end
+        end
+    end
     pcall(C_Container.PickupContainerItem,o.bag,o.slot)
-    -- (only ever the item asked about)
     local kind,id
     if GetCursorInfo then kind,id=GetCursorInfo() end
-    if kind=="item" and id==o.id and DeleteCursorItem then pcall(DeleteCursorItem) end
-    local left=cursorItem()
-    if left and ClearCursor then pcall(ClearCursor) end
-    if not left then self.selected=nil end
-    notice(self,left and "The game didn't allow that." or "Destroyed "..shortened(o)..".")
+    if kind~="item" or id~=o.id then
+        if cursorItem() and ClearCursor then pcall(ClearCursor) end
+        return notice(self,"The game didn't allow that.")
+    end
+    self.selected=nil
+    notice(self,"Tap the world on the top screen, then answer the game's question.")
 end
 function inv:startDrag(owner,button)
     if button~="LeftButton" or not GetCursorPosition then return end

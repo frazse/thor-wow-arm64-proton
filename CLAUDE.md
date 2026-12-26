@@ -177,6 +177,11 @@ Forever Leveling BiS (FLB).
   after RT is pressed again, and its swipe appears the moment combat ends.
 - Spells you can't use now are grey on the pads (alpha.229): Judgement
   without a seal. Before, `readable and v or nil` lost every `false`.
+- Destroying by drag (alpha.230): `DeleteCursorItem` is forbidden to addons
+  (seen in game), so `C_Item.ConfirmDeleteItem(guid)` opens the game's own
+  question; if that is closed too (`ThorCompanionAccountDB.noDeleteBox`), the
+  item goes on the cursor to be dropped on the world. Which one works in game
+  is not known yet.
 - The touch keyboard and the bag gestures (alpha.226), above all destroying
   an item, selling by dropping it, and a tap to equip.
 - Settings > Main screen: each toggle hides the game's version. Frames that
