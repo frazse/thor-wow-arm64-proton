@@ -121,6 +121,13 @@ Forever Leveling BiS (FLB).
   has). Bids, buys, posts and cancels run only inside a real tap, so each
   is called straight from a button's OnClick, one per tap. Searches can
   be sent from anywhere.
+- Keyboard (alpha.226): `C.showKeyboard(box,opts)`, letters (with å ä ö)
+  put into an EditBox from the dashboard; used by the chat line, the bag
+  search and the auction search. Settings > General > Touch keyboard.
+- Inventory gestures (alpha.226): hold an item for its tooltip, move on to
+  carry it (down: use / equip / the open window, left: split, right:
+  destroy, another slot: move). Use and equip need a second tap, on a
+  secure button (`ThorCompanionBagQuick`): the game blocks both from ours.
 - Chat (alpha.189): the Chat tab, every kind of message kept for the
   session with filters, tap a line to whisper; the Chat card stays the alert.
 - Friends (alpha.191, the Chat page's Friends button): friends, Battle.net
@@ -161,6 +168,8 @@ Forever Leveling BiS (FLB).
   cast (alpha.193, crosses fixed in combat while on); hold LB and tap a party row to dispel anything (both dispels in turn), RB and tap
   for the second alone (alpha.194, 196); the Nearby card (alpha.195);
   party members' pets beside their rows (alpha.197).
+- The touch keyboard and the bag gestures (alpha.226), above all destroying
+  an item, selling by dropping it, and a tap to equip.
 - Settings > Main screen: each toggle hides the game's version. Frames that
   still show can be found with `/thorcompanion frames <text>`.
 

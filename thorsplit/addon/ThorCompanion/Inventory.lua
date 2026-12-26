@@ -1,6 +1,6 @@
 -- An independent touchscreen inventory. Only explicitly clicked, unprotected
--- pickup/split operations are performed here. Use/equip remains in the game's
--- bags, not on the shared canvas.
+-- pickup/split operations are performed here. Use and equip go through the
+-- game's own secure buttons.
 local _, C = ...
 local inv={index=1,pages=1,filter=1,sort=1,query="",amount=1,offset=0}
 local filters={"All","Gear","Usable","Quest","Trade","Junk","Other","Empty"}
@@ -243,15 +243,214 @@ function inv:setOffset(y)
         self.scrollTrack:SetShown(range>0)
     end
 end
+---------------------------------------------------------------------------
+-- Holding an item: a quick look at it. Moving on from there carries it:
+-- down uses, equips or hands it to the open window, left splits the stack,
+-- right destroys, and another slot moves it there. The sides are as wide
+-- as the filters and the details they cover while an item is carried.
+---------------------------------------------------------------------------
+local HOLD,CARRY=.35,10
+local function at(f,parent)
+    local x,y=GetCursorPosition()
+    local s=parent:GetEffectiveScale()
+    f:ClearAllPoints()
+    f:SetPoint("CENTER",parent,"BOTTOMLEFT",x/s-(parent:GetLeft() or 0),y/s-(parent:GetBottom() or 0))
+end
+function inv:buildCarry(frame)
+    local function layer(w,h)
+        local f=CreateFrame("Frame",nil,frame)
+        f:SetSize(w,h); f:SetFrameLevel(frame:GetFrameLevel()+50); f:Hide()
+        return f
+    end
+    self.zones={}
+    for _,z in ipairs({{"use",0,-306,576,90,{.13,.42,.24}},{"split",0,-36,94,266,{.42,.36,.12}},{"destroy",400,-36,176,266,{.5,.15,.15}}}) do
+        local f=layer(z[4],z[5])
+        f:SetPoint("TOPLEFT",z[2],z[3])
+        f.bg=C.fill(f,.1,.1,.1); f.rgb=z[6]
+        f.label=C.label(f,z[1]=="split" and 14 or 18); f.label:SetPoint("CENTER"); f.label:SetWidth(z[4]-10); f.label:SetJustifyH("CENTER")
+        self.zones[z[1]]=f
+    end
+    local g=layer(56,56); g:SetFrameLevel(frame:GetFrameLevel()+55)
+    g.icon=g:CreateTexture(nil,"OVERLAY"); g.icon:SetAllPoints(g); g.icon:SetTexCoord(.07,.93,.07,.93)
+    self.ghost=g
+    local t=layer(268,60); t:SetFrameLevel(frame:GetFrameLevel()+55)
+    C.fill(t,.02,.03,.045,.97)
+    t.name=C.label(t,16); t.name:SetPoint("TOPLEFT",8,-7); t.name:SetWidth(252)
+    t.body=C.label(t,13); t.body:SetPoint("TOPLEFT",t.name,"BOTTOMLEFT",0,-4); t.body:SetWidth(252)
+    self.look=t
+    -- after a drop: the tap that does it. Using and equipping is the game's
+    -- to do, from a tap on a secure button; destroying asks first.
+    local function ask(kind,r,gr,b)
+        local f=CreateFrame("Button",kind=="use" and "ThorCompanionBagQuick" or nil,frame,kind=="use" and "SecureActionButtonTemplate" or nil)
+        f:SetSize(480,80); f:SetPoint("TOPLEFT",0,-312); f:SetFrameLevel(frame:GetFrameLevel()+52)
+        f:RegisterForClicks("AnyUp")
+        C.fill(f,r,gr,b)
+        f.label=C.label(f,19); f.label:SetPoint("CENTER"); f.label:SetWidth(460); f.label:SetJustifyH("CENTER")
+        f:Hide()
+        return f
+    end
+    self.askUse,self.askDestroy=ask("use",.12,.36,.22),ask("destroy",.5,.13,.13)
+    self.askUse:SetAttribute("useOnKeyDown",false)
+    self.askUse:HookScript("OnClick",function() self:endAsk(); C.refresh() end)
+    self.askDestroy:SetScript("OnClick",function() self:destroy() end)
+    self.askNo=C.button(frame,"No",92,80,function() self:endAsk() end)
+    self.askNo:SetPoint("TOPLEFT",484,-312); self.askNo:SetFrameLevel(frame:GetFrameLevel()+52); self.askNo:Hide()
+    -- (just before a fight, the last moment a secure button can be hidden)
+    local ev=CreateFrame("Frame"); ev:RegisterEvent("PLAYER_REGEN_DISABLED")
+    ev:SetScript("OnEvent",function() self:endCarry(); self:endAsk() end)
+    frame:HookScript("OnHide",function() self:endCarry(); self:endAsk() end)
+end
+function inv:endAsk()
+    self.asking=nil
+    self.askDestroy:Hide(); self.askNo:Hide()
+    if not combat() then self.askUse:Hide() end
+end
+function inv:endCarry()
+    if self.look then self.look:Hide(); self.ghost:Hide() end
+    for _,z in pairs(self.zones or {}) do z:Hide() end
+end
+function inv:lift(d)
+    local o=d.owner.slotData
+    if not o or not o.occupied or self.carrying then return end
+    d.lifted=o
+    d.liftX,d.liftY=GetCursorPosition()
+    self:endAsk()
+    local t=self.look
+    t.name:SetText(o.name); t.name:SetTextColor(color(o.quality or 1))
+    local lines=C.tooltipLines and C.tooltipLines(function(tip) tip:SetBagItem(o.bag,o.slot) end)
+    t.body:SetText(lines and lines~="" and lines or self.describe(o))
+    local h=math.min(390,(t.name:GetStringHeight() or 16)+(t.body:GetStringHeight() or 14)+20)
+    t:SetHeight(h)
+    -- beside the item, on the side with room
+    local frame,b=self.frame,d.owner
+    local x=(b:GetLeft() or 0)-(frame:GetLeft() or 0)
+    local top=math.max(-(396-h),math.min(0,(b:GetTop() or 0)-(frame:GetTop() or 0)))
+    t:ClearAllPoints()
+    t:SetPoint("TOPLEFT",frame,"TOPLEFT",x+SLOT/2<245 and x+SLOT+8 or x-276,top)
+    t:Show()
+end
+function inv:zoneUnder()
+    for _,k in ipairs({"use","split","destroy"}) do
+        local z=self.zones[k]
+        if z.can and z:IsMouseOver() then return k end
+    end
+end
+function inv:carry(d)
+    local s=self.scroll:GetEffectiveScale()
+    local x,y=GetCursorPosition()
+    if not d.carried then
+        if math.abs(x-d.liftX)/s<=CARRY and math.abs(y-d.liftY)/s<=CARRY then return end
+        d.owner.suppressTap=true
+        if combat() or cursorBusy() or d.lifted.locked then self.look:Hide(); return end
+        d.carried=true
+        self.look:Hide()
+        self.ghost.icon:SetTexture(d.lifted.icon); self.ghost:Show()
+        local o,z=d.lifted,self.zones
+        local ctx,verb=self:context()
+        z.use.can=true
+        z.use.label:SetText(verb or self.isGear(o) and "Equip" or "Use")
+        z.split.can=o.count>1; z.split.label:SetText(z.split.can and "Split in half" or "")
+        z.destroy.can=true; z.destroy.label:SetText("Destroy")
+        for _,f in pairs(z) do f:SetShown(f.can) end
+    end
+    at(self.ghost,self.frame)
+    local over=self:zoneUnder()
+    for k,z in pairs(self.zones) do
+        local m=k==over and 1.35 or .75
+        z.bg:SetColorTexture(z.rgb[1]*m,z.rgb[2]*m,z.rgb[3]*m,k==over and .97 or .82)
+    end
+end
+local function shortened(o) return (o.name or "it")..(o.count>1 and " x"..o.count or "") end
+function inv:drop(d)
+    local o=d.lifted
+    local over=self:zoneUnder()
+    self:endCarry()
+    if combat() then return notice(self,"Leave combat to move items.") end
+    if cursorBusy() then return notice(self,"Finish the current cursor action first.") end
+    local live=readSlot(o.bag,o.slot)
+    if not same(o,live) or live.locked then return notice(self,"Slot changed or locked. Try again.") end
+    self.selected,self.message=live,""
+    if over=="use" then
+        if self:context() then
+            local use=C_Container.UseContainerItem or UseContainerItem
+            if not (use and pcall(use,o.bag,o.slot)) then return notice(self,"The game didn't take that.") end
+        else
+            local id=o.link and o.link:match("item:(%d+)")
+            local gear=self.isGear(o) and id
+            self.askUse:SetAttribute("type",gear and "macro" or "item")
+            self.askUse:SetAttribute("macrotext",gear and "/equip item:"..id or nil)
+            self.askUse:SetAttribute("item",not gear and o.bag.." "..o.slot or nil)
+            self.askUse.label:SetText("Tap to "..(gear and "equip " or "use ")..o.name)
+            self.asking=o; self.askUse:Show(); self.askNo:Show()
+        end
+    elseif over=="destroy" then
+        self.askDestroy.label:SetText("Tap to destroy "..shortened(o).."\nIt can't be undone")
+        self.asking=o; self.askDestroy:Show(); self.askNo:Show()
+    elseif over=="split" then
+        self:splitHalf(o)
+    elseif self.scroll:IsMouseOver() then
+        for _,r in ipairs(self.slots) do
+            local to=r.button.slotData
+            if r.button:IsShown() and to and to.key~=o.key and r.button:IsMouseOver() then self:moveTo(o,to) break end
+        end
+    end
+    C.refresh()
+end
+function inv:moveTo(o,to)
+    -- (sorted by kind, places mean nothing: only stacks are joined)
+    if self.sort~=4 and to.occupied and to.id~=o.id then self.message="Sort by Bag to swap places."; return end
+    if to.locked or not same(to,readSlot(to.bag,to.slot)) then self.message="Destination changed or locked."; return end
+    pcall(C_Container.PickupContainerItem,o.bag,o.slot)
+    if cursorItem() then pcall(C_Container.PickupContainerItem,to.bag,to.slot) end
+    self.selected=nil
+    -- (what didn't fit, or was swapped out, goes back where it came from)
+    if cursorItem() and ClearCursor then pcall(ClearCursor) end
+end
+function inv:splitHalf(o)
+    local api=C_Container
+    for bag=0,(NUM_BAG_SLOTS or 4) do
+        -- (quivers and the like take only their own kind)
+        local ok,_,family
+        if api.GetContainerNumFreeSlots then ok,_,family=pcall(api.GetContainerNumFreeSlots,bag) end
+        if not ok or (C.number(family) or 0)==0 then
+            for slot=1,(C.number(api.GetContainerNumSlots(bag)) or 0) do
+                if not api.GetContainerItemInfo(bag,slot) then
+                    pcall(api.SplitContainerItem,o.bag,o.slot,math.floor(o.count/2))
+                    if cursorItem() then pcall(api.PickupContainerItem,bag,slot) end
+                    if cursorItem() and ClearCursor then pcall(ClearCursor) end
+                    self.message="Stack split."
+                    return
+                end
+            end
+        end
+    end
+    self.message="No free slot to split into."
+end
+function inv:destroy()
+    local o=self.asking
+    self:endAsk()
+    if not o or combat() or cursorBusy() then return notice(self,"Not now: finish what you're doing first.") end
+    local live=readSlot(o.bag,o.slot)
+    if not same(o,live) or live.locked then return notice(self,"Slot changed or locked. Try again.") end
+    pcall(C_Container.PickupContainerItem,o.bag,o.slot)
+    -- (only ever the item asked about)
+    local kind,id
+    if GetCursorInfo then kind,id=GetCursorInfo() end
+    if kind=="item" and id==o.id and DeleteCursorItem then pcall(DeleteCursorItem) end
+    local left=cursorItem()
+    if left and ClearCursor then pcall(ClearCursor) end
+    if not left then self.selected=nil end
+    notice(self,left and "The game didn't allow that." or "Destroyed "..shortened(o)..".")
+end
 function inv:startDrag(owner,button)
     if button~="LeftButton" or not GetCursorPosition then return end
     local x,y=GetCursorPosition()
     self.velocity=0
-    self.drag={owner=owner,x=x,y=y,lastY=y,offset=self.offset,slot=owner.slotData and owner.slotData.key,moved=false,velocity=0}
+    self.drag={owner=owner,x=x,y=y,lastY=y,offset=self.offset,slot=owner.slotData and owner.slotData.key,moved=false,velocity=0,held=0}
     owner.suppressTap=false
     owner.downSlot=self.drag.slot
     self.scroll:SetScript("OnUpdate",function(_,dt)
-        if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then self:endDrag(); return end
+        if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then self:endDrag(true); return end
         self:updateDrag(dt)
     end)
 end
@@ -261,8 +460,13 @@ function inv:updateDrag(dt)
     local x,y=GetCursorPosition()
     local scale=self.scroll:GetEffectiveScale()
     if scale<=0 then return end
+    if d.lifted then return self:carry(d) end
     local dy=(y-d.y)/scale
     if math.abs(dy)>7 or math.abs(x-d.x)/scale>7 then d.moved=true end
+    if not d.moved then
+        d.held=d.held+(dt or 0)
+        if d.held>=HOLD then self:lift(d); d.held=-1e9 end
+    end
     if d.moved then
         d.owner.suppressTap=true
         self:setOffset(d.offset+dy*SWIPE_GAIN)
@@ -276,11 +480,19 @@ end
 function inv:stopScroll()
     self.drag=nil; self.velocity=0
     self.scroll:SetScript("OnUpdate",nil)
+    self:endCarry()
 end
-function inv:endDrag()
+-- lost: the lift was only noticed afterwards, so nothing is done with the
+-- item (the game wants a real touch behind it)
+function inv:endDrag(lost)
     local d=self.drag
     if not d then return end
     self:updateDrag()
+    if d.lifted then
+        self:stopScroll()
+        if d.carried and not lost then self:drop(d) end
+        return
+    end
     self.drag=nil
     self.velocity=d.moved and d.velocity or 0
     if math.abs(self.velocity)<60 then self:stopScroll(); return end
@@ -358,6 +570,9 @@ local function sellPrice(o)
     return (ok and C.number(price) or 0)*(o.count or 1)
 end
 inv.sellPrice=sellPrice
+function inv.isGear(o)
+    return o.equip and o.equip:match("^INVTYPE") and o.equip~="INVTYPE_NON_EQUIP_IGNORE" and o.equip~="INVTYPE_NON_EQUIP" and true or false
+end
 local function pill(parent,x,w)
     local f=CreateFrame("Frame",nil,parent)
     f:SetPoint("TOPLEFT",x,0); f:SetSize(w,28)
@@ -378,7 +593,10 @@ function inv:build(frame)
     self.searchHint=C.label(frame,14,{.5,.57,.62})
     self.searchHint:SetPoint("TOPLEFT",236,-7)
     self.searchHint:SetText("Search items")
-    self.search:SetScript("OnEditFocusGained",function() self.searchHint:Hide() end)
+    self.search:SetScript("OnEditFocusGained",function(f)
+        self.searchHint:Hide()
+        C.showKeyboard(f,{label=function() return "Search:" end})
+    end)
     self.search:SetScript("OnEditFocusLost",function() self.searchHint:SetShown(self.query=="") end)
     self.search:SetScript("OnTextChanged",function(f)
         self.query=C.text(f:GetText()):lower(); self.offset=0; if self.scroll then self:stopScroll() end
@@ -486,6 +704,7 @@ function inv:build(frame)
         self.amount=math.min(math.max(1,(self.selected and self.selected.count or 1)-1),self.amount+1); C.refresh()
     end)
     self.junk,self.junkLabel=control(detail,"Sell all junk",158,26,7,-298,function() self:sellJunk() end)
+    self:buildCarry(frame)
 end
 -- One item against another (what you wear): item levels, Polestar's score
 -- for your spec where it gives one, and the stat differences (the game's
@@ -558,6 +777,7 @@ local function getTooltip(o)
     end
     return (o.kind or "").." "..(o.sub or "").."\nStack: "..o.count.."\nBag "..o.bag.." • Slot "..o.slot
 end
+inv.describe=getTooltip
 function inv:refresh()
     local items,byKey,total,used={}, {},0,0
     local totals={0,0,0,0,0,0,0,0}
@@ -613,6 +833,7 @@ function inv:refresh()
         t.count:SetText(totals[i])
         t.bg:SetColorTexture(active and .15 or .085,active and .25 or .11,active and .29 or .13,1)
     end
+    if self.asking and not same(self.asking,byKey[self.asking.key]) then self:endAsk() end
     if self.selected then
         if same(self.selected,byKey[self.selected.key]) then self.selected=byKey[self.selected.key] else self.selected=nil end
     end
@@ -731,7 +952,7 @@ function inv:updateAction(o)
     local ctx,verb=self:context()
     local item=o and o.occupied and not self.carrying and not o.locked
     if not verb and item then
-        if o.equip~="" and o.equip and o.equip:match("^INVTYPE") and o.equip~="INVTYPE_NON_EQUIP_IGNORE" and o.equip~="INVTYPE_NON_EQUIP" then verb="Equip"
+        if self.isGear(o) then verb="Equip"
         else verb="Use" end
     end
     -- Sell junk instead, at a vendor with nothing picked

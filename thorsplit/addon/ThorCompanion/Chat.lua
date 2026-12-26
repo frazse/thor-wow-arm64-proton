@@ -94,13 +94,14 @@ end
 local function closeEntry()
     if not (entry.f and entry.f:IsShown()) then return end
     entry.box:SetText(""); entry.box:ClearFocus(); entry.f:Hide()
+    C.hideKeyboard()
     note(nil)
 end
 local function sendEntry()
     local s=(entry.box:GetText() or ""):gsub("^%s+",""):gsub("%s+$","")
     if s=="" then closeEntry() return end
     if entry.kind=="WHISPER" and not entry.to then
-        entry.to=s; entry.box:SetText(""); entryLabel()
+        entry.to=s; entry.box:SetText(""); entryLabel(); C.keyboardLabel()
         return
     end
     if s:sub(1,1)=="/" then entry.hint:SetText("Commands only work in the game's own chat (Enter)") return end
@@ -152,6 +153,8 @@ function C.chatEntry(kind,to)
     end
     if f.EnableGamePadButton then pcall(f.EnableGamePadButton,f,not (InCombatLockdown and InCombatLockdown())) end
     f:Show(); entry.box:SetFocus()
+    C.showKeyboard(entry.box,{word="Send",done=sendEntry,close=closeEntry,capital=true,keep=true,
+        label=function() return C.text(entry.label:GetText()) end})
     note("Typing on the main screen: Enter sends, Esc or B closes.")
 end
 function C.chatGroup() C.chatEntry(IsInGroup and LE_PARTY_CATEGORY_INSTANCE and IsInGroup(LE_PARTY_CATEGORY_INSTANCE) and "INSTANCE_CHAT"

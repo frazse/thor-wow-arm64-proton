@@ -99,6 +99,7 @@ local function refresh()
     counter:SetText(total>1 and ((panel.index or 1).." / "..total) or "")
 end
 C.refresh=refresh
+C.dashboard=function() return root end
 local waitingPage -- asked for before the dashboard was built
 local function selectPage(id,automatic)
     if not modules[id] then return false end
@@ -116,6 +117,7 @@ local function selectPage(id,automatic)
     end
     if not automatic then combatReturn=nil end
     if id~=page and C.releaseWorldMap then C.releaseWorldMap() end
+    if id~=page then C.leaveKeyboard() end
     page=id
     if not automatic then db.page=id end
     -- Both bodies have fixed geometry; combat only switches ordinary panels.
@@ -656,6 +658,8 @@ SlashCmdList.THORCOMPANION=function(arg)
         C.smartLog()
     elseif cmd=="bagcheck" and C.bagCheck then
         C.bagCheck()
+    elseif cmd=="keyboard" then
+        C.keyboardCommand((arg or ""):lower():match("^%s*%S+%s+(%S+)"))
     elseif cmd=="window" then
         local mode=(arg or ""):lower():match("^%s*%S+%s+(%S+)")
         if mode=="on" then db.window=true elseif mode=="off" then db.window=false
