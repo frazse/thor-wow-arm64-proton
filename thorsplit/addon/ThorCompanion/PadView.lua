@@ -797,13 +797,15 @@ function view:update(force)
         else on=hold=="" and fl and fl.IsShown and fl:IsShown() end
         if sl.flash then sl.flash:SetShown(on and true or false) end
     end
-    -- range / power tints and the "on" glow, five times a second
+    -- range / power tints, the "on" glow and the cooldowns, five times a
+    -- second (a cooldown started while the layer is held shows at once)
     local now=GetTime()
     if not self.tintAt or now-self.tintAt>.2 then
         self.tintAt=now
         for _,sl in pairs(self.slots) do
             if sl.icon then tint(sl) end
-            if sl.act and sl.act.t=="spell" then setOn(sl,spellOn(sl.act.v)) end
+            if sl.act then cooldown(sl,sl.act)
+            elseif sl.gslot then C.slotCooldown(sl.cd,sl.gslot) end
             -- Smart attack's picture follows what it will do
             local a=sl.act
             if sl.icon and a and a.t=="macro" and (a.smart or a.name=="Smart attack") then

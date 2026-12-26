@@ -172,7 +172,9 @@ Forever Leveling BiS (FLB).
   cast (alpha.193, crosses fixed in combat while on); hold LB and tap a party row to dispel anything (both dispels in turn), RB and tap
   for the second alone (alpha.194, 196); the Nearby card (alpha.195);
   party members' pets beside their rows (alpha.197).
-- Cooldown swipes on the pads in combat (alpha.227).
+- Cooldown swipes on the pads (alpha.227, 228): on the old version Judgement's
+  showed only after RT was pressed again, so the pad view now reads cooldowns
+  itself five times a second. Why the 2 Hz refresh missed it is not known.
 - The touch keyboard and the bag gestures (alpha.226), above all destroying
   an item, selling by dropping it, and a tap to equip.
 - Settings > Main screen: each toggle hides the game's version. Frames that
