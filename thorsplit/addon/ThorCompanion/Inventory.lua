@@ -882,19 +882,22 @@ local function recipeDetails(o,lines)
     end
     return table.concat(info,"\n"),profession
 end
+function C.itemTooltipText(data)
+    local lines={}
+    for i,line in ipairs(data or {}) do
+        if i>1 and C.readable(line) and type(line)=="table" then
+            local left,right=C.text(line.leftText),C.text(line.rightText)
+            if left~="" then lines[#lines+1]=left..(right~="" and ("  "..right) or "") end
+        end
+    end
+    return table.concat(lines,"\n")
+end
 local function getTooltip(o)
     if not (o and o.occupied) then return "" end
     local data=bagTooltip(o)
     if o.class==9 then return recipeDetails(o,data) end
-    if data then
-        local lines={}
-        for i,line in ipairs(data) do
-            local s=C.text(line.leftText)
-            local r=C.text(line.rightText)
-            if i>1 and s~="" then lines[#lines+1]=s..(r~="" and ("  "..r) or "") end
-        end
-        if #lines>0 then return table.concat(lines,"\n") end
-    end
+    local contents=C.itemTooltipText(data)
+    if contents~="" then return contents end
     return (o.kind or "").." "..(o.sub or "").."\nStack: "..o.count.."\nBag "..o.bag.." • Slot "..o.slot
 end
 inv.describe=getTooltip

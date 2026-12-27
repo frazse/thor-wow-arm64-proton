@@ -223,43 +223,49 @@ end
 -- https://www.icy-veins.com/wow-forever/cooking-leveling-guide
 local LEVELING_ROUTES={
     Tailoring={
-        {1,43,"Bolt of Linen Cloth",54}, {43,45,"Brown Linen Vest",2},
-        {45,70,"Linen Belt",33}, {70,75,"Reinforced Linen Cape",7},
-        {75,81,"Bolt of Woolen Cloth",12}, {81,100,"Woolen Cape",27},
-        {100,110,"Bolt of Silk Cloth",10}, {110,125,"Double-stitched Woolen Shoulders",19},
-        {125,132,"Azure Silk Hood",7}, {132,139,"Lesser Wizard's Robe",8},
-        {139,140,"Formal White Shirt",1}, {140,149,"Bolt of Mageweave",11},
-        {149,160,"Earthen Vest",11}, {160,170,"Robe of Power",10},
-        {170,180,"Black Mageweave Vest",10}, {180,190,"Orange Mageweave Shirt",11},
-        {190,205,"Black Mageweave Gloves",17}, {205,214,"Bolt of Runecloth",11},
-        {214,234,"Runecloth Belt",21}, {234,250,"Runecloth Cloak",18},
-        {250,260,"Runecloth Boots",12}, {260,280,"Runecloth Cuffs",25},
-        {280,285,"Wisdom of the Timbermaw",8}, {285,292,"Venomspew Gloves",7},
-        {292,299,"Venomspew Cord",9}, {299,300,"Venomspew Footpads",4},
+        {1,43,"Bolt of Linen Cloth",54,2963}, {43,45,"Brown Linen Vest",2,2385},
+        {45,70,"Linen Belt",33,8776}, {70,75,"Reinforced Linen Cape",7,2397},
+        {75,81,"Bolt of Woolen Cloth",12,2964}, {81,100,"Woolen Cape",27,2402},
+        {100,110,"Bolt of Silk Cloth",10,3839}, {110,125,"Double-stitched Woolen Shoulders",19,3848},
+        {125,132,"Azure Silk Hood",7,8760}, {132,139,"Lesser Wizard's Robe",8,6690},
+        {139,140,"Formal White Shirt",1,3871}, {140,149,"Bolt of Mageweave",11,3865},
+        {149,160,"Earthen Vest",11,8764}, {160,170,"Robe of Power",10,8770},
+        {170,180,"Black Mageweave Vest",10,12048}, {180,190,"Orange Mageweave Shirt",11,12061},
+        {190,205,"Black Mageweave Gloves",17,12053}, {205,214,"Bolt of Runecloth",11,18401},
+        {214,234,"Runecloth Belt",21,18402}, {234,250,"Runecloth Cloak",18,18409},
+        {250,260,"Runecloth Boots",12,18423}, {260,280,"Runecloth Cuffs",25,1257487},
+        {280,285,"Wisdom of the Timbermaw",8,23662}, {285,292,"Venomspew Gloves",7,1297120},
+        {292,299,"Venomspew Cord",9,1297121}, {299,300,"Venomspew Footpads",4,1297122},
     },
     Cooking={
-        {1,50,"Roasted Boar Meat",52,"Charred Wolf Meat"},
-        {50,90,"Coyote Steak",40,"Boiled Clams"},
-        {90,130,"Dry Pork Ribs",42}, {130,175,"Curiously Tasty Omelet",46},
-        {175,225,"Roast Raptor",52},
-        {225,285,"Tender Wolf Steak",68,"Monster Omelet"}, {285,300,"Tender Wolf Steak",52,"Monster Omelet"},
+        {1,50,"Roasted Boar Meat",52,2681,"Charred Wolf Meat",2679},
+        {50,90,"Coyote Steak",40,2684,"Boiled Clams",5525},
+        {90,130,"Dry Pork Ribs",42,2687}, {130,175,"Curiously Tasty Omelet",46,3665},
+        {175,225,"Roast Raptor",52,12210},
+        {225,285,"Tender Wolf Steak",68,18045,"Monster Omelet",12218},
+        {285,300,"Tender Wolf Steak",52,18045,"Monster Omelet",12218},
     },
 }
 local function routeRecipes(data)
     local route=data and LEVELING_ROUTES[data.name]
     if not route then return end
-    local byName,list={},{}
-    for _,r in ipairs(data.recipes) do byName[r.name]=r end
+    local byName,byID,byOutput,list={},{},{},{}
+    for _,r in ipairs(data.recipes) do
+        byName[r.name],byID[r.id]=r,r
+        if r.out then byOutput[r.out]=r end
+    end
+    local isCooking=data.name=="Cooking"
     local current=1
     for i,step in ipairs(route) do
-        local first,last,name,crafts,alternate=unpack(step)
-        local recipe=byName[name]
-        local alt=alternate and byName[alternate]
+        local first,last,name,crafts,reference,alternate,alternateOutput=unpack(step)
+        local recipe=(isCooking and byOutput[reference] or not isCooking and byID[reference]) or byName[name]
+        local alt=alternate and (byOutput[alternateOutput] or byName[alternate])
         if alt and (not recipe or (makeable(alt) or 0)>(makeable(recipe) or 0)) then recipe=alt end
         local row={}
         if recipe then for k,v in pairs(recipe) do row[k]=v end end
         row.id="leveling:"..i
         row.recipe=recipe
+        if isCooking then row.out=row.out or reference else row.previewSpell=reference end
         row.name=recipe and recipe.name or name
         row.cat=recipe and recipe.cat or "Unlearned"
         row.diff=recipe and recipe.diff or 3
@@ -269,6 +275,55 @@ local function routeRecipes(data)
         list[i]=row
     end
     return list,current
+end
+local function resultText(recipe)
+    local id=num(recipe.id) or recipe.previewSpell
+    local tooltip=C_TooltipInfo
+    local output=recipe.out
+    if not output and id then
+        local schematic=call(T and T.GetRecipeSchematic,id,false)
+        if type(schematic)=="table" then output=num(schematic.outputItemID) end
+    end
+    local link=id and call(T and T.GetRecipeItemLink,id)
+    local result=id and call(tooltip and tooltip.GetRecipeResultItem,id)
+    if not (C.readable(result) and type(result)=="table") then result=nil end
+    if result then
+        local resultLink=txt(result.hyperlink)
+        if resultLink~="" then link=resultLink end
+    end
+    link=txt(link)
+    if not output then output=tonumber(link:match("item:(%d+)")) end
+    local item=link~="" and link or output
+    local description,compare="",""
+    if item then
+        if link=="" and output then
+            local _,itemLink=call((C_Item and C_Item.GetItemInfo) or GetItemInfo,output)
+            link=txt(itemLink)
+        end
+        if not result or not result.lines or #result.lines<2 then
+            result=call(tooltip and tooltip.GetHyperlink,link~="" and link or ("item:"..output))
+            if not result and output then result=call(tooltip and tooltip.GetItemByID,output) end
+        end
+        if C.readable(result) and type(result)=="table" and C.readable(result.lines) and type(result.lines)=="table" then
+            description=C.itemTooltipText(result.lines)
+        end
+        local _,_,_,equip=call((C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant,item)
+        local slot=txt(equip)
+        if slot~="" and slot~="INVTYPE_NON_EQUIP" and C.equippedFor and C.compareLines then
+            local equipped=C.equippedFor(slot)
+            if equipped then compare=C.compareLines(link~="" and link or ("item:"..output),equipped,5)
+            else compare="Nothing equipped in this slot." end
+        end
+        if description=="" and output and C_Item then call(C_Item.RequestLoadItemDataByID,output) end
+    end
+    if description=="" and id then
+        description=txt(call(T and T.GetRecipeDescription,id,{}))
+        if description=="" then description=txt(call(C_Spell and C_Spell.GetSpellDescription,id)) end
+    end
+    if description=="" and compare=="" then
+        return item and "Item details loading…" or "Item details unavailable."
+    end
+    return compare..(compare~="" and description~="" and "\n\n" or "")..description
 end
 local prof={sel=nil,offset=0,cat=nil,onlyMake=false,log={},open=nil}
 local function craftProgress(job,now)
@@ -416,8 +471,42 @@ function prof:build(frame)
     self.dIcon:SetTexCoord(.08,.92,.08,.92)
     self.dName=C.label(d,13,{.92,.95,.98}); self.dName:SetPoint("TOPLEFT",48,-6); self.dName:SetWidth(176); self.dName:SetJustifyH("LEFT")
     if self.dName.SetMaxLines then self.dName:SetMaxLines(2) end
-    self.dInfo=C.label(d,11,{.75,.8,.84}); self.dInfo:SetPoint("TOPLEFT",6,-48); self.dInfo:SetWidth(218); self.dInfo:SetJustifyH("LEFT")
-    if self.dInfo.SetWordWrap then self.dInfo:SetWordWrap(true) end
+    self.resultTab,self.resultBg=C.button(d,"Item",106,22,function()
+        self.detailMode="item"; C.refresh()
+    end)
+    self.resultTab:SetPoint("TOPLEFT",6,-44)
+    self.materialTab,self.materialBg=C.button(d,"Materials",106,22,function()
+        self.detailMode="materials"; C.refresh()
+    end)
+    self.materialTab:SetPoint("TOPLEFT",118,-44)
+    local scroll=CreateFrame("ScrollFrame",nil,d)
+    scroll:SetPoint("TOPLEFT",6,-71)
+    scroll:SetSize(218,65)
+    scroll:EnableMouse(true)
+    scroll:EnableMouseWheel(true)
+    local body=CreateFrame("Frame",nil,scroll)
+    body:SetSize(216,1)
+    scroll:SetScrollChild(body)
+    self.dInfo=C.label(body,11,{.75,.8,.84})
+    self.dInfo:SetPoint("TOPLEFT"); self.dInfo:SetWidth(216)
+    self.dInfo:SetWordWrap(true)
+    self.detailScroll,self.detailBody=scroll,body
+    local function move(y)
+        scroll:SetVerticalScroll(math.max(0,math.min(y,body:GetHeight()-scroll:GetHeight())))
+    end
+    scroll:SetScript("OnMouseWheel",function(_,delta) move(scroll:GetVerticalScroll()-delta*34) end)
+    scroll:SetScript("OnMouseDown",function(f,button)
+        if button~="LeftButton" then return end
+        local _,y=GetCursorPosition()
+        local start=f:GetVerticalScroll()
+        f:SetScript("OnUpdate",function()
+            local _,now=GetCursorPosition()
+            move(start+(now-y)/f:GetEffectiveScale())
+        end)
+    end)
+    local function stop(f) f:SetScript("OnUpdate",nil) end
+    scroll:SetScript("OnMouseUp",stop)
+    scroll:SetScript("OnHide",stop)
     self.quantity=5
     self.qtyMinus=C.button(d,"−",34,25,function() self.quantity=math.max(1,self.quantity-1); C.refresh() end)
     self.qtyMinus:SetPoint("BOTTOMLEFT",6,74)
@@ -668,7 +757,24 @@ function prof:refresh()
         elseif self.guide then lines[1]="No learned recipes currently grant skill points."
         else lines[1]="No recipes to display." end
     end
-    self.dInfo:SetText(table.concat(lines,"\n"))
+    local result=r and self.detailMode~="materials"
+    self.resultTab:SetShown(r~=nil)
+    self.materialTab:SetShown(r~=nil)
+    self.resultBg:SetColorTexture(result and .13 or .105,result and .27 or .13,result and .35 or .16,1)
+    self.materialBg:SetColorTexture(result and .105 or .13,result and .13 or .27,result and .16 or .35,1)
+    local details=result and resultText(r.recipe or r) or table.concat(lines,"\n")
+    if result and r.recipe and details=="Item details unavailable." then details=resultText(r) end
+    self.dInfo:SetText(details)
+    self.detailBody:SetHeight(math.max(1,self.dInfo:GetStringHeight()))
+    if self.detailScroll.UpdateScrollChildRect then self.detailScroll:UpdateScrollChildRect() end
+    local key=r and (tostring(r.id)..":"..tostring(self.detailMode)) or ""
+    if self.detailKey~=key then
+        self.detailKey=key
+        self.detailScroll:SetVerticalScroll(0)
+    else
+        local max=math.max(0,self.detailBody:GetHeight()-self.detailScroll:GetHeight())
+        self.detailScroll:SetVerticalScroll(math.min(max,self.detailScroll:GetVerticalScroll()))
+    end
     for _,b in ipairs(self.track or {}) do
         local known=(IsPlayerSpell and IsPlayerSpell(b.id)) or (IsSpellKnown and IsSpellKnown(b.id))
             or (C_SpellBook and call(C_SpellBook.IsSpellKnown,b.id))
