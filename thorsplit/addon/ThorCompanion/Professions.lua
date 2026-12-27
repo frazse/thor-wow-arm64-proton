@@ -97,6 +97,45 @@ local function skillThresholds(recipe)
     if low and high and high>=low then return low,high end
 end
 
+local function readRecipe(id,cats)
+    local r=call(T.GetRecipeInfo,id)
+    if type(r)~="table" or r.learned~=true then return end
+    local cat=r.categoryID and cats[r.categoryID]
+    if r.categoryID and cat==nil then
+        local ci=call(T.GetCategoryInfo,r.categoryID)
+        cat=type(ci)=="table" and txt(ci.name) or "Other"
+        cats[r.categoryID]=cat
+    end
+    local reag={}
+    local sch=call(T.GetRecipeSchematic,id,false)
+    local basic=Enum and Enum.CraftingReagentType and Enum.CraftingReagentType.Basic or 1
+    if type(sch)=="table" and type(sch.reagentSlotSchematics)=="table" then
+        for _,slot in ipairs(sch.reagentSlotSchematics) do
+            local first=type(slot.reagents)=="table" and slot.reagents[1]
+            -- (required reagents only: reagentType 1 where it's given)
+            if first and first.itemID and slot.required~=false and (slot.reagentType==nil or slot.reagentType==basic) then
+                reag[#reag+1]={item=first.itemID,need=num(slot.quantityRequired) or 1}
+            end
+        end
+    end
+    local diff=num(r.relativeDifficulty)
+    local difficulty=Enum and Enum.TradeskillRelativeDifficulty
+    if difficulty then
+        diff=diff==difficulty.Optimal and 0 or diff==difficulty.Medium and 1 or diff==difficulty.Easy and 2 or 3
+    elseif not diff and type(r.difficulty)=="string" then diff=DIFFNAME[r.difficulty:lower()] end
+    local special=type(sch)=="table" and sch.recipeType
+    local types=Enum and Enum.TradeskillRecipeType
+    local needsTarget=types and special~=nil and (special==types.Enchant or special==types.Salvage) or false
+    local yellow,grey=skillThresholds(r)
+    return {id=id,yellow=yellow,grey=grey,name=txt(r.name),icon=r.icon,cat=cat or "Other",diff=r.canSkillUp==false and 3 or diff or 3,
+        avail=num(call(T.GetCraftableCount,id)) or num(r.numAvailable),reagents=reag,needsTarget=needsTarget,
+        out=type(sch)=="table" and sch.outputItemID or nil}
+end
+
+local function sortRecipes(list)
+    table.sort(list,function(a,b) if a.cat~=b.cat then return a.cat<b.cat end return a.name<b.name end)
+end
+
 local function readOpen()
     local ids=T and (T.GetAllRecipeIDs or T.GetFilteredRecipeIDs)
     if not ids then return nil end
@@ -119,41 +158,10 @@ local function readOpen()
     local recipeIDs=call(ids)
     if type(recipeIDs)~="table" then return nil end
     for _,id in ipairs(recipeIDs) do
-        local r=call(T.GetRecipeInfo,id)
-        if type(r)=="table" and r.learned==true then
-            local cat=r.categoryID and cats[r.categoryID]
-            if r.categoryID and cat==nil then
-                local ci=call(T.GetCategoryInfo,r.categoryID)
-                cat=type(ci)=="table" and txt(ci.name) or "Other"
-                cats[r.categoryID]=cat
-            end
-            local reag={}
-            local sch=call(T.GetRecipeSchematic,id,false)
-            local basic=Enum and Enum.CraftingReagentType and Enum.CraftingReagentType.Basic or 1
-            if type(sch)=="table" and type(sch.reagentSlotSchematics)=="table" then
-                for _,slot in ipairs(sch.reagentSlotSchematics) do
-                    local first=type(slot.reagents)=="table" and slot.reagents[1]
-                    -- (required reagents only: reagentType 1 where it's given)
-                    if first and first.itemID and slot.required~=false and (slot.reagentType==nil or slot.reagentType==basic) then
-                        reag[#reag+1]={item=first.itemID,need=num(slot.quantityRequired) or 1}
-                    end
-                end
-            end
-            local diff=num(r.relativeDifficulty)
-            local difficulty=Enum and Enum.TradeskillRelativeDifficulty
-            if difficulty then
-                diff=diff==difficulty.Optimal and 0 or diff==difficulty.Medium and 1 or diff==difficulty.Easy and 2 or 3
-            elseif not diff and type(r.difficulty)=="string" then diff=DIFFNAME[r.difficulty:lower()] end
-            local special=type(sch)=="table" and sch.recipeType
-            local types=Enum and Enum.TradeskillRecipeType
-            local needsTarget=types and special~=nil and (special==types.Enchant or special==types.Salvage) or false
-            local yellow,grey=skillThresholds(r)
-            list[#list+1]={id=id,yellow=yellow,grey=grey,name=txt(r.name),icon=r.icon,cat=cat or "Other",diff=r.canSkillUp==false and 3 or diff or 3,
-                avail=num(call(T.GetCraftableCount,id)) or num(r.numAvailable),reagents=reag,needsTarget=needsTarget,
-                out=type(sch)=="table" and sch.outputItemID or nil}
-        end
+        local recipe=readRecipe(id,cats)
+        if recipe then list[#list+1]=recipe end
     end
-    table.sort(list,function(a,b) if a.cat~=b.cat then return a.cat<b.cat end return a.name<b.name end)
+    sortRecipes(list)
     local info=type(child)=="table" and (num(child.maxSkillLevel) or 0)>0 and child or base
     local out={name=pname,skill=type(info)=="table" and num(info.skillLevel) or nil,
         max=type(info)=="table" and num(info.maxSkillLevel) or nil,recipes=list,live=true}
@@ -163,6 +171,30 @@ local function readOpen()
         yellow=r.yellow,grey=r.grey} end
     cacheDb()[pname]={recipes=keep,skill=out.skill,max=out.max,at=time()}
     return out
+end
+-- Learned recipes can arrive while the trainer owns the screen and the
+-- profession window is closed. Update the cache from confirmed game data.
+local function cacheLearnedRecipe(id)
+    if not (T and id and C.db) then return end
+    local recipe=readRecipe(id,{})
+    if not recipe then return end
+    local line,_,parent=call(T.GetTradeSkillLineForRecipe,id)
+    local info=call(T.GetProfessionInfoBySkillLineID,parent or line)
+    local name=type(info)=="table" and txt(info.parentProfessionName or info.professionName)
+    for _,p in ipairs(professions()) do
+        if p.name==name or (p.line and (p.line==parent or p.line==line)) then
+            local db=cacheDb()
+            local cache=db[p.name] or {recipes={}}
+            db[p.name]=cache
+            recipe.avail=nil
+            for i,old in ipairs(cache.recipes) do
+                if old.id==id then table.remove(cache.recipes,i); break end
+            end
+            cache.recipes[#cache.recipes+1]=recipe
+            sortRecipes(cache.recipes)
+            return true
+        end
+    end
 end
 -- how many you can make from your bags
 local function makeable(r)
@@ -987,16 +1019,25 @@ local ev=CreateFrame("Frame")
 ev:RegisterEvent("ADDON_LOADED")
 ev:RegisterEvent("PLAYER_LOGIN")
 hookProfessionBook()
-for _,e in ipairs({"TRADE_SKILL_SHOW","TRADE_SKILL_CLOSE","TRADE_SKILL_LIST_UPDATE","TRADE_SKILL_DATA_SOURCE_CHANGED","TRADE_SKILL_NAME_UPDATE","BAG_UPDATE_DELAYED","SKILL_LINES_CHANGED","PLAYER_REGEN_ENABLED","GET_ITEM_INFO_RECEIVED"}) do pcall(ev.RegisterEvent,ev,e) end
+for _,e in ipairs({"NEW_RECIPE_LEARNED","TRADE_SKILL_SHOW","TRADE_SKILL_CLOSE","TRADE_SKILL_LIST_UPDATE","TRADE_SKILL_DATA_SOURCE_CHANGED","TRADE_SKILL_NAME_UPDATE","BAG_UPDATE_DELAYED","SKILL_LINES_CHANGED","PLAYER_REGEN_ENABLED","GET_ITEM_INFO_RECEIVED"}) do pcall(ev.RegisterEvent,ev,e) end
 for _,e in ipairs({"UNIT_SPELLCAST_START","UNIT_SPELLCAST_STOP","UNIT_SPELLCAST_SUCCEEDED","UNIT_SPELLCAST_INTERRUPTED","UNIT_SPELLCAST_FAILED"}) do
     pcall(ev.RegisterUnitEvent,ev,e,"player")
 end
-ev:SetScript("OnEvent",function(_,event,_,castGUID,spellID)
+ev:SetScript("OnEvent",function(_,event,arg,castGUID,spellID)
     if event:match("^UNIT_SPELLCAST_") then prof:craftEvent(event,castGUID,num(spellID)) end
     if event=="ADDON_LOADED" or event=="PLAYER_LOGIN" then
         hookProfessionBook()
     elseif event=="PLAYER_REGEN_ENABLED" and returnPending then
         returnFromProfession()
+    elseif event=="NEW_RECIPE_LEARNED" then
+        local id=num(arg)
+        if not id then return end
+        local function update()
+            local cached=cacheLearnedRecipe(id)
+            if C.currentPage and C.currentPage()=="professions" and C.refresh then C.refresh() end
+            return cached
+        end
+        if not update() then C_Timer.After(.5,update) end
     elseif event=="TRADE_SKILL_SHOW" then
         prof.open=true
         prof.native=false
