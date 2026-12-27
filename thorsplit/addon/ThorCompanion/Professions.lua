@@ -276,36 +276,72 @@ local function remainingCrafts(first,last,planned,skill,recipe)
     return math.max(points,math.ceil(planned*points/(last-first)))
 end
 
+-- XE Economy exposes its route data through the installed XE addon namespace.
+local function xeSteps(data)
+    local xe=_G.XEQoL
+    local routes=xe and xe.ProfData and xe.ProfData.routes
+    if not routes then return end
+    local route=routes[data.line]
+    if not route then
+        for _,entry in pairs(routes) do
+            if entry.name==data.name then route=entry; break end
+        end
+    end
+    return route and route.steps
+end
+
 local function routeRecipes(data)
-    local route=data and LEVELING_ROUTES[data.name]
-    if not route then return end
+    if not data then return end
+    local xe=xeSteps(data)
+    local route=xe or LEVELING_ROUTES[data.name]
+    if not route or #route==0 then return end
     local byName,byID,byOutput,list={},{},{},{}
     for _,r in ipairs(data.recipes) do
         byName[r.name],byID[r.id]=r,r
         if r.out then byOutput[r.out]=r end
     end
-    local isCooking=data.name=="Cooking"
-    local current=1
+    local current
     for i,step in ipairs(route) do
-        local first,last,name,crafts,reference,alternate,alternateOutput=unpack(step)
-        local recipe=(isCooking and byOutput[reference] or not isCooking and byID[reference]) or byName[name]
-        local alt=alternate and (byOutput[alternateOutput] or byName[alternate])
+        local first,last,name,crafts,spell,output,alt
+        if xe then
+            first,last,name,crafts=step.from,step.to,step.n,step.crafts
+            spell,output=step.spell,step.item
+        else
+            local reference,alternate,alternateOutput
+            first,last,name,crafts,reference,alternate,alternateOutput=unpack(step)
+            if data.name=="Cooking" then output=reference else spell=reference end
+            alt=alternate and (byOutput[alternateOutput] or byName[alternate])
+        end
+        local recipe=byID[spell] or byOutput[output] or byName[name]
         if alt and (not recipe or (makeable(alt) or 0)>(makeable(recipe) or 0)) then recipe=alt end
         local row={}
         if recipe then for k,v in pairs(recipe) do row[k]=v end end
-        row.id="leveling:"..i
+        row.id=(xe and "xe:" or "leveling:")..i
         row.recipe=recipe
-        if isCooking then row.out=row.out or reference else row.previewSpell=reference end
+        row.out,row.previewSpell=row.out or output,spell
         row.name=recipe and recipe.name or name
         row.cat=recipe and recipe.cat or "Unlearned"
         row.diff=recipe and recipe.diff or 3
         row.first,row.last=first,last
-        row.crafts=remainingCrafts(first,last,crafts,data.skill,recipe)
+        if xe then
+            local colors=step.c
+            if not row.yellow and colors and colors[2] and colors[4] and colors[4]>=colors[2] then
+                row.yellow,row.grey=colors[2],colors[4]
+            end
+            if not row.reagents and step.r then
+                row.reagents={}
+                for j,g in ipairs(step.r) do row.reagents[j]={item=g[1],need=g[2]} end
+            end
+            local faction=UnitFactionGroup and UnitFactionGroup("player")
+            row.where=step.where or (faction=="Horde" and step.whereH or step.whereA)
+            row.note=step.note
+        end
+        row.crafts=remainingCrafts(first,last,crafts or last-first,data.skill,row)
         row.done=data.skill and data.skill>=last or false
-        if data.skill and data.skill>=first then current=i end
+        if not current and not row.done then current=i end
         list[i]=row
     end
-    return list,current
+    return list,current or #list,xe and true or false
 end
 local function resultText(recipe)
     local id=num(recipe.id) or recipe.previewSpell
@@ -703,9 +739,10 @@ function prof:refresh()
     local hint=data and rankHint(data) or ""
     local currentStep
     if self.guide then
-        local route,index=routeRecipes(data)
+        local route,index,xe=routeRecipes(data)
         if route then
             list,currentStep=route,index
+            if xe then hint="XE QoL guide"..(hint~="" and (" · "..hint) or "") end
             if not self.sel then self.sel=list[index].id; self.offset=math.max(0,index-2) end
         else
             list=data and data.skill and data.max and data.skill>=data.max and {} or rankRecipes(list)
@@ -725,7 +762,7 @@ function prof:refresh()
     self.makeBg:SetColorTexture(self.onlyMake and .13 or .105,self.onlyMake and .27 or .13,self.onlyMake and .35 or .16,1)
     local shown={}
     for _,r in ipairs(list) do
-        local n=makeable(r)
+        local n=makeable(r.recipe or (not r.first and r) or {})
         if (not self.cat or r.cat==self.cat) and (not self.onlyMake or (n or 0)>0) then shown[#shown+1]=r end
     end
     self.shown=shown
@@ -761,14 +798,17 @@ function prof:refresh()
         if r.first then
             lines[1]=("Skill %d–%d"):format(r.first,r.last)
             if r.crafts and not r.done then
-                local label=r==list[currentStep] and "crafts left" or "crafts"
+                local label=r==list[currentStep] and data.skill and data.skill>=r.first and "crafts left" or "crafts"
                 lines[1]=lines[1]..(" · about %d %s"):format(r.crafts,label)
             elseif not r.done then
                 lines[2]="Recipe turns grey before the end of this bracket."
             end
             if r.done then lines[2]="|cff8b98a3Bracket complete|r"
-            elseif r==list[currentStep] then lines[#lines+1]="|cff83dcf5Current bracket|r" end
-            if not r.recipe then lines[#lines+1]="Learn the recipe before crafting." end
+            elseif r==list[currentStep] and data.skill and data.skill>=r.first then lines[#lines+1]="|cff83dcf5Current bracket|r" end
+            if not r.recipe then
+                lines[#lines+1]=r.where or "Learn the recipe before crafting."
+            end
+            if r.note then lines[#lines+1]=r.note end
         elseif self.guide and r==list[1] then lines[1]="|cff83dcf5Recommended skill-up|r" end
         for _,g in ipairs(r.reagents or {}) do
             local have=count(g.item)
