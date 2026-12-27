@@ -294,6 +294,24 @@ function inv:buildCarry(frame)
     self.askUse:HookScript("OnClick",function() self:endAsk(); C.refresh() end)
     self.askNo=C.button(frame,"No",92,80,function() self:endAsk() end)
     self.askNo:SetPoint("TOPLEFT",484,-312); self.askNo:SetFrameLevel(frame:GetFrameLevel()+52); self.askNo:Hide()
+    local confirm=layer(480,80)
+    confirm:SetPoint("TOPLEFT",0,-312)
+    confirm:SetFrameLevel(frame:GetFrameLevel()+52)
+    C.fill(confirm,.44,.13,.11)
+    confirm.label=C.label(confirm,17)
+    confirm.label:SetPoint("CENTER")
+    confirm.label:SetWidth(452)
+    confirm.label:SetJustifyH("CENTER")
+    self.destroyConfirm=confirm
+    if confirm.EnableGamePadButton then
+        confirm:SetScript("OnGamePadButtonDown",function(_,key)
+            if key=="PAD1" then self.destroyPressed=true end
+            if key=="PAD2" then self:endAsk() end
+        end)
+        confirm:SetScript("OnGamePadButtonUp",function(_,key)
+            if key=="PAD1" and self.destroyPressed then self:confirmDestroy() end
+        end)
+    end
     -- (just before a fight, the last moment a secure button can be hidden)
     local ev=CreateFrame("Frame"); ev:RegisterEvent("PLAYER_REGEN_DISABLED")
     ev:SetScript("OnEvent",function() self:endCarry(); self:endAsk() end)
@@ -301,6 +319,12 @@ function inv:buildCarry(frame)
 end
 function inv:endAsk()
     self.asking=nil
+    self.pendingDestroy,self.destroyPressed=nil,nil
+    if self.destroyConfirm then
+        local confirm=self.destroyConfirm
+        if confirm.EnableGamePadButton then pcall(confirm.EnableGamePadButton,confirm,false) end
+        confirm:Hide()
+    end
     self.askNo:Hide()
     if not combat() then self.askUse:Hide() end
 end
@@ -349,7 +373,7 @@ function inv:carry(d)
         z.use.can=true
         z.use.label:SetText(verb or self.isGear(o) and "Equip" or "Use")
         z.split.can=o.count>1; z.split.label:SetText(z.split.can and "Split in half" or "")
-        z.destroy.can=true; z.destroy.label:SetText("Find in WoW bags")
+        z.destroy.can=true; z.destroy.label:SetText("Destroy")
         for _,f in pairs(z) do f:SetShown(f.can) end
     end
     at(self.ghost,self.frame)
@@ -365,9 +389,58 @@ function inv:askToDestroy(o)
     if not same(o,live) or live.locked then return notice(self,"Slot changed or locked. Try again.") end
     self:endAsk()
     self.selected=live
-    self.nativeDestroy=live
+    local confirm=self.destroyConfirm
+    if (live.quality or 0)>=3 or not (confirm.EnableGamePadButton and DeleteCursorItem) then
+        self.nativeDestroy=live
+    else
+        local ok=pcall(confirm.EnableGamePadButton,confirm,true)
+        if ok then
+            self.nativeDestroy=nil
+            self.pendingDestroy=live
+            confirm.label:SetText(("Destroy %s%s?\nA: Confirm   B: Cancel"):format(live.name,live.count>1 and (" ×"..live.count) or ""))
+            confirm:Show()
+            self.askNo:Show()
+        else
+            self.nativeDestroy=live
+        end
+    end
     C.refresh()
 end
+
+function inv:confirmDestroy()
+    local item=self.pendingDestroy
+    if not item or combat() or cursorBusy() then self:endAsk(); return end
+    local live=readSlot(item.bag,item.slot)
+    if not same(item,live) or live.locked or (live.quality or 0)>=3 then
+        self:endAsk()
+        return notice(self,"Item changed or locked. Try again.")
+    end
+    local pickup=C_Container.PickupContainerItem
+    local kind,id
+    if pickup and GetCursorInfo and pcall(pickup,item.bag,item.slot) then
+        kind,id=GetCursorInfo()
+    end
+    local attempted=kind=="item" and id==item.id
+    if attempted then pcall(DeleteCursorItem) end
+    self:endAsk()
+    if not attempted or cursorItem() then
+        if cursorItem() and ClearCursor then pcall(ClearCursor) end
+        return notice(self,"WoW kept the item.")
+    end
+    local check=CreateFrame("Frame")
+    local function finish(timeout)
+        local remains=same(item,readSlot(item.bag,item.slot))
+        if remains and not timeout then return end
+        check:UnregisterAllEvents()
+        if check.done then return end
+        check.done=true
+        notice(self,remains and "Item still in bag." or "Item destroyed.")
+    end
+    check:RegisterEvent("BAG_UPDATE_DELAYED")
+    check:SetScript("OnEvent",function() finish(false) end)
+    C_Timer.After(1,function() finish(true) end)
+end
+
 function inv:drop(d)
     local o=d.lifted
     local over=self:zoneUnder()
@@ -811,7 +884,7 @@ function inv:build(frame)
     end)
     self.junk,self.junkLabel=control(detail,"Sell all junk",158,16,7,-344,function() self:sellJunk() end)
     self.junkLabel:SetFont(STANDARD_TEXT_FONT,12,"")
-    self.destroyBtn=control(detail,"Find in WoW bags",158,26,7,-319,function() self:askToDestroy(self.selected) end)
+    self.destroyBtn=control(detail,"Destroy",158,26,7,-319,function() self:askToDestroy(self.selected) end)
     self:buildCarry(frame)
     self:buildBagSlots(frame)
 end
@@ -1026,7 +1099,8 @@ function inv:refresh()
         t.count:SetText(totals[i])
         t.bg:SetColorTexture(active and .15 or .085,active and .25 or .11,active and .29 or .13,1)
     end
-    if self.asking and not same(self.asking,byKey[self.asking.key]) then self:endAsk() end
+    local pending=self.asking or self.pendingDestroy
+    if pending and not same(pending,byKey[pending.key]) then self:endAsk() end
     if self.selected then
         if same(self.selected,byKey[self.selected.key]) then self.selected=byKey[self.selected.key] else self.selected=nil end
     end
