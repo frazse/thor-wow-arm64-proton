@@ -447,12 +447,9 @@ function inv:destroy()
         return notice(self,"The game didn't allow that.")
     end
     self.selected=nil
-    -- This runs only inside the player's confirmation click.
-    local ok=DeleteCursorItem and pcall(DeleteCursorItem)
-    if not ok then
-        self.carrying=true
-        return notice(self,"Click the game world to finish, or cancel the move.")
-    end
+    self.carrying=true
+    self.destroyOnCursor=shortened(o)
+    self.message=nil
     C.refresh()
 end
 function inv:startDrag(owner,button)
@@ -1000,7 +997,10 @@ function inv:refresh()
     if not (api and api.GetContainerNumSlots and api.GetContainerItemInfo) then
         self.slotsPill.text:SetText("Bags unavailable"); return
     end
-    if self.carrying and not cursorItem() then self.carrying=false end
+    if not cursorItem() then
+        self.carrying=false
+        self.destroyOnCursor=nil
+    end
     scanObjectives()
     local upgrades=C.gearUpgrades and C.gearUpgrades() or {}
     local junkValue=0
@@ -1106,7 +1106,7 @@ function inv:refresh()
     self:setOffset(self.offset)
     -- the selected item
     local o=self.selected
-    self.itemName:SetText(o and (o.name or "Empty slot") or "Select an item")
+    self.itemName:SetText(self.destroyOnCursor or (o and (o.name or "Empty slot") or "Select an item"))
     self.itemName:SetTextColor(color(o and o.quality or 1))
     -- gear: slot · armour / weapon type · item level
     local tagText=o and (detail(o)..(o.needed and " - Needed" or "")) or ""
@@ -1141,10 +1141,12 @@ function inv:refresh()
     local tr,tg,tb=unpack(tagColors[o and category(o) or 7])
     self.itemTag:SetTextColor(tr,tg,tb)
     local cmp=o and category(o)==2 and compare(o)
-    self.itemInfo:SetText(cmp or tooltip)
+    self.itemInfo:SetText(self.destroyOnCursor and
+        "On the top screen, click empty terrain to drop the item. Confirm the deletion in WoW, or tap Cancel move below to put the item back."
+        or cmp or tooltip)
     self.detailBody:SetHeight(math.max(1,self.itemInfo:GetStringHeight()))
     if self.detailScroll.UpdateScrollChildRect then self.detailScroll:UpdateScrollChildRect() end
-    local detailKey=o and (o.key..":"..tostring(o.id)) or ""
+    local detailKey=self.destroyOnCursor or (o and (o.key..":"..tostring(o.id)) or "")
     if detailKey~=self.detailKey then
         self.detailKey=detailKey
         self.detailScroll:SetVerticalScroll(0)
