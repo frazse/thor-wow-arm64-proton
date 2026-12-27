@@ -494,7 +494,7 @@ function prof:build(frame)
         local b=CreateFrame("Button","ThorCompanionProfOpen"..i,frame,"SecureActionButtonTemplate")
         b:SetSize(188,34); b:SetPoint("TOPLEFT",((i-1)%3)*194,-math.floor((i-1)/3)*36)
         b:RegisterForClicks("AnyUp","AnyDown")
-        b.bg=C.fill(b,.105,.13,.16)
+        b.bg=C.chromeFill(b,"button")
         b.icon=b:CreateTexture(nil,"ARTWORK"); b.icon:SetSize(26,26); b.icon:SetPoint("LEFT",4,0)
         b.icon:SetTexCoord(.08,.92,.08,.92)
         b.name=C.label(b,12,{.92,.95,.98}); b.name:SetPoint("TOPLEFT",34,-4); b.name:SetWidth(149); b.name:SetJustifyH("LEFT")
@@ -543,7 +543,7 @@ function prof:build(frame)
         b:SetSize(44,26); b:SetPoint("TOPLEFT",346+(i-1)*48,-76)
         b:RegisterForClicks("AnyUp","AnyDown")
         b:SetAttribute("type","spell"); b:SetAttribute("spell",id)
-        b.bg=C.fill(b,.105,.13,.16)
+        b.bg=C.chromeFill(b,"button")
         b.icon=b:CreateTexture(nil,"ARTWORK"); b.icon:SetSize(22,22); b.icon:SetPoint("CENTER")
         b.icon:SetTexCoord(.08,.92,.08,.92)
         b.icon:SetTexture((C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(id)) or "Interface/Icons/INV_Misc_QuestionMark")
@@ -558,7 +558,7 @@ function prof:build(frame)
         local r=CreateFrame("Button",nil,frame)
         r:SetSize(338,32); r:SetPoint("TOPLEFT",0,-106-(i-1)*34)
         r:RegisterForClicks("AnyUp")
-        r.bg=C.fill(r,.08,.11,.14)
+        r.bg=C.chromeFill(r,"row")
         r.icon=r:CreateTexture(nil,"ARTWORK"); r.icon:SetSize(26,26); r.icon:SetPoint("LEFT",3,0)
         r.icon:SetTexCoord(.08,.92,.08,.92)
         r.name=C.label(r,12,{.92,.95,.98}); r.name:SetPoint("LEFT",40,0); r.name:SetWidth(240); r.name:SetJustifyH("LEFT")
@@ -583,7 +583,7 @@ function prof:build(frame)
     -- the recipe
     local d=CreateFrame("Frame",nil,frame)
     d:SetPoint("TOPLEFT",346,-106); d:SetSize(230,238)
-    C.fill(d,.07,.1,.125)
+    C.chromeFill(d,"panel")
     self.dIcon=d:CreateTexture(nil,"ARTWORK"); self.dIcon:SetSize(36,36); self.dIcon:SetPoint("TOPLEFT",6,-6)
     self.dIcon:SetTexCoord(.08,.92,.08,.92)
     self.dName=C.label(d,13,{.92,.95,.98}); self.dName:SetPoint("TOPLEFT",48,-6); self.dName:SetWidth(176); self.dName:SetJustifyH("LEFT")
@@ -643,7 +643,7 @@ function prof:build(frame)
         local b,bg,l=C.button(d,a[1],106,30,function() self:act(a[2],a[1]) end)
         b:SetPoint("BOTTOMLEFT",6+col*112,40-row*34)
         l:SetFont(STANDARD_TEXT_FONT,12,"")
-        if i<=3 then bg:SetColorTexture(.16,.36,.2,1) end
+        if i<=3 then C.chrome(bg,"craft") end
         self.acts[i]={b=b,bg=bg,l=l}
     end
     self.stop,_,self.stopLabel=C.button(d,"Stop",218,30,function()
@@ -826,7 +826,7 @@ function prof:refresh()
             b.skill:SetText((p.skill or "?").."/"..(p.max or "?")..(GATHER[p.name] and "  · gathering" or ""))
             b.bar:SetWidth(math.max(1,102*((p.skill or 0)/math.max(1,p.max or 1))))
             local on=data and data.name==p.name
-            b.bg:SetColorTexture(on and .13 or .105,on and .27 or .13,on and .35 or .16,1)
+            C.chrome(b.bg,on and "active" or "button")
         end
     end
     local list=data and data.recipes or {}
@@ -843,7 +843,7 @@ function prof:refresh()
         end
     end
     self.list=list
-    self.guideBg:SetColorTexture(self.guide and .13 or .105,self.guide and .27 or .13,self.guide and .35 or .16,1)
+    C.chrome(self.guideBg,self.guide and "active" or "button")
     local native=_G.ProfessionsFrame or _G.TradeSkillFrame
     self.nativeBtn:SetShown(native and native:IsShown() and true or false)
     self.nativeLabel:SetText(self.native and "Companion" or "Game window")
@@ -853,7 +853,7 @@ function prof:refresh()
     self.cats=cats
     if self.cat and not seen[self.cat] then self.cat=nil end
     self.catLabel:SetText(self.cat or "All categories")
-    self.makeBg:SetColorTexture(self.onlyMake and .13 or .105,self.onlyMake and .27 or .13,self.onlyMake and .35 or .16,1)
+    C.chrome(self.makeBg,self.onlyMake and "active" or "button")
     local shown={}
     for _,r in ipairs(list) do
         local n=makeable(r.recipe or (not r.first and r) or {})
@@ -879,7 +879,7 @@ function prof:refresh()
             local n=makeable(r)
             row.n:SetText(r.first and (r.done and "Done" or r.crafts and "≈"..r.crafts or "—") or (n and n>0 and ("x"..n) or ""))
             local s=r.id==self.sel
-            row.bg:SetColorTexture(s and .12 or .08,s and .21 or .11,s and .27 or .14,1)
+            C.chrome(row.bg,s and "rowSelected" or "row")
             row:Show()
         else row:Hide() end
     end
@@ -928,8 +928,8 @@ function prof:refresh()
     local result=r and self.detailMode~="materials"
     self.resultTab:SetShown(r~=nil)
     self.materialTab:SetShown(r~=nil)
-    self.resultBg:SetColorTexture(result and .13 or .105,result and .27 or .13,result and .35 or .16,1)
-    self.materialBg:SetColorTexture(result and .105 or .13,result and .13 or .27,result and .16 or .35,1)
+    C.chrome(self.resultBg,result and "active" or "button")
+    C.chrome(self.materialBg,result and "button" or "active")
     local details=result and resultText(r.recipe or r) or table.concat(lines,"\n")
     if result and r.recipe and details=="Item details unavailable." then details=resultText(r) end
     self.dInfo:SetText(details)

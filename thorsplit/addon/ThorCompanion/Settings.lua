@@ -21,6 +21,8 @@ local function cardsDb()
 end
 -- each row: a label and its pills; get() the value, set(v) to change it
 local ROWS={
+    {label="Theme",choices={{"cool","Thor"},{"warm","Warcraft"}},
+        get=function() return C.db.theme or "cool" end,set=C.setTheme},
     {head="Cards on the pad panel"},
     {label="Left",choices=CARDS,get=function() return cardsDb().left or "none" end,set=function(v) cardsDb().left=v end},
     {label="Left in a group",choices=GROUPCARDS,get=function() return cardsDb().leftGroup or "same" end,set=function(v) cardsDb().leftGroup=v~="same" and v or nil end},
@@ -118,7 +120,7 @@ function settings:rowsIn(frame,list)
 end
 function settings:refresh()
     for k,bg in pairs(self.tabs) do
-        if k==self.view then bg:SetColorTexture(.13,.27,.35,1) else bg:SetColorTexture(.105,.13,.16,1) end
+        if k==self.view then C.chrome(bg,"active") else C.chrome(bg,"button") end
     end
     local binds=self.view=="binds"
     self.general:SetShown(self.view=="general"); self.screen:SetShown(self.view=="screen"); self.bindsFrame:SetShown(binds)
@@ -130,7 +132,7 @@ function settings:refresh()
         for _,p in ipairs(r.pills) do
             local on
             if r.toggles then on=r.get(p.key) else on=r.get()==p.key end
-            if on then p.bg:SetColorTexture(.13,.27,.35,1) else p.bg:SetColorTexture(.105,.13,.16,1) end
+            if on then C.chrome(p.bg,"active") else C.chrome(p.bg,"button") end
         end
     end
     self.status:SetText(self.msg or "Cards show only while they have something to show. The middle card sets the side cards aside. Raid fits only in the middle.")

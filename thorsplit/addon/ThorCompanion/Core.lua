@@ -63,16 +63,70 @@ function C.fill(parent,r,g,b,a)
     t:SetColorTexture(r,g,b,a or 1)
     return t
 end
+-- Dashboard chrome only. Item quality, craft difficulty and combat colors
+-- are owned by their respective panels.
+local chrome={
+    backdrop={{.035,.04,.05},{.075,.055,.04}},
+    panel={{.07,.1,.125},{.135,.098,.065}},
+    row={{.08,.11,.14},{.17,.12,.075}},
+    rowSelected={{.12,.21,.27},{.35,.235,.105}},
+    button={{.105,.13,.16},{.21,.145,.09}},
+    hover={{.19,.28,.34},{.34,.235,.12}},
+    active={{.13,.27,.35},{.39,.245,.09}},
+    craft={{.16,.36,.2},{.16,.36,.2}},
+    trim={{0,0,0,0},{.59,.41,.19,.85}},
+}
+local surfaces=setmetatable({},{__mode="k"})
+local function themeIndex()
+    return db and db.theme=="warm" and 2 or 1
+end
+local function paintChrome(texture,role)
+    local color=chrome[role][themeIndex()]
+    texture:SetColorTexture(color[1],color[2],color[3],color[4] or 1)
+end
+function C.chrome(texture,role)
+    surfaces[texture]=role
+    paintChrome(texture,role)
+end
+function C.chromeFill(parent,role)
+    local texture=parent:CreateTexture(nil,"BACKGROUND")
+    texture:SetAllPoints(parent)
+    C.chrome(texture,role)
+    return texture
+end
+local function styleTab(name,tab)
+    local active=name==page
+    if themeIndex()==2 then
+        C.chrome(tab[2],active and "active" or "button")
+        if active then tab[3]:SetTextColor(1,.82,.46)
+        else tab[3]:SetTextColor(.95,.88,.76) end
+    else
+        C.chrome(tab[2],"button")
+        tab[3]:SetTextColor(active and .49 or .89,active and .84 or .93,.96)
+    end
+end
+local function applyTheme()
+    for texture,role in pairs(surfaces) do paintChrome(texture,role) end
+    for name,tab in pairs(buttons or {}) do styleTab(name,tab) end
+    if heading then
+        if themeIndex()==2 then heading:SetTextColor(1,.82,.46)
+        else heading:SetTextColor(.49,.84,.96) end
+    end
+end
+function C.setTheme(theme)
+    db.theme=theme=="warm" and "warm" or nil
+    applyTheme()
+end
 local function button(parent,title,w,h,callback)
     local b=CreateFrame("Button",nil,parent)
     b:SetSize(w,h)
-    local bg=C.fill(b,.105,.13,.16)
+    local bg=C.chromeFill(b,"button")
     local label=C.label(b,18)
     label:SetPoint("CENTER")
     label:SetText(title)
     b:SetScript("OnClick",callback)
-    b:SetScript("OnEnter",function() bg:SetColorTexture(.19,.28,.34,1) end)
-    b:SetScript("OnLeave",function() bg:SetColorTexture(.105,.13,.16,1) end)
+    b:SetScript("OnEnter",function() paintChrome(bg,"hover") end)
+    b:SetScript("OnLeave",function() paintChrome(bg,surfaces[bg]) end)
     return b,bg,label
 end
 C.button=button
@@ -165,7 +219,7 @@ local function selectPage(id,automatic)
     nativeButton:SetShown(not isHome and nativeFrame~=nil)
     for name,p in pairs(modules) do
         setShown(p.frame,name==page)
-        if buttons[name] then buttons[name][3]:SetTextColor(name==page and .49 or .89,name==page and .84 or .93,.96) end
+        if buttons[name] then styleTab(name,buttons[name]) end
     end
     if id=="home" then
         if C.syncMinimapDock then C.syncMinimapDock(true) end
@@ -282,8 +336,19 @@ local function build()
     root:SetFrameStrata("MEDIUM")
     root:EnableMouse(true)
     root:Hide()
-    C.fill(root,.035,.04,.05)
+    C.chromeFill(root,"backdrop")
+    local trim=root:CreateTexture(nil,"ARTWORK")
+    trim:SetPoint("TOPLEFT",root,"TOPLEFT",0,0)
+    trim:SetPoint("TOPRIGHT",root,"TOPRIGHT",0,0)
+    trim:SetHeight(2)
+    C.chrome(trim,"trim")
+    local divider=root:CreateTexture(nil,"BACKGROUND",nil,2)
+    divider:SetPoint("TOPLEFT",root,"TOPLEFT",0,-52)
+    divider:SetPoint("TOPRIGHT",root,"TOPRIGHT",0,-52)
+    divider:SetHeight(1)
+    C.chrome(divider,"trim")
     heading=C.label(root,26,{.49,.84,.96})
+    applyTheme()
     heading:SetPoint("TOPLEFT",16,-10)
     heading:SetWidth(W-290)
     if heading.SetWordWrap then heading:SetWordWrap(true) end
@@ -531,7 +596,7 @@ local function hookTooltips()
 end
 -- The cards and screen settings every character shares (saved with the
 -- shared binds, Settings > Binds).
-local LOOK={"cards","hideGame","minimapMode","gameCastbar","fog","guideMap","homeMap","homeZoom","homeWorldZoom",
+local LOOK={"theme","cards","hideGame","minimapMode","gameCastbar","fog","guideMap","homeMap","homeZoom","homeWorldZoom",
     "worldMapFollow","worldMapMode","combatHome","tapCast","gameBags","window","windowPos","windowScale","mainCooldowns","mainProcs"}
 local function copied(v)
     if type(v)~="table" then return v end
@@ -549,6 +614,7 @@ function C.takeLook()
     local look=ThorCompanionAccountDB and ThorCompanionAccountDB.look
     if not look then return false end
     for _,k in ipairs(LOOK) do db[k]=copied(look[k]) end
+    applyTheme()
     return true
 end
 -- Shared binds saved before the look was part of them: added when that

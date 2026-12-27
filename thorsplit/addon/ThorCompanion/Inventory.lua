@@ -593,7 +593,7 @@ end
 local function pill(parent,x,w)
     local f=CreateFrame("Frame",nil,parent)
     f:SetPoint("TOPLEFT",x,0); f:SetSize(w,28)
-    f.bg=C.fill(f,.105,.13,.16)
+    f.bg=C.chromeFill(f,"button")
     f.text=C.label(f,14); f.text:SetPoint("LEFT",8,0); f.text:SetWidth(w-12); f.text:SetWordWrap(false)
     return f
 end
@@ -723,10 +723,10 @@ function inv:build(frame)
     eb:SetSize(158,26); eb:SetPoint("TOPLEFT",7,-260)
     eb:RegisterForClicks("AnyUp")
     eb:SetAttribute("useOnKeyDown",false)
-    local ebg=C.fill(eb,.105,.13,.16)
+    local ebg=C.chromeFill(eb,"button")
     local elab=C.label(eb,15); elab:SetPoint("CENTER"); elab:SetJustifyH("CENTER"); elab:SetText("Equip")
     eb:SetScript("OnEnter",function() ebg:SetColorTexture(.19,.28,.34,1) end)
-    eb:SetScript("OnLeave",function() ebg:SetColorTexture(.105,.13,.16,1) end)
+    eb:SetScript("OnLeave",function() C.chrome(ebg,"button") end)
     eb:HookScript("OnClick",function() C.refresh() end)
     eb:SetAttribute("type","macro")
     self.equipBtn=eb

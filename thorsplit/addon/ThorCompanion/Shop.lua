@@ -66,7 +66,7 @@ local function listPage(spec)
             local r=CreateFrame("Button",nil,frame)
             r:SetSize(cw,ROWH); r:SetPoint("TOPLEFT",col*(cw+6),-32-row*(ROWH+4))
             r:RegisterForClicks("AnyUp")
-            r.bg=C.fill(r,.08,.11,.14)
+            r.bg=C.chromeFill(r,"row")
             r.icon=r:CreateTexture(nil,"ARTWORK"); r.icon:SetSize(36,36); r.icon:SetPoint("LEFT",4,0)
             r.icon:SetTexCoord(.08,.92,.08,.92)
             r.name=C.label(r,12,{.92,.95,.98}); r.name:SetPoint("TOPLEFT",46,-5); r.name:SetWidth(cw-50); r.name:SetJustifyH("LEFT")
@@ -80,7 +80,7 @@ local function listPage(spec)
         end
         local d=CreateFrame("Frame",nil,frame)
         d:SetPoint("TOPLEFT",DETX,-32); d:SetSize(DETW,288)
-        C.fill(d,.07,.1,.125)
+        C.chromeFill(d,"panel")
         self.dIcon=d:CreateTexture(nil,"ARTWORK"); self.dIcon:SetSize(40,40); self.dIcon:SetPoint("TOPLEFT",8,-8)
         self.dIcon:SetTexCoord(.08,.92,.08,.92)
         self.dName=C.label(d,13,{.92,.95,.98}); self.dName:SetPoint("TOPLEFT",54,-8); self.dName:SetWidth(DETW-62); self.dName:SetJustifyH("LEFT")
@@ -136,12 +136,12 @@ local function listPage(spec)
                 local m=self.dynList[i]
                 if m then
                     d.l:SetText(m[2]); d.b:Show()
-                    if m[1]==self.mode then d.bg:SetColorTexture(.13,.27,.35,1) else d.bg:SetColorTexture(.105,.13,.16,1) end
+                    if m[1]==self.mode then C.chrome(d.bg,"active") else C.chrome(d.bg,"button") end
                 else d.b:Hide() end
             end
         end
         for m,bg in pairs(self.modeBtns) do
-            if m==self.mode then bg:SetColorTexture(.13,.27,.35,1) else bg:SetColorTexture(.105,.13,.16,1) end
+            if m==self.mode then C.chrome(bg,"active") else C.chrome(bg,"button") end
         end
         for _,a in ipairs(spec.top or {}) do if a.text and a.labelFS then a.labelFS:SetText(a.text()) end end
         local entries=spec.read(self.mode) or {}
@@ -159,7 +159,7 @@ local function listPage(spec)
                 r.sub:SetText(e.sub or "")
                 r.count:SetText((e.count or 0)>1 and e.count or "")
                 local s=e.key==self.sel
-                r.bg:SetColorTexture(s and .12 or .08,s and .21 or .11,s and .27 or .14,1)
+                C.chrome(r.bg,s and "rowSelected" or "row")
                 r:Show()
             else r:Hide() end
         end
