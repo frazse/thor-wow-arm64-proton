@@ -281,11 +281,12 @@ local shop=listPage({
 C.register("shop","Vendor",shop,true)
 
 ---------------------------------------------------------------------------
--- Class trainer
+-- Class and profession trainers
 ---------------------------------------------------------------------------
 local STATE={available=true,unavailable=true,used=true,header=true}
 local function trainerRead(mode)
     local out={}
+    local guide=C.professionGuideRecipes and C.professionGuideRecipes() or {}
     local level=UnitLevel("player") or 1
     for i=1,(num(call(GetNumTrainerServices)) or 0) do
         -- (older versions of the game: name, rank, state; newer: name, state)
@@ -296,11 +297,14 @@ local function trainerRead(mode)
             local req=num(call(GetTrainerServiceLevelReq,i)) or 0
             local icon=call(GetTrainerServiceIcon,i)
             local subName=txt(rank)
+            local brackets=guide[txt(name):lower()]
+            local marker=brackets and "|cff83dcf5Leveling guide|r" or nil
             local line=money(cost)..(req>level and ("  ·  |cffff5050level "..req.."|r") or (req>0 and ("  ·  level "..req) or ""))
             out[#out+1]={key="t"..i,index=i,name=txt(name)..(subName~="" and (" ("..subName..")") or ""),icon=icon,
-                sub=line,price=cost,dim=kind~="available",
+                sub=marker and (marker.."  ·  "..line) or line,price=cost,dim=kind~="available",
                 tip=function(t) t:SetTrainerService(i) end,
-                info=(kind=="available" and "You can learn this." or kind=="used" and "Already known." or "Not yet: "..(req>level and ("needs level "..req) or "needs an earlier rank or skill"))
+                info=(marker and (marker.."  ·  "..table.concat(brackets,", ").."\n") or "")
+                    ..(kind=="available" and "You can learn this." or kind=="used" and "Already known." or "Not yet: "..(req>level and ("needs level "..req) or "needs an earlier rank or skill"))
                     .."\n"..money(cost)}
         end
     end

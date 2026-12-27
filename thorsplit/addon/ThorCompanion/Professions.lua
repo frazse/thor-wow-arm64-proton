@@ -345,6 +345,22 @@ local function routeRecipes(data)
     end
     return list,current or #list,xe and true or false
 end
+-- The trainer uses the same route precedence as the Professions panel.
+function C.professionGuideRecipes()
+    local byName={}
+    for _,profession in ipairs(professions()) do
+        profession.recipes={}
+        local rows=routeRecipes(profession)
+        for _,row in ipairs(rows or {}) do
+            local key=row.name:lower()
+            local brackets=byName[key] or {}
+            brackets[#brackets+1]=("%s %d–%d"):format(profession.name,row.first,row.last)
+            byName[key]=brackets
+        end
+    end
+    return byName
+end
+
 local function resultText(recipe)
     local id=num(recipe.id) or recipe.previewSpell
     local tooltip=C_TooltipInfo
