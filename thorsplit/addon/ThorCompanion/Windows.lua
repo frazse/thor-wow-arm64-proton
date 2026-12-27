@@ -536,6 +536,417 @@ local talentGuides={
         {"Naturalist",5},
     }},
 }
+-- Alternate leveling routes: https://foreverguide.app/guides/leveling/
+local alternateTalentGuides={
+    DRUID={
+        {id="balance",title="Balance leveling",route={
+            {"Improved Wrath",5},
+            {"Improved Moonfire",2},
+            {"Nature's Majesty",2},
+            {"Nature's Reach",1},
+            {"Nature's Splendor",1},
+            {"Balance of Nature",4},
+            {"Insect Swarm",1},
+            {"Improved Starfire",5},
+            {"Nature's Grace",1},
+            {"Eclipse",3},
+            {"Moonfury",5},
+            {"Moonkin Form",1},
+            {"Vengeance",5},
+            {"Moonglow",3},
+            {"Balance of Nature",5},
+            {"Nature's Reach",2},
+            {"Nature's Focus",5},
+            {"Naturalist",5},
+        }},
+        {id="restoration",title="Restoration leveling",route={
+            {"Nature's Focus",5},
+            {"Naturalist",5},
+            {"Reflection",3},
+            {"Gift of Nature",2},
+            {"Swiftmend",1},
+            {"Improved Rejuvenation",3},
+            {"Gift of the Earthmother",1},
+            {"Nature's Swiftness",1},
+            {"Living Spirit",3},
+            {"Gift of Nature",3},
+            {"Improved Regrowth",5},
+            {"Wild Growth",1},
+            {"Gift of Nature",5},
+            {"Improved Wrath",5},
+            {"Improved Moonfire",2},
+            {"Nature's Majesty",2},
+            {"Nature's Reach",1},
+            {"Nature's Splendor",1},
+            {"Balance of Nature",4},
+            {"Insect Swarm",1},
+            {"Improved Starfire",2},
+        }},
+    },
+    HUNTER={
+        {id="marksmanship",title="Marksmanship leveling",route={
+            {"Careful Aim",5},
+            {"Lethal Attacks",5},
+            {"Improved Arcane Shot",3},
+            {"Rapid Killing",2},
+            {"Trueshot Aura",1},
+            {"Mortal Shots",5},
+            {"Barrage",3},
+            {"Scatter Shot",1},
+            {"Ranged Weapon Specialization",5},
+            {"Sniper Shot",1},
+            {"Efficiency",5},
+            {"Rapid Recuperation",2},
+            {"Endurance Training",5},
+            {"Focused Fire",2},
+            {"Pathfinding",2},
+            {"Improved Revive Pet",1},
+            {"Unleashed Fury",3},
+        }},
+        {id="survival",title="Survival leveling",route={
+            {"Improved Tracking",5},
+            {"Survivalist",5},
+            {"Surefooted",3},
+            {"Deterrence",1},
+            {"Savage Strikes",1},
+            {"Counterattack",1},
+            {"Savage Strikes",2},
+            {"Predator's Edge",3},
+            {"Expose Prey",2},
+            {"Strider Kick",1},
+            {"Resourcefulness",2},
+            {"Lightning Reflexes",5},
+            {"Lacerating Strikes",1},
+            {"Predator's Edge",5},
+            {"Careful Aim",5},
+            {"Lethal Attacks",5},
+            {"Efficiency",5},
+            {"Mortal Shots",3},
+        }},
+    },
+    MAGE={
+        {id="arcane",title="Arcane leveling",route={
+            {"Wand Specialization",2},
+            {"Improved Channeling",3},
+            {"Arcane Concentration",5},
+            {"Arcane Blast",1},
+            {"Arcane Impact",3},
+            {"Arcane Subtlety",1},
+            {"Missile Barrage",1},
+            {"Arcane Meditation",3},
+            {"Arcane Subtlety",2},
+            {"Presence of Mind",1},
+            {"Arcane Mind",5},
+            {"Arcane Instability",3},
+            {"Arcane Focus",1},
+            {"Arcane Power",1},
+            {"Arcane Focus",5},
+            {"Improved Frostbolt",5},
+            {"Frostbite",3},
+            {"Improved Frost Nova",2},
+            {"Piercing Ice",3},
+            {"Frost Channeling",3},
+        }},
+        {id="fire",title="Fire leveling",route={
+            {"Improved Fireball",5},
+            {"Ignite",5},
+            {"Pyroblast",1},
+            {"Burning Soul",3},
+            {"Impact",1},
+            {"Hot Streak",1},
+            {"Master of Elements",3},
+            {"Impact",2},
+            {"Critical Mass",3},
+            {"Blast Wave",1},
+            {"Impact",3},
+            {"Fire Power",5},
+            {"Combustion",1},
+            {"Improved Scorch",3},
+            {"Incineration",3},
+            {"Flame Throwing",2},
+            {"Elemental Precision",5},
+            {"Improved Frost Nova",2},
+            {"Frostbite",3},
+            {"Frost Warding",2},
+        }},
+    },
+    PALADIN={
+        {id="holy",title="Holy leveling",route={
+            {"Divine Strength",5},
+            {"Improved Seals",3},
+            {"Improved Holy Strike",2},
+            {"Reverence",3},
+            {"Purifying Power",2},
+            {"Divine Favor",1},
+            {"Divine Intellect",5},
+            {"Holy Shock",1},
+            {"Consecrated Ground",2},
+            {"Divine Precision",1},
+            {"Holy Power",5},
+            {"Light's Vigil",1},
+            {"Illumination",5},
+            {"Healing Light",3},
+            {"Benediction",5},
+            {"Conviction",5},
+            {"Seal of Command",1},
+            {"Pursuit of Justice",1},
+        }},
+        {id="protection",title="Protection leveling",route={
+            {"Redoubt",5},
+            {"Precision",3},
+            {"Toughness",2},
+            {"Improved Seal of Fury",1},
+            {"Shield Specialization",3},
+            {"Sacred Duty",1},
+            {"Swift Judgement",1},
+            {"One-Handed Weapon Specialization",3},
+            {"Sacred Duty",2},
+            {"Templar's Bulwark",1},
+            {"Reckoning",5},
+            {"Iron Creed",4},
+            {"Holy Shield",1},
+            {"Iron Creed",5},
+            {"Toughness",5},
+            {"Improved Righteous Fury",3},
+            {"Benediction",5},
+            {"Conviction",5},
+            {"Improved Judgement",2},
+            {"Holy Conduit",1},
+        }},
+    },
+    PRIEST={
+        {id="discipline",title="Discipline leveling",route={
+            {"Wand Specialization",2},
+            {"Twin Disciplines",3},
+            {"Improved Power Word: Shield",3},
+            {"Holy Precision",2},
+            {"Meditation",3},
+            {"Inner Focus",1},
+            {"Mental Agility",1},
+            {"Soul Warding",1},
+            {"Mental Strength",4},
+            {"Penance",1},
+            {"Mental Strength",5},
+            {"Mental Agility",3},
+            {"Power in Light",5},
+            {"Holy Precision",3},
+            {"Power Infusion",1},
+            {"Twin Disciplines",5},
+            {"Holy Specialization",5},
+            {"Divine Fury",5},
+            {"Twilight Focus",3},
+            {"Improved Renew",2},
+            {"Searing Light",2},
+            {"Holy Reach",1},
+        }},
+        {id="holy",title="Holy leveling",route={
+            {"Holy Specialization",5},
+            {"Divine Fury",5},
+            {"Holy Nova",1},
+            {"Twilight Focus",3},
+            {"Blessed Recovery",1},
+            {"Binding Heal",1},
+            {"Searing Light",2},
+            {"Holy Reach",2},
+            {"Spiritual Guidance",5},
+            {"Spirit of Redemption",1},
+            {"Spiritual Healing",3},
+            {"Improved Healing",1},
+            {"Prayer of Mending",1},
+            {"Improved Healing",3},
+            {"Wand Specialization",2},
+            {"Twin Disciplines",3},
+            {"Holy Precision",3},
+            {"Improved Power Word: Shield",2},
+            {"Meditation",3},
+            {"Inner Focus",1},
+            {"Mental Agility",1},
+            {"Mental Strength",3},
+        }},
+    },
+    ROGUE={
+        {id="assassination",title="Assassination leveling",route={
+            {"Malice",5},
+            {"Ruthlessness",3},
+            {"Murder",2},
+            {"Relentless Strikes",1},
+            {"Lethality",4},
+            {"Cold Blood",1},
+            {"Lethality",5},
+            {"Remorseless Attacks",2},
+            {"Improved Slice and Dice",1},
+            {"Venom",1},
+            {"Vigor",2},
+            {"Improved Poisons",2},
+            {"Seal Fate",5},
+            {"Mutilate",1},
+            {"Improved Poisons",5},
+            {"Vile Poisons",5},
+            {"Improved Sinister Strike",2},
+            {"Improved Eviscerate",3},
+            {"Puncturing Wounds",3},
+            {"Precision",3},
+            {"Deflection",1},
+        }},
+        {id="subtlety",title="Subtlety leveling",route={
+            {"Opportunity",2},
+            {"Camouflage",3},
+            {"Improved Ambush",3},
+            {"Elusiveness",2},
+            {"Ghostly Strike",1},
+            {"Initiative",3},
+            {"Camouflage",4},
+            {"Premeditation",1},
+            {"Serrated Blades",3},
+            {"Camouflage",5},
+            {"Hemorrhage",1},
+            {"Preparation",1},
+            {"Dirty Deeds",2},
+            {"Heightened Senses",1},
+            {"Quietus",5},
+            {"Thousand Cuts",1},
+            {"Malice",5},
+            {"Ruthlessness",3},
+            {"Murder",2},
+            {"Relentless Strikes",1},
+            {"Lethality",5},
+            {"Cold Blood",1},
+            {"Remorseless Attacks",2},
+            {"Improved Slice and Dice",1},
+        }},
+    },
+    SHAMAN={
+        {id="elemental",title="Elemental leveling",route={
+            {"Concussion",5},
+            {"Convection",5},
+            {"Elemental Fury",5},
+            {"Call of Thunder",1},
+            {"Elemental Focus",1},
+            {"Call of Flame",3},
+            {"Lightning Overload",3},
+            {"Elemental Reach",2},
+            {"Elemental Alacrity",3},
+            {"Eye of the Storm",2},
+            {"Lava Burst",1},
+            {"Eye of the Storm",3},
+            {"Reverberation",5},
+            {"Earthbound",1},
+            {"Thundering Strikes",5},
+            {"Ancestral Knowledge",3},
+            {"Improved Ghost Wolf",2},
+            {"Shamanistic Focus",1},
+            {"Ancestral Knowledge",5},
+        }},
+        {id="restoration",title="Restoration leveling",route={
+            {"Tidal Mastery",5},
+            {"Tidal Focus",5},
+            {"Water Shield",1},
+            {"Mindfulness",3},
+            {"Healing Focus",1},
+            {"Mana Tide Totem",1},
+            {"Totemic Focus",5},
+            {"Healing Way",3},
+            {"Nature's Swiftness",1},
+            {"Purification",5},
+            {"Riptide",1},
+            {"Improved Healing Wave",5},
+            {"Thundering Strikes",5},
+            {"Ancestral Knowledge",5},
+            {"Shamanistic Focus",1},
+            {"Elemental Weapons",3},
+            {"Anticipation",1},
+        }},
+    },
+    WARLOCK={
+        {id="demonology",title="Demonology leveling",route={
+            {"Demonic Embrace",5},
+            {"Improved Voidwalker",3},
+            {"Fel Vitality",2},
+            {"Master Summoner",2},
+            {"Demonic Sacrifice",1},
+            {"Fel Vitality",3},
+            {"Improved Health Funnel",1},
+            {"Fel Domination",1},
+            {"Unholy Power",5},
+            {"Soul Link",1},
+            {"Demonic Knowledge",3},
+            {"Master Demonologist",5},
+            {"Demonic Pact",1},
+            {"Demonic Energies",2},
+            {"Improved Health Funnel",2},
+            {"Improved Corruption",5},
+            {"Improved Life Tap",2},
+            {"Improved Drains",3},
+            {"Fel Concentration",3},
+            {"Amplify Curse",1},
+            {"Improved Bane of Agony",1},
+            {"Nightfall",2},
+        }},
+        {id="destruction",title="Destruction leveling",route={
+            {"Improved Shadow Bolt",5},
+            {"Bane",5},
+            {"Shadowburn",1},
+            {"Ruin",4},
+            {"Conflagrate",1},
+            {"Ruin",5},
+            {"Intensity",3},
+            {"Bane of Havoc",1},
+            {"Shadow and Flame",4},
+            {"Agonizing Flames",3},
+            {"Shadow and Flame",5},
+            {"Cataclysm",1},
+            {"Incinerate",1},
+            {"Aftermath",5},
+            {"Fire and Brimstone",3},
+            {"Cataclysm",3},
+            {"Molten Skin",5},
+            {"Demonic Embrace",5},
+        }},
+    },
+    WARRIOR={
+        {id="arms",title="Arms leveling",route={
+            {"Improved Rend",3},
+            {"Improved Heroic Strike",2},
+            {"Improved Charge",2},
+            {"Improved Tactical Mastery",5},
+            {"Anger Management",1},
+            {"Improved Overpower",2},
+            {"Spearing Strike",1},
+            {"Deep Wounds",3},
+            {"Impale",2},
+            {"Sweeping Strikes",1},
+            {"Two-Handed Weapon Specialization",3},
+            {"Weaponmaster",5},
+            {"Mortal Strike",1},
+            {"Cruelty",5},
+            {"Unbridled Wrath",5},
+            {"Blood Craze",3},
+            {"Piercing Howl",1},
+            {"Boundless Rage",1},
+            {"Enrage",5},
+        }},
+        {id="fury",title="Fury leveling",route={
+            {"Cruelty",5},
+            {"Unbridled Wrath",5},
+            {"Blood Craze",3},
+            {"Piercing Howl",1},
+            {"Boundless Rage",1},
+            {"Raging Blows",1},
+            {"Enrage",5},
+            {"Death Wish",1},
+            {"Precision",3},
+            {"Flurry",5},
+            {"Bloodthirst",1},
+            {"Dual Wield Specialization",5},
+            {"Improved Heroic Strike",3},
+            {"Deflection",2},
+            {"Improved Charge",2},
+            {"Improved Tactical Mastery",5},
+            {"Anger Management",1},
+            {"Improved Overpower",2},
+        }},
+    },
+}
 local function talentTimeline(route,byName)
     local points,ranks={},{}
     local nextPoint,completed=nil,0
@@ -629,7 +1040,7 @@ function talents:pageTimeline(delta)
             row.icon:SetTexture(point.icon or 134400)
             row.name:SetText(point.name.."  "..point.rank..(point.talent and "/"..point.talent.max or ""))
             row.reason:SetText(point.reason or (point.talent and self.tabs[point.talent.tab].l:GetText():gsub("  %d+$","")) or "")
-            row.status:SetText(point.done and "Learned" or nextUp and "Next point" or not point.talent and "Unavailable" or "")
+            row.status:SetText(point.done and "Learned" or not point.talent and "Unavailable" or nextUp and "Next point" or "")
             if point.done then row.status:SetTextColor(.43,.85,.58)
             elseif nextUp then row.status:SetTextColor(.55,.88,1)
             else row.status:SetTextColor(.71,.78,.85) end
@@ -695,26 +1106,24 @@ function talents:build(frame)
     chooserLabel:SetFont(STANDARD_TEXT_FONT,13,"")
     self.guideChooser,self.guideChooserLabel=chooser,chooserLabel
     local menu=CreateFrame("Frame",nil,frame)
-    menu:SetSize(190,76)
+    menu:SetSize(190,148)
     menu:SetPoint("BOTTOMRIGHT",chooser,"TOPRIGHT",0,3)
     menu:SetFrameLevel(frame:GetFrameLevel()+16)
     C.fill(menu,.07,.095,.12)
     menu:Hide()
     self.guideMenu=menu
-    local route,_,routeLabel=C.button(menu,"Leveling",182,32,function()
-        if C.db and self.classGuide then C.db.talentGuide=self.classGuide.id end
-        menu:Hide()
-        C.refresh()
-    end)
-    route:SetPoint("TOPLEFT",4,-4)
-    routeLabel:SetFont(STANDARD_TEXT_FONT,13,"")
-    self.guideRouteLabel=routeLabel
-    local none=C.button(menu,"None",182,32,function()
-        if C.db then C.db.talentGuide="none" end
-        menu:Hide()
-        C.refresh()
-    end)
-    none:SetPoint("BOTTOMLEFT",4,4)
+    self.guideOptions={}
+    for i=1,4 do
+        local button,bg,label=C.button(menu,"",182,32,function()
+            local option=self.guideOptions[i]
+            if C.db then C.db.talentGuide=option.id end
+            menu:Hide()
+            C.refresh()
+        end)
+        button:SetPoint("TOPLEFT",4,-4-(i-1)*36)
+        label:SetFont(STANDARD_TEXT_FONT,13,"")
+        self.guideOptions[i]={button=button,bg=bg,label=label}
+    end
     self:buildTimeline(frame)
     self.tip=CreateFrame("GameTooltip","ThorCompanionTalentTip",UIParent,"GameTooltipTemplate")
     local ev=CreateFrame("Frame",nil,frame)
@@ -933,20 +1342,37 @@ end
 function talents:updateGuide(tr,tabs)
     local _,class=UnitClass("player")
     local guide=talentGuides[class]
-    self.classGuide=guide
     local saved=C.db and C.db.talentGuide
-    self.activeGuide=guide and (not saved or saved==guide.id) and guide or nil
-    self.guideTarget=nil
-    self.guideChooser:SetShown(guide~=nil)
-    self.guideText:SetShown(self.activeGuide~=nil)
-    self.guideButton:Hide()
-    self.timelineButton:SetShown(self.activeGuide~=nil and tabs>0)
+    local choices={}
+    self.activeGuide=nil
     if guide then
-        self.guideRouteLabel:SetText(guide.title)
-        self.guideChooserLabel:SetText(self.activeGuide and "Guide" or "Guide: None")
+        choices[1]=guide
+        for _,alternate in ipairs(alternateTalentGuides[class] or {}) do choices[#choices+1]=alternate end
+        for _,choice in ipairs(choices) do
+            if choice.id==saved then self.activeGuide=choice; break end
+        end
+        if not self.activeGuide and saved~="none" then self.activeGuide=guide end
+        choices[#choices+1]={id="none",title="None"}
+        self.guideMenu:SetHeight(4+#choices*36)
     else
         self.guideMenu:Hide()
     end
+    for i,option in ipairs(self.guideOptions) do
+        local choice=choices[i]
+        option.button:SetShown(choice~=nil)
+        if choice then
+            option.id=choice.id
+            option.label:SetText(choice.title)
+            local selected=choice==self.activeGuide or (not self.activeGuide and choice.id=="none")
+            option.bg:SetColorTexture(selected and .13 or .105,selected and .27 or .13,selected and .35 or .16,1)
+        end
+    end
+    self.guideTarget=nil
+    self.guideChooser:SetShown(guide~=nil)
+    self.guideChooserLabel:SetText(self.activeGuide and "Guide" or "Guide: None")
+    self.guideText:SetShown(self.activeGuide~=nil)
+    self.guideButton:Hide()
+    self.timelineButton:SetShown(self.activeGuide~=nil and tabs>0)
     if not self.activeGuide or tabs==0 then
         self.timeline:Hide()
         if self.activeGuide then self.guideText:SetText("Open your talent tree to see the next point.") end
