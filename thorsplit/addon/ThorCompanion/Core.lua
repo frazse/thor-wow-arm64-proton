@@ -74,7 +74,13 @@ local chrome={
     hover={{.19,.28,.34},{.34,.235,.12}},
     active={{.13,.27,.35},{.39,.245,.09}},
     craft={{.16,.36,.2},{.16,.36,.2}},
-    trim={{0,0,0,0},{.59,.41,.19,.85}},
+    bevel={{0,0,0,0},{.57,.41,.23,1}},
+    shadow={{0,0,0,0},{.055,.035,.022,1}},
+    titleBar={{0,0,0,0},{.22,.13,.073,1}},
+    titleInset={{0,0,0,0},{.155,.085,.045,1}},
+    well={{0,0,0,0},{.093,.065,.044,1}},
+    stud={{0,0,0,0},{.77,.57,.32,1}},
+    tabRail={{0,0,0,0},{.30,.19,.09,1}},
 }
 local surfaces=setmetatable({},{__mode="k"})
 local function themeIndex()
@@ -94,6 +100,40 @@ function C.chromeFill(parent,role)
     C.chrome(texture,role)
     return texture
 end
+local function band(parent,role,left,top,right,bottom)
+    local texture=parent:CreateTexture(nil,"BACKGROUND",nil,2)
+    texture:SetPoint("TOPLEFT",parent,"TOPLEFT",left,top)
+    texture:SetPoint("BOTTOMRIGHT",parent,"TOPRIGHT",right,bottom)
+    C.chrome(texture,role)
+end
+
+-- Original raised frame built from light and shadow edges; all pieces
+-- are decorative textures so they cannot intercept touch.
+function C.windowFrame(parent,inset,weight)
+    for _,edge in ipairs({"TOP","BOTTOM","LEFT","RIGHT"}) do
+        local texture=parent:CreateTexture(nil,"ARTWORK")
+        if edge=="TOP" or edge=="BOTTOM" then
+            local y=edge=="TOP" and -inset or inset
+            texture:SetPoint(edge.."LEFT",parent,edge.."LEFT",inset,y)
+            texture:SetPoint(edge.."RIGHT",parent,edge.."RIGHT",-inset,y)
+            texture:SetHeight(weight)
+        else
+            local x=edge=="LEFT" and inset or -inset
+            texture:SetPoint("TOP"..edge,parent,"TOP"..edge,x,-inset)
+            texture:SetPoint("BOTTOM"..edge,parent,"BOTTOM"..edge,x,inset)
+            texture:SetWidth(weight)
+        end
+        C.chrome(texture,(edge=="TOP" or edge=="LEFT") and "bevel" or "shadow")
+    end
+end
+
+function C.windowSection(parent,headerHeight)
+    C.chromeFill(parent,"panel")
+    band(parent,"titleInset",2,-2,-2,-headerHeight)
+    band(parent,"tabRail",2,-headerHeight,-2,-headerHeight-1)
+    C.windowFrame(parent,1,1)
+end
+
 local function styleTab(name,tab)
     local active=name==page
     if themeIndex()==2 then
@@ -337,16 +377,20 @@ local function build()
     root:EnableMouse(true)
     root:Hide()
     C.chromeFill(root,"backdrop")
-    local trim=root:CreateTexture(nil,"ARTWORK")
-    trim:SetPoint("TOPLEFT",root,"TOPLEFT",0,0)
-    trim:SetPoint("TOPRIGHT",root,"TOPRIGHT",0,0)
-    trim:SetHeight(2)
-    C.chrome(trim,"trim")
-    local divider=root:CreateTexture(nil,"BACKGROUND",nil,2)
-    divider:SetPoint("TOPLEFT",root,"TOPLEFT",0,-52)
-    divider:SetPoint("TOPRIGHT",root,"TOPRIGHT",0,-52)
-    divider:SetHeight(1)
-    C.chrome(divider,"trim")
+    band(root,"titleBar",2,-2,-2,-49)
+    band(root,"titleInset",7,-7,-7,-44)
+    band(root,"bevel",2,-49,-2,-51)
+    band(root,"well",2,-51,-2,-447)
+    band(root,"shadow",2,-447,-2,-451)
+    band(root,"tabRail",2,-451,-2,-462)
+    C.windowFrame(root,1,2)
+    for _,corner in ipairs({"TOPLEFT","TOPRIGHT"}) do
+        local stud=root:CreateTexture(nil,"ARTWORK")
+        stud:SetSize(5,5)
+        stud:SetPoint(corner,root,corner,corner=="TOPLEFT" and 5 or -5,-5)
+        stud:SetRotation(math.pi/4)
+        C.chrome(stud,"stud")
+    end
     heading=C.label(root,26,{.49,.84,.96})
     applyTheme()
     heading:SetPoint("TOPLEFT",16,-10)
@@ -397,6 +441,7 @@ local function build()
         local b,bg,l=button(root,p.tabTitle,w,48,function() selectPage(id) end)
         b:SetPoint("BOTTOMLEFT",(i-1)*(w+6),0)
         b:SetFrameLevel(root:GetFrameLevel()+80) -- (over Home's minimap marks)
+        C.windowFrame(b,1,2)
         buttons[id]={b,bg,l}
         if id=="bags" and p.capacity then
             local capacity=C.label(b,12,{.71,.78,.85})

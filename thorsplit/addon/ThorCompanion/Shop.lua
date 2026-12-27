@@ -80,7 +80,7 @@ local function listPage(spec)
         end
         local d=CreateFrame("Frame",nil,frame)
         d:SetPoint("TOPLEFT",DETX,-32); d:SetSize(DETW,288)
-        C.chromeFill(d,"panel")
+        C.windowSection(d,51)
         self.dIcon=d:CreateTexture(nil,"ARTWORK"); self.dIcon:SetSize(40,40); self.dIcon:SetPoint("TOPLEFT",8,-8)
         self.dIcon:SetTexCoord(.08,.92,.08,.92)
         self.dName=C.label(d,13,{.92,.95,.98}); self.dName:SetPoint("TOPLEFT",54,-8); self.dName:SetWidth(DETW-62); self.dName:SetJustifyH("LEFT")

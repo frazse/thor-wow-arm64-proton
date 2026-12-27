@@ -583,7 +583,7 @@ function prof:build(frame)
     -- the recipe
     local d=CreateFrame("Frame",nil,frame)
     d:SetPoint("TOPLEFT",346,-106); d:SetSize(230,238)
-    C.chromeFill(d,"panel")
+    C.windowSection(d,40)
     self.dIcon=d:CreateTexture(nil,"ARTWORK"); self.dIcon:SetSize(36,36); self.dIcon:SetPoint("TOPLEFT",6,-6)
     self.dIcon:SetTexCoord(.08,.92,.08,.92)
     self.dName=C.label(d,13,{.92,.95,.98}); self.dName:SetPoint("TOPLEFT",48,-6); self.dName:SetWidth(176); self.dName:SetJustifyH("LEFT")
