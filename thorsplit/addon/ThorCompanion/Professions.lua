@@ -747,6 +747,15 @@ function prof:act(n,label)
     end)
     C.refresh()
 end
+-- A trainer can close the native trade skill window, leaving the companion
+-- with its old snapshot. Reopen the selected profession on the next visit.
+local trainerRefresh={}
+function C.refreshProfessionsAfterTrainer()
+    for _,p in ipairs(professions()) do
+        if not GATHER[p.name] then trainerRefresh[p.name]=true end
+    end
+end
+
 function prof:refresh()
     if not C.db then return end
     -- professions on top
@@ -780,6 +789,35 @@ function prof:refresh()
         end
     end
     self.data=data
+    if data and trainerRefresh[data.name] then
+        local name=data.name
+        if data.live then
+            trainerRefresh[name]=nil
+        elseif not combat() and T and T.OpenTradeSkill then
+            local line
+            for _,p in ipairs(plist) do
+                if p.name==name then line=p.line; break end
+            end
+            if not line and data.recipes[1] then
+                local recipeLine,_,parent=call(T.GetTradeSkillLineForRecipe,data.recipes[1].id)
+                line=num(parent) or num(recipeLine)
+            end
+            if line then
+                trainerRefresh[name]=nil
+                C_Timer.After(0,function()
+                    if C.currentPage()=="professions" and self.data and self.data.name==name and not combat() then
+                        self.refreshingTrainerRecipeList=name
+                        call(T.OpenTradeSkill,line)
+                        C_Timer.After(1,function()
+                            if self.refreshingTrainerRecipeList==name then self.refreshingTrainerRecipeList=nil end
+                        end)
+                    else
+                        trainerRefresh[name]=true
+                    end
+                end)
+            end
+        end
+    end
     for i,b in ipairs(self.pbtn) do
         local p=plist[i]
         if p then
@@ -1041,7 +1079,12 @@ ev:SetScript("OnEvent",function(_,event,arg,castGUID,spellID)
     elseif event=="TRADE_SKILL_SHOW" then
         prof.open=true
         prof.native=false
-        prof.view,prof.sel,prof.cat,prof.offset=nil,nil,nil,0
+        if prof.refreshingTrainerRecipeList then
+            prof.cat=nil
+            prof.refreshingTrainerRecipeList=nil
+        else
+            prof.view,prof.sel,prof.cat,prof.offset=nil,nil,nil,0
+        end
         rememberPage()
         returnPending=false
         prof.log={}

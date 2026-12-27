@@ -350,6 +350,7 @@ ev:SetScript("OnEvent",function(_,event)
         C.openLater(id)
     elseif event=="MERCHANT_CLOSED" or event=="TRAINER_CLOSED" then
         C.cancelOpen(event=="MERCHANT_CLOSED" and "shop" or "trainer")
+        if event=="TRAINER_CLOSED" and C.refreshProfessionsAfterTrainer then C.refreshProfessionsAfterTrainer() end
         local cur=C.currentPage and C.currentPage()
         if (cur=="shop" or cur=="trainer" or cur=="bags") and back and C.selectPage then C.selectPage(back,true) end
         back=nil
