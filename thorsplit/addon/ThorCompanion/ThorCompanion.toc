@@ -1,7 +1,7 @@
 ## Interface: 16001, 16002, 16003, 16100, 16101, 16200, 120105
 ## Title: ThorCompanion
 ## Notes: Touchscreen dashboard for ThorSplit v2, or a window of its own without it.
-## Version: 0.5.0-alpha.257
+## Version: 0.5.0-alpha.258
 ## OptionalDeps: ThorSplit, Polestar, ForeverLevelingBiS, ControllerForever, XE_Economy, ThorCompanionXEProfessions
 ## SavedVariables: ThorCompanionAccountDB
 ## SavedVariablesPerCharacter: ThorCompanionDB

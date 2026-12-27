@@ -80,8 +80,11 @@ function settings:build(frame)
     self.screen=CreateFrame("Frame",nil,frame)
     self.screen:SetPoint("TOPLEFT"); self.screen:SetPoint("BOTTOMRIGHT",0,-36)
     self.rows={}
-    self.status=self:rowsIn(self.general,ROWS)
-    self.screenStatus=self:rowsIn(self.screen,SCREENROWS)
+    self:rowsIn(self.general,ROWS)
+    self:rowsIn(self.screen,SCREENROWS)
+    self.status=C.label(self.general,12,{.9,.75,.45})
+    self.status:SetPoint("TOPLEFT",246,-4)
+    self.status:SetWidth(324)
 end
 function settings:rowsIn(frame,list)
     local y=0
@@ -114,9 +117,6 @@ function settings:rowsIn(frame,list)
             self.rows[#self.rows+1]=r
         end
     end
-    local st=C.label(frame,12,{.75,.8,.84})
-    st:SetPoint("TOPLEFT",4,-y-10); st:SetWidth(560); st:SetJustifyH("LEFT")
-    return st
 end
 function settings:refresh()
     for k,bg in pairs(self.tabs) do
@@ -135,8 +135,7 @@ function settings:refresh()
             if on then C.chrome(p.bg,"active") else C.chrome(p.bg,"button") end
         end
     end
-    self.status:SetText(self.msg or "Cards show only while they have something to show. The middle card sets the side cards aside. Raid fits only in the middle.")
-    self.screenStatus:SetText(self.msg or "Hidden frames are only made see-through: the game keeps running them. Windows stay open while their page is up.")
+    self.status:SetText(self.msg or "")
 end
 C.settingsPanel=settings
 C.register("settings","Settings",settings)
