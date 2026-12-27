@@ -776,21 +776,91 @@ local function compare(o)
     end
     return C.compareLines(o.link,cur,5)
 end
+local function bagTooltip(o)
+    local api=C_TooltipInfo and C_TooltipInfo.GetBagItem
+    if not api then return end
+    local ok,data=pcall(api,o.bag,o.slot)
+    if ok and C.readable(data) and type(data)=="table" and C.readable(data.lines) then return data.lines end
+end
+local function tooltipPattern(format)
+    local pattern="^"
+    for char in format:gsub("%%(%d+)%$([sd])","%%%2"):gmatch(".") do
+        pattern=pattern..(char:match("[%(%)%.%%%+%-%*%?%[%]%^%$]") and "%"..char or char)
+    end
+    return pattern:gsub("%%%%s","(.+)"):gsub("%%%%d","(%%d+)").."$"
+end
+local function recipeDetails(o,lines)
+    local profession=o.subclass and o.subclass>0 and o.sub~="" and o.sub or nil
+    local skillName,minSkill,known,blocked
+    local full=(C_Item and C_Item.GetItemInfo) or GetItemInfo
+    local ok,_,_,_,_,level=pcall(full,o.link~="" and o.link or o.id)
+    local minLevel=ok and C.number(level) or nil
+    local playerLevel=UnitLevel and C.number(UnitLevel("player"))
+    local skillPattern=tooltipPattern(ITEM_MIN_SKILL or "Requires %s (%d)")
+    local usePrefix=(ITEM_SPELL_TRIGGER_ONUSE or "Use:"):match("^(.-)%%s") or ITEM_SPELL_TRIGGER_ONUSE or "Use:"
+    local afterUse=false
+    for i,line in ipairs(lines or {}) do
+        if i>1 and C.readable(line) and type(line)=="table" then
+            local text=C.text(line.leftText):gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r","")
+            if text==(ITEM_SPELL_KNOWN or "Already known") then known=true end
+            if usePrefix~="" and text:sub(1,#usePrefix)==usePrefix then afterUse=true end
+            if not afterUse then
+                local first,second=text:match(skillPattern)
+                if first then
+                    if tonumber(first) then first,second=second,first end
+                    skillName,minSkill=first,tonumber(second)
+                    profession=profession or first
+                end
+                local color=line.leftColor
+                if text~="" and (not first or first~=profession) and not blocked and C.readable(color) and color
+                    and (C.number(color.r) or 0)>.8 and (C.number(color.g) or 1)<.35 and (C.number(color.b) or 1)<.35 then
+                    blocked=text
+                end
+            end
+        end
+    end
+    local skill,hasProfession
+    if profession and C.professionSkill then skill,hasProfession=C.professionSkill(profession) end
+    local unlearned=profession and C.professionSkill and not hasProfession
+    local noSkill=minSkill and skill and skill<minSkill
+    local unknownSkill=minSkill and not skill and not unlearned
+    local lowLevel=minLevel and minLevel>1 and playerLevel and playerLevel<minLevel
+    local info={}
+    if minSkill then
+        local progress=skill and (skill.." / "..minSkill) or ("Requires "..minSkill)
+        info[#info+1]=(skillName~=profession and skillName or "Skill")..": "..progress
+    end
+    if minLevel and minLevel>1 then
+        info[#info+1]="Level: "..(playerLevel and (playerLevel.." / "..minLevel) or ("Requires "..minLevel))
+    end
+    if known then
+        info[#info+1]="|cffffd27aAlready known|r"
+    elseif unlearned then
+        info[#info+1]="|cffff7777Profession not learned|r"
+    elseif noSkill or lowLevel then
+        info[#info+1]="|cffff7777Requirements unmet|r"
+    elseif blocked then
+        info[#info+1]="|cffff7777"..blocked.."|r"
+    elseif not lines or not next(lines) or minLevel==nil or unknownSkill then
+        info[#info+1]="Requirements loading…"
+    else
+        info[#info+1]="|cff79dc9bReady to learn|r"
+    end
+    return table.concat(info,"\n"),profession
+end
 local function getTooltip(o)
     if not (o and o.occupied) then return "" end
-    local api=C_TooltipInfo and C_TooltipInfo.GetBagItem
-    if api then
-        local ok,data=pcall(api,o.bag,o.slot)
-        if ok and data and C.readable(data) and data.lines then
-            local lines={}
-            for i,line in ipairs(data.lines) do
-                local s=C.text(line.leftText)
-                local r=C.text(line.rightText)
-                if i>1 and s~="" then lines[#lines+1]=s..(r~="" and ("  "..r) or "") end
-                if #lines>=7 then break end
-            end
-            if #lines>0 then return table.concat(lines,"\n") end
+    local data=bagTooltip(o)
+    if o.class==9 then return recipeDetails(o,data) end
+    if data then
+        local lines={}
+        for i,line in ipairs(data) do
+            local s=C.text(line.leftText)
+            local r=C.text(line.rightText)
+            if i>1 and s~="" then lines[#lines+1]=s..(r~="" and ("  "..r) or "") end
+            if #lines>=7 then break end
         end
+        if #lines>0 then return table.concat(lines,"\n") end
     end
     return (o.kind or "").." "..(o.sub or "").."\nStack: "..o.count.."\nBag "..o.bag.." • Slot "..o.slot
 end
@@ -936,11 +1006,13 @@ function inv:refresh()
         end
         if #parts>0 then tagText=table.concat(parts," · ") end
     end
+    local tooltip,recipeProfession=getTooltip(o)
+    if recipeProfession then tagText=recipeProfession.." recipe" end
     self.itemTag:SetText(tagText)
     local tr,tg,tb=unpack(tagColors[o and category(o) or 7])
     self.itemTag:SetTextColor(tr,tg,tb)
     local cmp=o and category(o)==2 and compare(o)
-    self.itemInfo:SetText(cmp or getTooltip(o))
+    self.itemInfo:SetText(cmp or tooltip)
     self.status:SetText(self.message or "")
     local enabled=o and o.occupied and not self.carrying and not combat() and not o.locked
     local canSplit=enabled and o.count>1

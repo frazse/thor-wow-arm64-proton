@@ -68,6 +68,11 @@ local function professions()
     end
     return out
 end
+function C.professionSkill(name)
+    for _,profession in ipairs(professions()) do
+        if profession.name==name then return profession.skill,true end
+    end
+end
 local GATHER={Herbalism=true,Mining=true,Skinning=true,Fishing=true}
 
 -- the open profession, read from the game: { name, skill, max, recipes = {...} }
