@@ -276,10 +276,11 @@ local function remainingCrafts(first,last,planned,skill,recipe)
     return math.max(points,math.ceil(planned*points/(last-first)))
 end
 
--- XE Economy exposes its route data through the installed XE addon namespace.
+-- Prefer the local guide-only import, then the full XE Economy addon.
 local function xeSteps(data)
     local xe=_G.XEQoL
-    local routes=xe and xe.ProfData and xe.ProfData.routes
+    local guides=_G.ThorCompanionXEProfessionData or (xe and xe.ProfData)
+    local routes=guides and guides.routes
     if not routes then return end
     local route=routes[data.line]
     if not route then
