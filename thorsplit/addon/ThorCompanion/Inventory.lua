@@ -361,6 +361,14 @@ function inv:carry(d)
     end
 end
 local function shortened(o) return (o.name or "it")..(o.count>1 and " x"..o.count or "") end
+function inv:askToDestroy(o)
+    if combat() or self.carrying or cursorBusy() or not (o and o.occupied and not o.locked) then return end
+    self:endAsk()
+    self.asking=o
+    self.askDestroy.label:SetText("Destroy "..shortened(o).."?")
+    self.askDestroy:Show()
+    self.askNo:Show()
+end
 function inv:drop(d)
     local o=d.lifted
     local over=self:zoneUnder()
@@ -384,8 +392,7 @@ function inv:drop(d)
             self.asking=o; self.askUse:Show(); self.askNo:Show()
         end
     elseif over=="destroy" then
-        self.askDestroy.label:SetText("Tap to destroy "..shortened(o).."\nThe game asks you once more")
-        self.asking=o; self.askDestroy:Show(); self.askNo:Show()
+        self:askToDestroy(o)
     elseif over=="split" then
         self:splitHalf(o)
     elseif self.scroll:IsMouseOver() then
@@ -432,23 +439,6 @@ function inv:destroy()
     if not o or combat() or cursorBusy() then return notice(self,"Not now: finish what you're doing first.") end
     local live=readSlot(o.bag,o.slot)
     if not same(o,live) or live.locked then return notice(self,"Slot changed or locked. Try again.") end
-    -- Deleting is closed to addons, but the game's own box may. Asked for as
-    -- its controller menu does; where that is closed too, the item goes on
-    -- the cursor, and dropping it on the world opens the same box.
-    local account=ThorCompanionAccountDB
-    if C_Item and C_Item.ConfirmDeleteItem and ItemLocation and not (account and account.noDeleteBox) then
-        local ok,guid=pcall(function() return C_Item.GetItemGUID(ItemLocation:CreateFromBagAndSlot(o.bag,o.slot)) end)
-        if ok and guid then
-            local asked=false
-            local ev=CreateFrame("Frame")
-            ev:RegisterEvent("DELETE_ITEM_CONFIRM")
-            ev:SetScript("OnEvent",function() asked=true end)
-            pcall(C_Item.ConfirmDeleteItem,guid)
-            ev:UnregisterAllEvents()
-            if asked then self.selected=nil; return notice(self,"Answer the game's question on the top screen.") end
-            if account then account.noDeleteBox=true end
-        end
-    end
     pcall(C_Container.PickupContainerItem,o.bag,o.slot)
     local kind,id
     if GetCursorInfo then kind,id=GetCursorInfo() end
@@ -457,7 +447,13 @@ function inv:destroy()
         return notice(self,"The game didn't allow that.")
     end
     self.selected=nil
-    notice(self,"Tap the world on the top screen, then answer the game's question.")
+    -- This runs only inside the player's confirmation click.
+    local ok=DeleteCursorItem and pcall(DeleteCursorItem)
+    if not ok then
+        self.carrying=true
+        return notice(self,"Click the game world to finish, or cancel the move.")
+    end
+    C.refresh()
 end
 function inv:startDrag(owner,button)
     if button~="LeftButton" or not GetCursorPosition then return end
@@ -838,6 +834,7 @@ function inv:build(frame)
     end)
     self.junk,self.junkLabel=control(detail,"Sell all junk",158,16,7,-344,function() self:sellJunk() end)
     self.junkLabel:SetFont(STANDARD_TEXT_FONT,12,"")
+    self.destroyBtn=control(detail,"Destroy",158,26,7,-319,function() self:askToDestroy(self.selected) end)
     self:buildCarry(frame)
     self:buildBagSlots(frame)
 end
@@ -1162,6 +1159,8 @@ function inv:refresh()
     self.pick:SetShown(not not enabled)
     self.minus:SetShown(not not canSplit); self.plus:SetShown(not not canSplit); self.split:SetShown(not not canSplit)
     self.splitLabel:SetText("Split "..self.amount)
+    self.destroyBtn:SetPoint("TOPLEFT",7,canSplit and -347 or -319)
+    self.destroyBtn:SetShown(not not (enabled and not ctx))
     self.cancel:SetShown(not not self.carrying)
     -- Equip as its own button when the main one sells / deposits
     if not combat() then
