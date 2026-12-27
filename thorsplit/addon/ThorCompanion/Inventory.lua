@@ -289,10 +289,9 @@ function inv:buildCarry(frame)
         f:Hide()
         return f
     end
-    self.askUse,self.askDestroy=ask("use",.12,.36,.22),ask("destroy",.5,.13,.13)
+    self.askUse=ask("use",.12,.36,.22)
     self.askUse:SetAttribute("useOnKeyDown",false)
     self.askUse:HookScript("OnClick",function() self:endAsk(); C.refresh() end)
-    self.askDestroy:SetScript("OnClick",function() self:destroy() end)
     self.askNo=C.button(frame,"No",92,80,function() self:endAsk() end)
     self.askNo:SetPoint("TOPLEFT",484,-312); self.askNo:SetFrameLevel(frame:GetFrameLevel()+52); self.askNo:Hide()
     -- (just before a fight, the last moment a secure button can be hidden)
@@ -302,7 +301,7 @@ function inv:buildCarry(frame)
 end
 function inv:endAsk()
     self.asking=nil
-    self.askDestroy:Hide(); self.askNo:Hide()
+    self.askNo:Hide()
     if not combat() then self.askUse:Hide() end
 end
 function inv:endCarry()
@@ -350,7 +349,7 @@ function inv:carry(d)
         z.use.can=true
         z.use.label:SetText(verb or self.isGear(o) and "Equip" or "Use")
         z.split.can=o.count>1; z.split.label:SetText(z.split.can and "Split in half" or "")
-        z.destroy.can=true; z.destroy.label:SetText("Destroy")
+        z.destroy.can=true; z.destroy.label:SetText("Destroy in WoW")
         for _,f in pairs(z) do f:SetShown(f.can) end
     end
     at(self.ghost,self.frame)
@@ -360,14 +359,17 @@ function inv:carry(d)
         z.bg:SetColorTexture(z.rgb[1]*m,z.rgb[2]*m,z.rgb[3]*m,k==over and .97 or .82)
     end
 end
-local function shortened(o) return (o.name or "it")..(o.count>1 and " x"..o.count or "") end
 function inv:askToDestroy(o)
     if combat() or self.carrying or cursorBusy() or not (o and o.occupied and not o.locked) then return end
+    local live=readSlot(o.bag,o.slot)
+    if not same(o,live) or live.locked then return notice(self,"Slot changed or locked. Try again.") end
     self:endAsk()
-    self.asking=o
-    self.askDestroy.label:SetText("Destroy "..shortened(o).."?")
-    self.askDestroy:Show()
-    self.askNo:Show()
+    self.selected=live
+    self.nativeDestroy=live
+    local open=C_Container and C_Container.OpenBag or OpenBag
+    if open then pcall(open,live.bag)
+    elseif OpenAllBags then pcall(OpenAllBags) end
+    C.refresh()
 end
 function inv:drop(d)
     local o=d.lifted
@@ -432,25 +434,6 @@ function inv:splitHalf(o)
         end
     end
     self.message="No free slot to split into."
-end
-function inv:destroy()
-    local o=self.asking
-    self:endAsk()
-    if not o or combat() or cursorBusy() then return notice(self,"Not now: finish what you're doing first.") end
-    local live=readSlot(o.bag,o.slot)
-    if not same(o,live) or live.locked then return notice(self,"Slot changed or locked. Try again.") end
-    pcall(C_Container.PickupContainerItem,o.bag,o.slot)
-    local kind,id
-    if GetCursorInfo then kind,id=GetCursorInfo() end
-    if kind~="item" or id~=o.id then
-        if cursorItem() and ClearCursor then pcall(ClearCursor) end
-        return notice(self,"The game didn't allow that.")
-    end
-    self.selected=nil
-    self.carrying=true
-    self.destroyOnCursor=shortened(o)
-    self.message=nil
-    C.refresh()
 end
 function inv:startDrag(owner,button)
     if button~="LeftButton" or not GetCursorPosition then return end
@@ -831,7 +814,7 @@ function inv:build(frame)
     end)
     self.junk,self.junkLabel=control(detail,"Sell all junk",158,16,7,-344,function() self:sellJunk() end)
     self.junkLabel:SetFont(STANDARD_TEXT_FONT,12,"")
-    self.destroyBtn=control(detail,"Destroy",158,26,7,-319,function() self:askToDestroy(self.selected) end)
+    self.destroyBtn=control(detail,"Destroy in WoW",158,26,7,-319,function() self:askToDestroy(self.selected) end)
     self:buildCarry(frame)
     self:buildBagSlots(frame)
 end
@@ -997,10 +980,7 @@ function inv:refresh()
     if not (api and api.GetContainerNumSlots and api.GetContainerItemInfo) then
         self.slotsPill.text:SetText("Bags unavailable"); return
     end
-    if not cursorItem() then
-        self.carrying=false
-        self.destroyOnCursor=nil
-    end
+    if self.carrying and not cursorItem() then self.carrying=false end
     scanObjectives()
     local upgrades=C.gearUpgrades and C.gearUpgrades() or {}
     local junkValue=0
@@ -1106,7 +1086,7 @@ function inv:refresh()
     self:setOffset(self.offset)
     -- the selected item
     local o=self.selected
-    self.itemName:SetText(self.destroyOnCursor or (o and (o.name or "Empty slot") or "Select an item"))
+    self.itemName:SetText(o and (o.name or "Empty slot") or "Select an item")
     self.itemName:SetTextColor(color(o and o.quality or 1))
     -- gear: slot · armour / weapon type · item level
     local tagText=o and (detail(o)..(o.needed and " - Needed" or "")) or ""
@@ -1141,12 +1121,16 @@ function inv:refresh()
     local tr,tg,tb=unpack(tagColors[o and category(o) or 7])
     self.itemTag:SetTextColor(tr,tg,tb)
     local cmp=o and category(o)==2 and compare(o)
-    self.itemInfo:SetText(self.destroyOnCursor and
-        "On the top screen, click empty terrain to drop the item. Confirm the deletion in WoW, or tap Cancel move below to put the item back."
-        or cmp or tooltip)
+    if self.nativeDestroy and not same(self.nativeDestroy,o) then self.nativeDestroy=nil end
+    if self.nativeDestroy then
+        local bag=o.bag==0 and "Backpack" or ("Bag "..o.bag)
+        self.itemInfo:SetText(("%s, slot %d on the top screen. Select the item in WoW’s bags and use its Destroy action."):format(bag,o.slot))
+    else
+        self.itemInfo:SetText(cmp or tooltip)
+    end
     self.detailBody:SetHeight(math.max(1,self.itemInfo:GetStringHeight()))
     if self.detailScroll.UpdateScrollChildRect then self.detailScroll:UpdateScrollChildRect() end
-    local detailKey=self.destroyOnCursor or (o and (o.key..":"..tostring(o.id)) or "")
+    local detailKey=o and (o.key..":"..tostring(o.id)..":"..tostring(self.nativeDestroy~=nil)) or ""
     if detailKey~=self.detailKey then
         self.detailKey=detailKey
         self.detailScroll:SetVerticalScroll(0)
