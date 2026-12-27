@@ -597,6 +597,92 @@ local function pill(parent,x,w)
     f.text=C.label(f,14); f.text:SetPoint("LEFT",8,0); f.text:SetWidth(w-12); f.text:SetWordWrap(false)
     return f
 end
+local function replaceableBag(item)
+    return item and item.occupied and (item.equip=="INVTYPE_BAG" or item.equip=="INVTYPE_QUIVER")
+end
+
+local function inventoryBagSlot(bag)
+    local convert=C_Container and C_Container.ContainerIDToInventoryID or ContainerIDToInventoryID
+    local id=convert and C.number(convert(bag))
+    if id and id>0 then return id end
+    return GetInventorySlotInfo and C.number(GetInventorySlotInfo("Bag"..(bag-1).."Slot"))
+end
+
+local function bagReplacement(item,bag,slot)
+    if not slot or not replaceableBag(item) or item.locked or item.bag==bag then return end
+    return ("/equipslot [nocombat] %d %d %d"):format(slot,item.bag,item.slot)
+end
+
+function inv:buildBagSlots(frame)
+    local panel=CreateFrame("Frame",nil,frame)
+    panel:SetAllPoints(frame)
+    panel:SetFrameLevel(frame:GetFrameLevel()+30)
+    panel:EnableMouse(true)
+    C.chromeFill(panel,"panel")
+    self.bagSlotsTitle=text(panel,12,-8,445,18)
+    control(panel,"Back",86,28,478,-8,function()
+        if combat() then return end
+        self.bagSlotsOpen=false
+        C.refresh()
+    end)
+    self.bagSlotsHint=text(panel,12,-42,550,13)
+    self.bagSlots={}
+    for bag=1,(NUM_BAG_SLOTS or 4) do
+        local button=CreateFrame("Button",nil,panel,"SecureActionButtonTemplate")
+        button:SetSize(552,50)
+        button:SetPoint("TOPLEFT",12,-76-(bag-1)*58)
+        button:RegisterForClicks("AnyUp")
+        button:SetAttribute("useOnKeyDown",false)
+        button:SetAttribute("type","macro")
+        C.chromeFill(button,"row")
+        local icon=button:CreateTexture(nil,"ARTWORK")
+        icon:SetPoint("LEFT",8,0); icon:SetSize(34,34)
+        local title=text(button,50,-7,360,15)
+        local status=text(button,50,-28,470,12)
+        button:SetScript("PreClick",function(selfButton)
+            if combat() then return end
+            local item=self.selected
+            local live=item and readSlot(item.bag,item.slot)
+            local target=inventoryBagSlot(bag)
+            local macro
+            if self.bagSlotsOpen and item and same(item,live) and not cursorItem() and not self:context() then
+                macro=bagReplacement(live,bag,target)
+            end
+            selfButton:SetAttribute("macrotext",macro)
+        end)
+        button:HookScript("OnClick",function() C_Timer.After(0,C.refresh) end)
+        self.bagSlots[bag]={icon=icon,title=title,status=status}
+    end
+    panel:Hide()
+    self.bagSlotsFrame=panel
+end
+
+function inv:refreshBagSlots()
+    if not combat() then self.bagSlotsFrame:SetShown(self.bagSlotsOpen==true) end
+    if not self.bagSlotsFrame:IsShown() then return end
+    local item=self.selected
+    local replacing=replaceableBag(item) and not self:context() and not self.carrying
+    self.bagSlotsTitle:SetText(replacing and ("Equip "..item.name) or "Equipped bags")
+    self.bagSlotsHint:SetText(replacing and "Tap a bag slot to equip this bag there." or
+        "Select a bag in your inventory to replace an equipped bag.")
+    for bag,row in ipairs(self.bagSlots) do
+        local id=inventoryBagSlot(bag)
+        local link=id and GetInventoryItemLink and C.text(GetInventoryItemLink("player",id)) or ""
+        local icon=id and GetInventoryItemTexture and GetInventoryItemTexture("player",id)
+        local count=C.number(C_Container.GetContainerNumSlots(bag)) or 0
+        local name=link:match("|h%[(.-)%]|h") or (count>0 and "Equipped bag" or "Empty")
+        row.icon:SetTexture(icon or 133633)
+        row.icon:SetDesaturated(not icon)
+        row.title:SetText(("Bag %d  ·  %s"):format(bag,name))
+        local status=count>0 and (count.." slots") or "Empty slot"
+        if replacing then
+            if item.bag==bag then status=status.."  ·  Move the replacement to another bag first"
+            elseif id then status=status.."  ·  "..(count>0 and "Replace this bag" or "Equip here") end
+        end
+        row.status:SetText(status)
+    end
+end
+
 function inv:build(frame)
     -- top bar: slots, money, search, sort, what's open
     self.slotsPill=pill(frame,0,104)
@@ -625,6 +711,11 @@ function inv:build(frame)
         self.sort=self.sort%#sorts+1; self.offset=0; self:stopScroll(); C.refresh()
     end)
     self.sortLabel=sort; sort:SetFont(STANDARD_TEXT_FONT,14,"")
+    self.bagSlotsButton=control(frame,"Bag slots",104,28,472,0,function()
+        if combat() or self.carrying then return end
+        self.bagSlotsOpen=true
+        C.refresh()
+    end)
     self.ctxPill=pill(frame,472,104)
     self.ctxPill.bg:SetColorTexture(.23,.2,.12,1)
     self.ctxPill.text:SetTextColor(.95,.85,.54)
@@ -710,7 +801,9 @@ function inv:build(frame)
         -- a vendor, bank, mail, trade or auction window: the tap hands the
         -- item to it (the game's container use, from this tap)
         local slotRef=self.actSlot
-        if self.actCtx and slotRef and not combat() then
+        if self.actVerb=="Choose bag slot" and not combat() then
+            self.bagSlotsOpen=true
+        elseif self.actCtx and slotRef and not combat() then
             local use=C_Container.UseContainerItem or UseContainerItem
             local ok=use and pcall(use,slotRef[1],slotRef[2])
             if not ok then notice(self,"The game didn't take that.") end
@@ -745,6 +838,7 @@ function inv:build(frame)
     self.junk,self.junkLabel=control(detail,"Sell all junk",158,16,7,-344,function() self:sellJunk() end)
     self.junkLabel:SetFont(STANDARD_TEXT_FONT,12,"")
     self:buildCarry(frame)
+    self:buildBagSlots(frame)
 end
 -- One item against another (what you wear): item levels, Polestar's score
 -- for your spec where it gives one, and the stat differences (the game's
@@ -946,6 +1040,7 @@ function inv:refresh()
     local ctxNames={merchant="< Back to vendor",bank="Bank open",mail="< Back to mail",trade="< Back to trade",auction="< Back to auction"}
     self.ctxNow=ctx
     self.ctxPill:SetShown(ctx~=nil)
+    self.bagSlotsButton:SetShown(ctx==nil)
     self.ctxPill.text:SetText(ctx and ctxNames[ctx] or "")
     self.sortLabel:SetText(self.carrying and "Bag" or sorts[self.sort])
     for i,t in ipairs(self.tags) do
@@ -1074,6 +1169,7 @@ function inv:refresh()
         self.equipBtn:SetShown(not not (enabled and gear and ctx))
     end
     self:updateAction(o)
+    self:refreshBagSlots()
 end
 local function shown(name) local f=_G[name]; return f and f.IsShown and f:IsShown() end
 function inv:context()
@@ -1087,7 +1183,8 @@ function inv:updateAction(o)
     local ctx,verb=self:context()
     local item=o and o.occupied and not self.carrying and not o.locked
     if not verb and item then
-        if self.isGear(o) then verb="Equip"
+        if replaceableBag(o) then verb="Choose bag slot"
+        elseif self.isGear(o) then verb="Equip"
         else verb="Use" end
     end
     -- Sell junk instead, at a vendor with nothing picked
@@ -1115,7 +1212,7 @@ function inv:updateAction(o)
             self.act:SetAttribute("macrotext","/equip item:"..id)
             self.act:SetAttribute("item",nil)
         else
-            self.act:SetAttribute("type",(key and not ctx) and "item" or nil)
+            self.act:SetAttribute("type",(key and not ctx and verb~="Choose bag slot") and "item" or nil)
             self.act:SetAttribute("item",key)
             self.act:SetAttribute("macrotext",nil)
         end
