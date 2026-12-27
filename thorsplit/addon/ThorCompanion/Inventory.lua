@@ -608,9 +608,23 @@ local function inventoryBagSlot(bag)
     return GetInventorySlotInfo and C.number(GetInventorySlotInfo("Bag"..(bag-1).."Slot"))
 end
 
-local function bagReplacement(item,bag,slot)
-    if not slot or not replaceableBag(item) or item.locked or item.bag==bag then return end
-    return ("/equipslot [nocombat] %d %d %d"):format(slot,item.bag,item.slot)
+function inv:replaceBag(bag)
+    if combat() or self:context() or cursorItem() or self.carrying then return end
+    local item=self.selected
+    if not self.bagSlotsOpen or not replaceableBag(item) or item.bag==bag then return end
+    local slot=inventoryBagSlot(bag)
+    local pickup=C_Container and C_Container.PickupContainerItem
+    local live=readSlot(item.bag,item.slot)
+    if not (slot and pickup and PutItemInBag and ClearCursor and same(item,live)) or live.locked then return end
+    if pcall(pickup,item.bag,item.slot) and cursorItem() then
+        local ok=pcall(PutItemInBag,slot)
+        -- Return an item left on the cursor to inventory after a swap or rejection.
+        if cursorItem() then pcall(ClearCursor) end
+        if not ok then
+            self.bagSwapMessage="WoW could not equip this bag."
+        end
+    end
+    C.refresh()
 end
 
 function inv:buildBagSlots(frame)
@@ -628,29 +642,15 @@ function inv:buildBagSlots(frame)
     self.bagSlotsHint=text(panel,12,-42,550,13)
     self.bagSlots={}
     for bag=1,(NUM_BAG_SLOTS or 4) do
-        local button=CreateFrame("Button",nil,panel,"SecureActionButtonTemplate")
+        local button=CreateFrame("Button",nil,panel)
         button:SetSize(552,50)
         button:SetPoint("TOPLEFT",12,-76-(bag-1)*58)
-        button:RegisterForClicks("AnyUp")
-        button:SetAttribute("useOnKeyDown",false)
-        button:SetAttribute("type","macro")
+        button:SetScript("OnClick",function() self:replaceBag(bag) end)
         C.chromeFill(button,"row")
         local icon=button:CreateTexture(nil,"ARTWORK")
         icon:SetPoint("LEFT",8,0); icon:SetSize(34,34)
         local title=text(button,50,-7,360,15)
         local status=text(button,50,-28,470,12)
-        button:SetScript("PreClick",function(selfButton)
-            if combat() then return end
-            local item=self.selected
-            local live=item and readSlot(item.bag,item.slot)
-            local target=inventoryBagSlot(bag)
-            local macro
-            if self.bagSlotsOpen and item and same(item,live) and not cursorItem() and not self:context() then
-                macro=bagReplacement(live,bag,target)
-            end
-            selfButton:SetAttribute("macrotext",macro)
-        end)
-        button:HookScript("OnClick",function() C_Timer.After(0,C.refresh) end)
         self.bagSlots[bag]={icon=icon,title=title,status=status}
     end
     panel:Hide()
@@ -663,8 +663,9 @@ function inv:refreshBagSlots()
     local item=self.selected
     local replacing=replaceableBag(item) and not self:context() and not self.carrying
     self.bagSlotsTitle:SetText(replacing and ("Equip "..item.name) or "Equipped bags")
-    self.bagSlotsHint:SetText(replacing and "Tap a bag slot to equip this bag there." or
-        "Select a bag in your inventory to replace an equipped bag.")
+    self.bagSlotsHint:SetText(self.bagSwapMessage or (replacing and "Tap a bag slot to equip this bag there." or
+        "Select a bag in your inventory to replace an equipped bag."))
+    self.bagSwapMessage=nil
     for bag,row in ipairs(self.bagSlots) do
         local id=inventoryBagSlot(bag)
         local link=id and GetInventoryItemLink and C.text(GetInventoryItemLink("player",id)) or ""
