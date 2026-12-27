@@ -115,10 +115,17 @@ function P.profile()
     p.class=class or p.class
     return p
 end
+function P.isStick(key) return key=="L3" or key=="R3" end
+local function autoRun(action)
+    return action and (action.t=="bind" and action.v=="TOGGLEAUTORUN"
+        or action.t=="macro" and type(action.v)=="string" and action.v:lower():match("^%s*/cr%s+autorun"))
+end
 function P.get(p,set,key,layer)
     local s=p.sets[set]
     local k=s and s[key]
-    return k and k[layer]
+    local action=k and k[layer]
+    if P.isStick(key) and layer~="bare" and autoRun(action) then return end
+    return action
 end
 function P.put(p,set,key,layer,action)
     p.sets[set]=p.sets[set] or {}
@@ -321,6 +328,7 @@ for i=1,(self:GetAttribute("count") or 0) do
     elseif b:GetAttribute("menukey") then
         local nb=b:GetAttribute("nativebind")
         local plain=b:GetAttribute("L:bare")
+        local run=b:GetAttribute("stickautorun") or (b:GetAttribute("stick") and b:GetAttribute("r:bare:v")=="TOGGLEAUTORUN")
         local any=false
         for c=1,(b:GetAttribute("combos") or 0) do if need[c] then any=true end end
         if plain then
@@ -334,7 +342,11 @@ for i=1,(self:GetAttribute("count") or 0) do
             end
         end
         for c=1,(b:GetAttribute("combos") or 0) do
+            if run and not cmd[c] and (c~=plain or self:GetAttribute("pad-mod")=="1") then need[c]=true end
             if not need[c] and not cmd[c] then cmd[c]=nb end
+        end
+        if run and plain and self:GetAttribute("pad-mod")=="1" then
+            need[plain]=true
         end
     end
     -- A binding key of ours only while it has something to do in the
@@ -449,6 +461,8 @@ if slot then
     self:SetAttribute("action",slot)
     return
 end
+if layer~="bare" and (self:GetAttribute("stickautorun")
+    or (self:GetAttribute("stick") and self:GetAttribute("r:bare:v")=="TOGGLEAUTORUN")) then return false end
 if layer~="bare" and self:GetAttribute("shoulder") then return false end
 if layer=="bare" and self:GetAttribute("menukey") and owner:GetAttribute("pad-mod")=="1" and held then
     owner:SetAttribute("trig-p",nil); owner:SetAttribute("trig-m",nil)
@@ -706,7 +720,15 @@ function P.apply()
         -- LB / RB: only their trigger layers are ours; plain LB / RB stay
         -- the game's (its right-stick targeting)
         local shoulder=key=="LB" or key=="RB"
-        local used=false
+        local stick=P.isStick(key)
+        local nativeRun=false
+        if stick and GetBindingAction then
+            for _,layer in ipairs(P.LAYERS) do
+                local combo=P.combo(key,layer,mods,true)
+                if GetBindingAction(combo,true)=="TOGGLEAUTORUN" then nativeRun=true; break end
+            end
+        end
+        local used=nativeRun
         for _,keys in pairs(bleed) do if keys[key] then used=true end end
         for name in pairs(p.sets) do
             for _,layer in ipairs(P.LAYERS) do
@@ -730,6 +752,8 @@ function P.apply()
             for n,c in ipairs(combos) do b:SetAttribute("combo"..n,c) end
             b:SetAttribute("combos",#combos)
             b:SetAttribute("face",(key=="A" or key=="B" or key=="X" or key=="Y") or nil)
+            b:SetAttribute("stick",stick or nil)
+            b:SetAttribute("stickautorun",nativeRun or nil)
             b:SetAttribute("menukey",(key=="L3" or key=="R3" or key=="ST" or key=="SE") or nil)
             b:SetAttribute("shoulder",shoulder or nil)
             -- Start / Select / LB / RB are ours on every key (LB / RB: a tap
@@ -745,6 +769,7 @@ function P.apply()
             b:SetAttribute("inputbtnmod",shoulder and inputButton(P.KEYS[key]) or nil)
             -- the game's own binding for the key (none: it handles the key itself)
             local own=GetBindingAction and GetBindingAction(P.KEYS[key],false)
+            if nativeRun and GetBindingAction(P.KEYS[key],true)=="TOGGLEAUTORUN" then own="TOGGLEAUTORUN" end
             if own and own:match("^CLICK ThorPad_") then own=nil end
             -- (Start / Select alone: unbound, the game opens its own menu)
             if key=="ST" or key=="SE" then own=nil end
@@ -785,6 +810,7 @@ function P.apply()
                     local a=P.get(p,name,key,layer)
                     if a and a.t=="macro" and type(a.v)=="string" and a.v:match("^/click InputFunctionBindingButton_[%u]+%s*$") then a=nil end
                     local t,v=a and a.t,a and a.t~="clear" and (a.t=="item" and ("item:"..a.v) or a.v) or nil
+                    if stick and layer=="bare" and autoRun(a) then t,v="bind","TOGGLEAUTORUN" end
                     -- Smart attack: rebuilt from what you know now
                     if a and a.t=="macro" and (a.smart or a.name=="Smart attack") and C.smartAttack then v=C.smartAttack().v end
                     -- a form's own spell is cast as /cast (and /cancelform

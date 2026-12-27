@@ -1,5 +1,5 @@
 local addon, C = ...
-local W,H = 600,520
+local W,H = 576,502
 local root, host, heading, body, homeBody, buttons, prev, nextButton, counter, close
 local combatReturn,combatWasActive
 local db, page, elapsed, dirty = nil,nil,0,true
@@ -106,6 +106,13 @@ local function setShown(f,v)
     f:SetShown(v)
     return true
 end
+local function updateBagTab()
+    local tab=buttons and buttons.bags
+    if not (tab and tab.capacity) then return end
+    local count=modules.bags:capacity()
+    tab.capacity:SetText(count or "")
+    tab[3]:SetPoint("CENTER",tab[1],"CENTER",0,count and 7 or 0)
+end
 local function refresh()
     if not root or not root:IsVisible() or not page then return end
     local panel=modules[page]
@@ -187,6 +194,13 @@ end
 function C.cancelOpen(id)
     if waitingPage==id then waitingPage=nil end
     if pendingOpen[id] then pendingOpen[id]=pendingOpen[id]+1 end
+end
+function C.closeTemporaryPage(id,back)
+    C.cancelOpen(id)
+    local fallback=(buttons and buttons[db and db.page]) and db.page or "home"
+    local restore=back and back~=id and modules[back] and back or fallback
+    if combatReturn==id then combatReturn=restore end
+    return page~=id or selectPage(restore,true)
 end
 -- Temporary combat page is never written to SavedVariables. Manual tab
 -- navigation during combat takes precedence and cancels auto-return.
@@ -301,11 +315,11 @@ local function build()
     end)
     nativeButton:Hide()
     body=CreateFrame("Frame",nil,root)
-    body:SetPoint("TOPLEFT",12,-58)
-    body:SetSize(576,360)
+    body:SetPoint("TOPLEFT",0,-54)
+    body:SetSize(W,360)
     homeBody=CreateFrame("Frame",nil,root)
-    homeBody:SetPoint("TOPLEFT",12,-6)
-    homeBody:SetSize(576,450)
+    homeBody:SetPoint("TOPLEFT")
+    homeBody:SetSize(W,450)
     buttons={}
     for i,id in ipairs(order) do
         local p=modules[id]
@@ -314,11 +328,17 @@ local function build()
         p.frame:SetAllPoints(container)
         p:build(p.frame)
         p.frame:Hide()
-        local w=(W-24-(#order-1)*6)/#order
+        local w=(W-(#order-1)*6)/#order
         local b,bg,l=button(root,p.tabTitle,w,48,function() selectPage(id) end)
-        b:SetPoint("BOTTOMLEFT",12+(i-1)*(w+6),10)
+        b:SetPoint("BOTTOMLEFT",(i-1)*(w+6),0)
         b:SetFrameLevel(root:GetFrameLevel()+80) -- (over Home's minimap marks)
         buttons[id]={b,bg,l}
+        if id=="bags" and p.capacity then
+            local capacity=C.label(b,12,{.71,.78,.85})
+            capacity:SetPoint("TOP",l,"BOTTOM",0,-1)
+            buttons[id].capacity=capacity
+            updateBagTab()
+        end
     end
     for _,id in ipairs(extra) do
         local p=modules[id]
@@ -545,6 +565,7 @@ end
 events:SetScript("OnEvent",function(_,event,name)
     if event=="PLAYER_ENTERING_WORLD" then addLook(); C.syncGameCastbar(); hookTooltips() end
     if event=="ADDON_LOADED" then hookTooltips() end
+    if event=="BAG_UPDATE_DELAYED" or event=="PLAYER_ENTERING_WORLD" then updateBagTab() end
     if event=="ADDON_LOADED" and name==addon then
         ThorCompanionDB=ThorCompanionDB or {}
         db=ThorCompanionDB

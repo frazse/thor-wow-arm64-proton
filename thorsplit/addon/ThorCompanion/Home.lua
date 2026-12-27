@@ -227,24 +227,18 @@ function home:build(frame)
     self.castIcon:SetPoint("TOPLEFT",1,-1); self.castIcon:SetPoint("BOTTOMRIGHT",-1,1)
     self.castIcon:SetTexCoord(.08,.92,.08,.92)
     self.cast=bar(frame,31,-236,545,27)
-    -- a soft front: at 30 fps this wide bar moves about 15 pixels a frame,
-    -- which a hard edge shows as jumps
     local cb=self.cast.f
-    local clip=CreateFrame("Frame",nil,cb); clip:SetAllPoints(cb)
-    if clip.SetClipsChildren then clip:SetClipsChildren(true) end
-    local edge=clip:CreateTexture(nil,"ARTWORK")
-    edge:SetTexture("Interface/Buttons/WHITE8X8"); edge:SetWidth(36)
-    local soft=pcall(function()
-        local fill=cb:GetStatusBarTexture()
-        edge:SetPoint("TOPLEFT",fill,"TOPRIGHT"); edge:SetPoint("BOTTOMLEFT",fill,"BOTTOMRIGHT")
-        edge:SetGradient("HORIZONTAL",CreateColor(.75,.53,.2,1),CreateColor(.75,.53,.2,0))
-    end)
-    edge:Hide()
-    self.castEdge=soft and edge or nil
-    -- the texts lie over it; the time has its own place, so the name
-    -- doesn't shift as the number changes
+    cb.icon=self.castIcon
+    cb.fill=cb:GetStatusBarTexture()
+    cb.idle=C.label(cb,16)
+    cb.idle:SetFont(STANDARD_TEXT_FONT,16,"OUTLINE")
+    cb.idle:SetPoint("CENTER")
+    cb.idle:SetText("No cast")
     local top=CreateFrame("Frame",nil,cb); top:SetAllPoints(cb)
     top:SetFrameLevel(cb:GetFrameLevel()+3)
+    cb.words=top
+    top:SetAlpha(0)
+    cb.fill:SetAlpha(0)
     self.cast.text:SetParent(top); self.cast.text:ClearAllPoints(); self.cast.text:SetPoint("CENTER",cb,"CENTER")
     self.castTime=C.label(top,16); self.castTime:SetFont(STANDARD_TEXT_FONT,16,"OUTLINE")
     self.castTime:SetPoint("RIGHT",cb,"RIGHT",-8,0); self.castTime:SetJustifyH("RIGHT")
@@ -352,7 +346,6 @@ function home:build(frame)
     self.coords:SetPoint("TOPRIGHT",self.zone,"BOTTOMRIGHT",0,-2); self.coords:SetJustifyH("RIGHT")
     self.clock=C.label(place,12,{.8,.86,.9}); self.clock:SetFont(STANDARD_TEXT_FONT,12,"OUTLINE")
     self.clock:SetPoint("TOPRIGHT",self.coords,"BOTTOMRIGHT",0,-2); self.clock:SetJustifyH("RIGHT")
-    -- Home body ends at y=450 and the tabs start six units below it.
     self.xp=bar(frame,0,-428,576,22)
     local b=self.xp
     b.h=22
@@ -379,10 +372,29 @@ function home:build(frame)
     end
     self.swingRow:SetFrameLevel(over+10) -- (over the cast bar's "No cast")
 end
--- one frame of a bar (C.animate)
+local function castOpacity(b,alpha)
+    b.fill:SetAlpha(alpha)
+    b.icon:SetAlpha(alpha)
+    b.words:SetAlpha(alpha)
+    b.idle:SetAlpha(1-alpha)
+end
 local function castStep(b)
     local now=GetTime()*1000
+    if b.ended then
+        local t=math.min(1,math.max(0,(now-b.ended)/140))
+        castOpacity(b,b.endAlpha*(1-t*t*(3-2*t)))
+        if t==1 then
+            b.ended=nil
+            b:SetValue(0)
+            b.icon:Hide()
+            C.animate(b,nil)
+        end
+        return
+    end
     b:SetValue(math.max(0,math.min(b.finish-b.start,b.channel and b.finish-now or now-b.start)))
+    local t=math.min(1,math.max(0,(now-b.appeared)/90))
+    b.castAlpha=t*t*(3-2*t)
+    castOpacity(b,b.castAlpha)
 end
 local function copySwing(to,from)
     local sb=from.StatusBar
@@ -421,30 +433,34 @@ function home:live(dt)
         local b=self.cast.f
         if self.castKey~=key then
             self.castKey,self.castEnd=key,finish
+            b.appeared,b.ended=now*1000,nil
             b:SetStatusBarColor(.75,.53,.2,1)
-            if self.castEdge then self.castEdge:Show() end
             if pcall(self.castIcon.SetTexture,self.castIcon,texture) then self.castIcon:Show() end
         end
         local moved=(finish-self.castEnd)/1000
+        if b.start~=start or b.finish~=finish then b:SetMinMaxValues(0,finish-start) end
         b.start,b.finish,b.channel=start,finish,channel
-        b:SetMinMaxValues(0,finish-start); castStep(b)
+        castStep(b)
         C.animate(b,castStep)
         setText(self.cast.text,C.text(cast))
         setText(self.castTime,string.format("%.1fs",math.max(0,finish-now*1000)/1000))
         if math.abs(moved)>=.05 then
             setText(self.castDelay,string.format("%+.1fs",moved))
         else setText(self.castDelay,"") end
-    elseif self.castKey~=false then
+    elseif self.castKey then
         self.castKey=false
-        C.animate(self.cast.f,nil)
-        self.cast.f:SetMinMaxValues(0,1); self.cast.f:SetValue(0); setText(self.cast.text,"No cast")
-        setText(self.castDelay,""); setText(self.castTime,"")
-        if self.castEdge then self.castEdge:Hide() end
-        self.castIcon:SetTexture(nil); self.castIcon:Hide()
+        local b=self.cast.f
+        local ended=GetTime()*1000
+        if ended>=b.finish-45 then
+            b:SetValue(b.channel and 0 or b.finish-b.start)
+            setText(self.castTime,"0.0s")
+        end
+        b.ended,b.endAlpha=ended,b.castAlpha
+        C.animate(b,castStep)
     end
     -- (which swing bars show, and their texts: ten times a second, or at
     -- once when a cast begins or ends)
-    local casting,t=self.castKey and true or false,GetTime()
+    local casting,t=(self.castKey or self.cast.f.ended) and true or false,GetTime()
     if casting~=self.swingCasting or not self.swingAt or t-self.swingAt>=.095 then
         self.swingCasting,self.swingAt=casting,t
         self:swingLive(casting)

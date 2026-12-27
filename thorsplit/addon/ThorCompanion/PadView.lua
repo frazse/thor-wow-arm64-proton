@@ -594,10 +594,11 @@ local function cooldown(s,a)
     setCooldown(s,start,dur)
 end
 -- What the game's own binding on a key does (for keys we leave alone).
-local function native(combo,key)
+local function native(combo,key,layer)
     if not (combo and GetBindingAction) then return end
     local action=GetBindingAction(combo,true)
     if not action or action=="" then return end
+    if layer~="bare" and C.pad.isStick(key) and action=="TOGGLEAUTORUN" then return end
     local slot=tonumber(action:match("^ACTIONBUTTON(%d+)$"))
     local name=action:match("^CLICK ([^:]+)")
     -- our own button on the key: the game's button it falls back to
@@ -693,7 +694,7 @@ end
 local function fill(s,a,combo,key,layer)
     s.hp:Hide()
     s.f:SetAlpha(1)
-    if a==false then a=nil elseif not a then a=gameAction(key,layer) or native(combo,key) end
+    if a==false then a=nil elseif not a then a=gameAction(key,layer) or native(combo,key,layer) end
     if a and a.native then
         s.icon:SetDesaturated(s.grey or false)
         if a.art and a.art.atlas then

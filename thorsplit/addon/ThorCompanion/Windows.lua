@@ -37,15 +37,22 @@ local function follow(page,openEvent,closeEvent,onOpen)
         end
     end)
 end
--- the same for a game frame that has no events of its own (it shows and
--- hides: hooked once it exists)
+local closingBooks,pendingBooks={},{}
+local function closeBookWindow(root)
+    if combat() or not (C.redirectBooks and C.redirectBooks()) or not root:IsShown() then return end
+    closingBooks[root]=true
+    if HideUIPanel then pcall(HideUIPanel,root) end
+    if root:IsShown() then pcall(root.Hide,root) end
+    closingBooks[root]=nil
+end
 local function followFrame(page,names,onOpen)
     local hooked={}
     local function hook()
         for _,n in ipairs(names) do
-            -- ("A.B": a part of a frame)
-            local f=_G
-            for part in n:gmatch("[^%.]+") do f=type(f)=="table" and f[part] or nil end
+            local rootName=n:match("^[^.]+")
+            local root=_G[rootName]
+            local f=root
+            for part in n:sub(#rootName+1):gmatch("[^%.]+") do f=type(f)=="table" and f[part] or nil end
             if f and not hooked[f] and f.HookScript then
                 hooked[f]=true
                 f:HookScript("OnShow",function()
@@ -53,8 +60,16 @@ local function followFrame(page,names,onOpen)
                     if cur~=page then back[page]=cur end
                     if onOpen then pcall(onOpen) end
                     if C.selectPage then C.selectPage(page,true) end
+                    pendingBooks[root]=page
+                    C_Timer.After(0,function()
+                        if pendingBooks[root]~=page or combat() then return end
+                        pendingBooks[root]=nil
+                        if C.currentPage and C.currentPage()==page then closeBookWindow(root) end
+                    end)
                 end)
                 f:HookScript("OnHide",function()
+                    if closingBooks[root] then return end
+                    if pendingBooks[root]==page then pendingBooks[root]=nil end
                     local cur=C.currentPage and C.currentPage()
                     if cur==page and back[page] and C.selectPage then C.selectPage(back[page],true) end
                     back[page]=nil
@@ -63,8 +78,16 @@ local function followFrame(page,names,onOpen)
         end
     end
     local ev=CreateFrame("Frame")
-    ev:RegisterEvent("ADDON_LOADED"); ev:RegisterEvent("PLAYER_LOGIN")
-    ev:SetScript("OnEvent",hook)
+    ev:RegisterEvent("ADDON_LOADED"); ev:RegisterEvent("PLAYER_LOGIN"); ev:RegisterEvent("PLAYER_REGEN_ENABLED")
+    ev:SetScript("OnEvent",function(_,event)
+        if event~="PLAYER_REGEN_ENABLED" then hook(); return end
+        for root,requested in pairs(pendingBooks) do
+            if requested==page then
+                pendingBooks[root]=nil
+                if C.currentPage and C.currentPage()==page then closeBookWindow(root) end
+            end
+        end
+    end)
     hook()
 end
 local function redraw(...)
@@ -105,11 +128,49 @@ local function takeLetter(i)
     end
     return nil
 end
-local takingAll
+local takingAll,mailSession
+local function followMail(mail)
+    local events=CreateFrame("Frame")
+    events:RegisterEvent("MAIL_SHOW")
+    events:RegisterEvent("MAIL_CLOSED")
+    events:RegisterEvent("PLAYER_REGEN_ENABLED")
+    local previous,closing,checkAt
+    local function close()
+        mailSession=nil
+        takingAll=nil
+        events:SetScript("OnUpdate",nil)
+        closing=not C.closeTemporaryPage("mail",previous)
+        if not closing then previous=nil end
+    end
+    local function check(_,dt)
+        checkAt=checkAt-dt
+        if checkAt>0 then return end
+        checkAt=.2
+        local native=_G.MailFrame
+        if native and not native:IsShown() then close() end
+    end
+    events:SetScript("OnEvent",function(_,event)
+        if event=="MAIL_SHOW" then
+            if mailSession then return end
+            local page=C.currentPage and C.currentPage()
+            if page~="mail" then previous=page end
+            closing=false
+            mailSession={}
+            checkAt=.3
+            mail.offset,mail.sel=0,nil
+            C.openLater("mail")
+            events:SetScript("OnUpdate",check)
+        elseif event=="MAIL_CLOSED" or closing then
+            close()
+        end
+    end)
+end
 local function takeAll(page)
-    if takingAll then return end
+    if takingAll or not mailSession then return end
+    local session=mailSession
     takingAll=true
     local function step()
+        if mailSession~=session then return end
         local n=num(call(GetInboxNumItems)) or 0
         for i=n,1,-1 do
             local m=letter(i)
@@ -139,7 +200,7 @@ if C.listPage then
         status=function() return "Your gold: "..money(GetMoney and GetMoney() or 0) end,
     })
     C.register("mail","Mail",mail,true)
-    follow("mail","MAIL_SHOW","MAIL_CLOSED",function() mail.offset=0; mail.sel=nil end)
+    followMail(mail)
     redraw("MAIL_INBOX_UPDATE","UPDATE_PENDING_MAIL")
 end
 
@@ -266,7 +327,315 @@ end
 -- Talents: a tree at a time, 4 columns by its tiers
 ---------------------------------------------------------------------------
 local talents={tab=1}
+-- Point order checked against WoW Forever 1.60.1: https://foreverbase.org/en/classes/priest-leveling/
+local priestRoute={
+    {"Wand Specialization",2,"Use a wand to finish enemies and save mana."},
+    {"Spirit Tap",5,"Kills on experience-granting enemies help recover mana between pulls."},
+    {"Improved Shadow Word: Pain",2,"Keep your main damage-over-time spell active longer."},
+    {"Shadow Reach",2,"Start fights farther away and leave more time to cast."},
+    {"Shadow Focus",1,"Reduce Shadow spell misses while opening the next tier."},
+    {"Mind Flay",1,"Gain a channeled attack that slows enemies."},
+    {"Improved Mind Flay",2,"Strengthen your Mind Flay channel."},
+    {"Shadow Focus",3,"Make Shadow spells land more reliably."},
+    {"Vampiric Embrace",1,"Recover health as you deal Shadow damage."},
+    {"Shadow Weaving",3,"Build up Shadow damage on longer fights."},
+    {"Shadow Focus",4,"Put another point into Shadow spell hit."},
+    {"Silence",1,"Stop enemy spellcasts."},
+    {"Devouring Contagion",2,"Improve your damage-over-time setup."},
+    {"Shadow Focus",5,"Finish investing in Shadow spell hit."},
+    {"Improved Mind Blast",1,"Make Mind Blast available sooner."},
+    {"Early Demise",2,"Improve your finishing damage."},
+    {"Darkness",3,"Increase Shadow damage on the way to Shadowform."},
+    {"Shadowform",1,"Improve Shadow efficiency and reduce physical damage taken."},
+    {"Darkness",5,"Finish the Shadow damage bonus."},
+    {"Twilight Focus",3,"Reduce cast pushback while leveling solo."},
+    {"Twin Disciplines",5,"Strengthen your instant spells."},
+    {"Mental Strength",3,"Build a larger mana pool."},
+    {"Meditation",3,"Keep more mana regeneration while casting."},
+    {"Inner Focus",1,"Save mana on a cast when it matters."},
+    {"Mental Strength",4,"Add another point to your mana pool."},
+}
+-- Leveling point orders from https://foreverbase.org/en/classes/
+local talentGuides={
+    PRIEST={id="shadow",title="Shadow leveling",route=priestRoute},
+    WARRIOR={id="protection",title="Protection leveling",route={
+        {"Shield Specialization",5},
+        {"Improved Revenge",3},
+        {"Improved Thunder Clap",2},
+        {"Master of Defense",2},
+        {"Last Stand",1},
+        {"Improved Thunder Clap",3},
+        {"Improved Bloodrage",1},
+        {"Vanguard",1},
+        {"Improved Bloodrage",2},
+        {"Anticipation",3},
+        {"Concussion Blow",1},
+        {"Focused Rage",3},
+        {"Anticipation",4},
+        {"Bastion",5},
+        {"Shield Slam",1},
+        {"Cruelty",5},
+        {"Unbridled Wrath",5},
+        {"Enrage",5},
+        {"Deflection",5},
+    }},
+    PALADIN={id="retribution",title="Retribution leveling",route={
+        {"Benediction",5},
+        {"Sanctified Judgement",3},
+        {"Improved Judgement",2},
+        {"Pursuit of Justice",2},
+        {"Seal of Command",1},
+        {"Conviction",3},
+        {"Sacred Arbiter",1},
+        {"Two-Handed Weapon Specialization",3},
+        {"Vengeance",3},
+        {"Repentance",1},
+        {"Unyielding Faith",1},
+        {"Champion of the Light",5},
+        {"Unsealed Wrath",1},
+        {"Divine Strength",5},
+        {"Improved Seals",5},
+        {"Holy Conduit",2},
+        {"Divine Intellect",5},
+        {"Precision",3},
+    }},
+    HUNTER={id="beast-mastery",title="Beast Mastery leveling",route={
+        {"Deadly Aspects",5},
+        {"Thick Hide",3},
+        {"Improved Aspect of the Monkey",2},
+        {"Unleashed Fury",5},
+        {"Ferocity",5},
+        {"Intimidation",1},
+        {"Spirit Bond",2},
+        {"Bestial Swiftness",1},
+        {"Pathfinding",1},
+        {"Frenzy",5},
+        {"Bestial Wrath",1},
+        {"Efficiency",5},
+        {"Lethal Attacks",5},
+        {"Aimed Shot",1},
+        {"Improved Arcane Shot",4},
+        {"Mortal Shots",5},
+    }},
+    ROGUE={id="combat",title="Combat leveling",route={
+        {"Remorseless Attacks",2},
+        {"Efficient Strikes",2},
+        {"Coup de Grace",3},
+        {"Deflection",3},
+        {"Precision",2},
+        {"Riposte",1},
+        {"Precision",3},
+        {"Endurance",2},
+        {"Lightning Reflexes",1},
+        {"Flawless Execution",1},
+        {"Aggression",3},
+        {"Weapon Expertise",1},
+        {"Blade Flurry",1},
+        {"Weapon Expertise",2},
+        {"Dual Wield Specialization",2},
+        {"Hack and Slash",5},
+        {"Flash of Steel",1},
+        {"Adrenaline Rush",1},
+        {"Malice",3},
+        {"Improved Slice and Dice",3},
+        {"Ruthlessness",2},
+        {"Malice",5},
+        {"Lethality",2},
+        {"Ruthlessness",3},
+        {"Cold Blood",1},
+        {"Flash of Steel",5},
+    }},
+    SHAMAN={id="enhancement",title="Enhancement leveling",route={
+        {"Thundering Strikes",5},
+        {"Mental Dexterity",3},
+        {"Ancestral Knowledge",2},
+        {"Shamanistic Focus",1},
+        {"Elemental Weapons",3},
+        {"Ancestral Knowledge",3},
+        {"Stormstrike",1},
+        {"Improved Ghost Wolf",2},
+        {"Flurry",2},
+        {"Improved Stormstrike",2},
+        {"Mental Quickness",2},
+        {"Flurry",3},
+        {"Maelstrom Weapon",5},
+        {"Rage of the Farseer",1},
+        {"Flurry",5},
+        {"Spirit Weapons",1},
+        {"Concussion",5},
+        {"Elemental Devastation",3},
+        {"Convection",2},
+        {"Elemental Focus",1},
+        {"Convection",5},
+        {"Reverberation",1},
+        {"Earthbound",1},
+        {"Trial by Fire",1},
+    }},
+    MAGE={id="frost",title="Frost leveling",route={
+        {"Improved Frostbolt",5},
+        {"Precision",3},
+        {"Frostbite",3},
+        {"Ice Lance",1},
+        {"Ice Shards",3},
+        {"Ice Block",1},
+        {"Shatter",3},
+        {"Ice Shards",4},
+        {"Fingers of Frost",2},
+        {"Cold Snap",1},
+        {"Improved Cone of Cold",2},
+        {"Winter's Chill",5},
+        {"Ice Barrier",1},
+        {"Improved Cone of Cold",3},
+        {"Ice Shards",5},
+        {"Improved Channeling",5},
+        {"Arcane Concentration",5},
+        {"Missile Barrage",2},
+        {"Arcane Subtlety",2},
+        {"Arcane Blast",1},
+        {"Arcane Meditation",3},
+    }},
+    WARLOCK={id="affliction",title="Affliction leveling",route={
+        {"Improved Corruption",5},
+        {"Improved Life Tap",2},
+        {"Improved Drains",3},
+        {"Fel Concentration",3},
+        {"Improved Bane of Agony",2},
+        {"Malevolence",5},
+        {"Siphon Life",1},
+        {"Soul Siphon",3},
+        {"Nightfall",2},
+        {"Shadow Mastery",5},
+        {"Wrack",1},
+        {"Pandemic",3},
+        {"Suppression",5},
+        {"Demonic Embrace",5},
+        {"Fel Vitality",3},
+        {"Demonic Energies",2},
+        {"Improved Health Funnel",1},
+    }},
+    DRUID={id="feral",title="Feral leveling",route={
+        {"Ferocity",5},
+        {"Furor",3},
+        {"Feral Swiftness",2},
+        {"Sharpened Claws",2},
+        {"Savage Fury",2},
+        {"Feral Charge",1},
+        {"Blood Frenzy",2},
+        {"Predatory Strikes",3},
+        {"Leader of the Pack",1},
+        {"Predatory Discipline",1},
+        {"Natural Instinct",2},
+        {"Furor",4},
+        {"Rend and Tear",5},
+        {"Shifting Power",1},
+        {"Furor",5},
+        {"Genesis",5},
+        {"Nature's Reach",2},
+        {"Nature's Majesty",2},
+        {"Heart of the Wild",5},
+        {"Naturalist",5},
+    }},
+}
+local function talentTimeline(route,byName)
+    local points,ranks={},{}
+    local nextPoint,completed=nil,0
+    for _,step in ipairs(route) do
+        local name,goal,reason=unpack(step)
+        local talent=byName[name]
+        for rank=(ranks[name] or 0)+1,goal do
+            local known=talent and talent.max>=rank
+            local done=known and talent.rank>=rank
+            local point={name=name,rank=rank,level=10+#points,reason=reason,icon=talent and talent.icon,talent=known and talent or nil,done=done}
+            points[#points+1]=point
+            if done then completed=completed+1 elseif not nextPoint then nextPoint=#points end
+        end
+        ranks[name]=goal
+    end
+    return points,nextPoint,completed
+end
 local CELL=40
+local TIMELINE_ROWS=8
+function talents:showGuideTalent(talent)
+    if not talent then return end
+    self.timeline:Hide()
+    self.tab,self.sel=talent.tab,talent
+    C.refresh()
+end
+function talents:buildTimeline(frame)
+    local panel=CreateFrame("Frame",nil,frame)
+    panel:SetPoint("TOPLEFT"); panel:SetSize(576,396)
+    panel:SetFrameLevel(frame:GetFrameLevel()+15)
+    panel:EnableMouse(true)
+    C.fill(panel,.035,.04,.05)
+    self.timeline=panel
+    local heading=C.label(panel,17)
+    self.timelineHeading=heading
+    heading:SetPoint("TOPLEFT",6,-9)
+    self.timelineProgress=C.label(panel,13,{.71,.78,.85})
+    self.timelineProgress:SetPoint("LEFT",heading,"RIGHT",12,0)
+    local back=C.button(panel,"Back to tree",126,32,function() panel:Hide() end)
+    back:SetPoint("TOPRIGHT",-4,-1)
+    self.timelineRows={}
+    for i=1,TIMELINE_ROWS do
+        local row=CreateFrame("Button",nil,panel)
+        row:SetPoint("TOPLEFT",4,-40-(i-1)*38)
+        row:SetSize(568,35)
+        row.bg=C.fill(row,.08,.105,.13)
+        row.level=C.label(row,12,{.71,.78,.85})
+        row.level:SetPoint("LEFT",8,0)
+        row.icon=row:CreateTexture(nil,"ARTWORK")
+        row.icon:SetPoint("LEFT",58,0)
+        row.icon:SetSize(26,26)
+        row.icon:SetTexCoord(.08,.92,.08,.92)
+        row.name=C.label(row,14)
+        row.name:SetPoint("TOPLEFT",92,-3)
+        row.reason=C.label(row,11,{.71,.78,.85})
+        row.reason:SetPoint("TOPLEFT",92,-19)
+        row.status=C.label(row,12)
+        row.status:SetPoint("RIGHT",-8,0)
+        row:SetScript("OnClick",function() self:showGuideTalent(row.point and row.point.talent) end)
+        self.timelineRows[i]=row
+    end
+    self.timelinePrev=C.button(panel,"Previous",110,34,function() self:pageTimeline(-1) end)
+    self.timelinePrev:SetPoint("BOTTOMLEFT",4,6)
+    self.timelineNext=C.button(panel,"Next",110,34,function() self:pageTimeline(1) end)
+    self.timelineNext:SetPoint("BOTTOMRIGHT",-4,6)
+    self.timelinePageText=C.label(panel,13,{.71,.78,.85})
+    self.timelinePageText:SetPoint("BOTTOM",0,16)
+    panel:EnableMouseWheel(true)
+    panel:SetScript("OnMouseWheel",function(_,delta) self:pageTimeline(delta>0 and -1 or 1) end)
+    panel:Hide()
+end
+function talents:pageTimeline(delta)
+    local points=self.guidePoints
+    if not points or #points==0 then return end
+    local pages=math.ceil(#points/TIMELINE_ROWS)
+    local page=math.max(1,math.min(pages,(self.timelinePage or 1)+delta))
+    self.timelinePage=page
+    self.timelinePageText:SetText(page.." / "..pages)
+    self.timelinePrev:SetEnabled(page>1)
+    self.timelineNext:SetEnabled(page<pages)
+    self.timelineHeading:SetText(self.activeGuide.title)
+    self.timelineProgress:SetText(self.guideCompleted.." / "..#points.." points")
+    for i,row in ipairs(self.timelineRows) do
+        local index=(page-1)*TIMELINE_ROWS+i
+        local point=points[index]
+        row.point=point
+        row:SetShown(point~=nil)
+        if point then
+            local nextUp=index==self.guideNext
+            row.bg:SetColorTexture(nextUp and .12 or .08,nextUp and .27 or .105,nextUp and .34 or .13,1)
+            row.level:SetText("Lv "..point.level)
+            row.icon:SetTexture(point.icon or 134400)
+            row.name:SetText(point.name.."  "..point.rank..(point.talent and "/"..point.talent.max or ""))
+            row.reason:SetText(point.reason or (point.talent and self.tabs[point.talent.tab].l:GetText():gsub("  %d+$","")) or "")
+            row.status:SetText(point.done and "Learned" or nextUp and "Next point" or not point.talent and "Unavailable" or "")
+            if point.done then row.status:SetTextColor(.43,.85,.58)
+            elseif nextUp then row.status:SetTextColor(.55,.88,1)
+            else row.status:SetTextColor(.71,.78,.85) end
+        end
+    end
+end
 function talents:build(frame)
     self.tabs={}
     for i=1,3 do
@@ -307,6 +676,46 @@ function talents:build(frame)
     undo:SetPoint("TOPRIGHT",-100,-8)
     self.applyBtn,self.undoBtn=apply,undo
     apply:Hide(); undo:Hide()
+    self.guideText=C.label(frame,13,{.76,.86,.92})
+    self.guideText:SetPoint("TOPLEFT",4,-333)
+    self.guideText:SetWidth(252)
+    self.guideText:SetWordWrap(true)
+    self.guideButton=C.button(frame,"Show talent",98,36,function() self:showGuideTalent(self.guideTarget) end)
+    self.guideButton:SetPoint("TOPRIGHT",-102,-337)
+    self.timelineButton=C.button(frame,"Timeline",92,36,function()
+        self.timelinePage=math.ceil((self.guideNext or #self.guidePoints)/TIMELINE_ROWS)
+        self.timeline:Show()
+        self:pageTimeline(0)
+    end)
+    self.timelineButton:SetPoint("TOPRIGHT",-4,-337)
+    local chooser,_,chooserLabel=C.button(frame,"Guide",116,36,function()
+        self.guideMenu:SetShown(not self.guideMenu:IsShown())
+    end)
+    chooser:SetPoint("TOPRIGHT",-206,-337)
+    chooserLabel:SetFont(STANDARD_TEXT_FONT,13,"")
+    self.guideChooser,self.guideChooserLabel=chooser,chooserLabel
+    local menu=CreateFrame("Frame",nil,frame)
+    menu:SetSize(190,76)
+    menu:SetPoint("BOTTOMRIGHT",chooser,"TOPRIGHT",0,3)
+    menu:SetFrameLevel(frame:GetFrameLevel()+16)
+    C.fill(menu,.07,.095,.12)
+    menu:Hide()
+    self.guideMenu=menu
+    local route,_,routeLabel=C.button(menu,"Leveling",182,32,function()
+        if C.db and self.classGuide then C.db.talentGuide=self.classGuide.id end
+        menu:Hide()
+        C.refresh()
+    end)
+    route:SetPoint("TOPLEFT",4,-4)
+    routeLabel:SetFont(STANDARD_TEXT_FONT,13,"")
+    self.guideRouteLabel=routeLabel
+    local none=C.button(menu,"None",182,32,function()
+        if C.db then C.db.talentGuide="none" end
+        menu:Hide()
+        C.refresh()
+    end)
+    none:SetPoint("BOTTOMLEFT",4,4)
+    self:buildTimeline(frame)
     self.tip=CreateFrame("GameTooltip","ThorCompanionTalentTip",UIParent,"GameTooltipTemplate")
     local ev=CreateFrame("Frame",nil,frame)
     for _,e in ipairs({"TRAIT_CONFIG_UPDATED","TRAIT_NODE_CHANGED","TRAIT_TREE_CURRENCY_INFO_UPDATED","PLAYER_TALENT_UPDATE","CHARACTER_POINTS_CHANGED"}) do
@@ -465,9 +874,14 @@ function talents:rankText(entry,rank)
     end
     if not lines or #lines==0 then return nil end
     -- (no "Rank 3/5" line: the rank is shown above)
-    local out={}
-    for _,s in ipairs(lines) do if not s:match("^Rank %d+ */ *%d+$") then out[#out+1]=s end end
-    return table.concat(out,"\n")
+    local out,hasDescription={},false
+    for _,line in ipairs(lines) do
+        if not line:match("^Rank %d+ */ *%d+$") then
+            out[#out+1]=line
+            if line~="Passive" and line~="Instant" then hasDescription=true end
+        end
+    end
+    if hasDescription then return table.concat(out,"\n") end
 end
 -- the talent's description: this rank's, and the next rank's
 function talents:describe(t)
@@ -478,24 +892,94 @@ function talents:describe(t)
             local parts={}
             if now then parts[#parts+1]=now end
             if nxt then parts[#parts+1]=(now and "|cffd9b55aNext rank:|r\n" or "")..nxt end
-            return table.concat(parts,"\n\n")
+            return table.concat(parts,"\n\n"),(t.rank==0 or now~=nil) and (t.rank>=t.max or nxt~=nil)
         end
     end
     if t.spell then
         local d=C_Spell and C_Spell.GetSpellDescription and txt(call(C_Spell.GetSpellDescription,t.spell))
-        if d and d~="" then return d end
+        if d and d~="" then return d,not t.entry end
     end
     local tip=self.tip
     tip:SetOwner(UIParent,"ANCHOR_NONE"); tip:ClearLines()
-    if not pcall(tip.SetTalent,tip,t.tab,t.index) then return "" end
+    local ok=pcall(tip.SetTalent,tip,t.tab,t.index)
     local lines={}
-    for i=2,tip:NumLines() do
+    for i=2,ok and tip:NumLines() or 0 do
         local fs=_G["ThorCompanionTalentTipTextLeft"..i]
         local s=fs and txt(fs:GetText())
         if s and s~="" then lines[#lines+1]=s end
     end
     tip:Hide()
-    return table.concat(lines,"\n")
+    return table.concat(lines,"\n"),not t.entry and #lines>0
+end
+function talents:inspect(talent)
+    local job={}
+    self.descriptionJob=job
+    local tries=0
+    local function update()
+        if self.descriptionJob~=job or (tries>0 and not self.dText:IsVisible()) then return end
+        local text,ready=self:describe(talent)
+        if text~="" then self.dText:SetText(text) end
+        if ready then return end
+        if tries==0 and talent.spell and C_Spell then
+            call(C_Spell.RequestLoadSpellData,talent.spell)
+        end
+        tries=tries+1
+        if tries<=8 then C_Timer.After(.15,update)
+        elseif text=="" then self.dText:SetText("Description unavailable.") end
+    end
+    self.dText:SetText("Loading description…")
+    update()
+end
+function talents:updateGuide(tr,tabs)
+    local _,class=UnitClass("player")
+    local guide=talentGuides[class]
+    self.classGuide=guide
+    local saved=C.db and C.db.talentGuide
+    self.activeGuide=guide and (not saved or saved==guide.id) and guide or nil
+    self.guideTarget=nil
+    self.guideChooser:SetShown(guide~=nil)
+    self.guideText:SetShown(self.activeGuide~=nil)
+    self.guideButton:Hide()
+    self.timelineButton:SetShown(self.activeGuide~=nil and tabs>0)
+    if guide then
+        self.guideRouteLabel:SetText(guide.title)
+        self.guideChooserLabel:SetText(self.activeGuide and "Guide" or "Guide: None")
+    else
+        self.guideMenu:Hide()
+    end
+    if not self.activeGuide or tabs==0 then
+        self.timeline:Hide()
+        if self.activeGuide then self.guideText:SetText("Open your talent tree to see the next point.") end
+        return
+    end
+    local byName={}
+    for tab=1,tabs do
+        if tr then
+            for _,t in ipairs(tr.byTab[tab] or {}) do byName[t.name]=t end
+        else
+            for index=1,(num(call(GetNumTalents,tab)) or 0) do
+                local name,icon,_,_,rank,max,_,meets=call(GetTalentInfo,tab,index)
+                if name then
+                    byName[name]={tab=tab,index=index,name=name,icon=icon,rank=num(rank) or 0,max=num(max) or 1,meets=meets}
+                end
+            end
+        end
+    end
+    self.guidePoints,self.guideNext,self.guideCompleted=talentTimeline(self.activeGuide.route,byName)
+    if self.timeline:IsShown() then self:pageTimeline(0) end
+    local nextPoint=self.guideNext and self.guidePoints[self.guideNext]
+    local target=nextPoint and nextPoint.talent
+    self.guideTarget=target
+    if not target then
+        local message=nextPoint and ("Can't match "..nextPoint.name.." to this talent tree.") or "All guide points allocated."
+        self.guideText:SetText(message)
+        return
+    end
+    local status=self:unspent()==0 and "No points available"
+        or ((tr and not target.canBuy or not tr and target.meets==false) and "Requirements pending")
+    self.guideText:SetText(("Lv %d: %s %d/%d\n%s"):format(
+        nextPoint.level,target.name,nextPoint.rank,target.max,status or nextPoint.reason or self.activeGuide.title))
+    self.guideButton:Show()
 end
 function talents:refresh()
     -- the classic calls when they answer, else the trait tree
@@ -519,6 +1003,7 @@ function talents:refresh()
         else t.b:Hide() end
     end
     self.points:SetText(self:unspent().." points left")
+    self:updateGuide(tr,tabs)
     local tab=math.min(self.tab,math.max(1,tabs))
     local shown=0
     local found
@@ -544,7 +1029,11 @@ function talents:refresh()
             b.talent={tab=tab,index=i,name=txt(name),rank=r,max=m,meets=meets,
                 node=node and node.node,entry=node and node.entry,spell=node and node.spell,choice=node and node.choice}
             if self.sel and self.sel.tab==tab and self.sel.index==i then found=b.talent end
-            b.bg:SetColorTexture((self.sel and self.sel.index==i and self.sel.tab==tab) and .4 or .13,(self.sel and self.sel.index==i and self.sel.tab==tab) and .33 or .16,.2,1)
+            local selected=self.sel and self.sel.index==i and self.sel.tab==tab
+            local recommended=self.guideTarget and self.guideTarget.tab==tab and self.guideTarget.index==i
+            if selected then b.bg:SetColorTexture(.4,.33,.2,1)
+            elseif recommended then b.bg:SetColorTexture(.25,.68,.78,1)
+            else b.bg:SetColorTexture(.13,.16,.2,1) end
             b:Show()
         end
     end
@@ -553,9 +1042,10 @@ function talents:refresh()
     local t=self.sel
     if t then
         self.dName:SetText(t.name); self.dRank:SetText("Rank "..t.rank.." / "..t.max..((t.node and not t.meets) and "  ·  locked" or ""))
-        self.dText:SetText(self:describe(t))
+        self:inspect(t)
         self.learnBtn:SetShown(t.rank<t.max)
     else
+        self.descriptionJob=nil
         self.dName:SetText("Tap a talent"); self.dRank:SetText(""); self.dText:SetText(""); self.learnBtn:Hide()
     end
     self.status:SetText(self.msg or "")

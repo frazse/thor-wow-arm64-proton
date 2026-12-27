@@ -97,8 +97,14 @@ end
 local owner,gameAlpha,busy,hooked,names={},{},{},{},{}
 -- (window mode, one screen: the game's frames all stay as they are)
 local function oneScreen() return C.windowMode and C.windowMode() end
+function C.redirectBooks()
+    local dashboard=C.dashboard and C.dashboard()
+    return C.db and C.db.enabled and dashboard and dashboard:IsVisible()
+        and not oneScreen() and settings().books
+end
 local function wanted(f)
     local g=owner[f]
+    if g=="books" then return false end
     -- (the quest tracker is only ever hidden by choice, so there too)
     if oneScreen() and g~="tracker" then return false end
     if not (g and C.db and settings()[g]) then return false end

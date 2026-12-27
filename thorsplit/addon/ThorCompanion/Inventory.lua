@@ -1030,6 +1030,21 @@ function inv:sellJunk()
     end
     notice(self,sold>0 and ("Sold "..sold.." junk item"..(sold==1 and "" or "s")..".") or "The vendor didn't take them.")
 end
+function inv:capacity()
+    local api=C_Container
+    if not (api and api.GetContainerNumSlots and api.GetContainerNumFreeSlots) then return end
+    local used,total=0,0
+    for bag=0,(NUM_BAG_SLOTS or 4) do
+        local slots=C.number(api.GetContainerNumSlots(bag)) or 0
+        if slots>0 then
+            local free=C.number(api.GetContainerNumFreeSlots(bag))
+            if not free then return end
+            used=used+slots-free
+            total=total+slots
+        end
+    end
+    if total>0 then return used.."/"..total end
+end
 C.register("bags","Bags",inv)
 local opener=CreateFrame("Frame")
 -- (a vendor, the mailbox, a trade and the auction house open their own

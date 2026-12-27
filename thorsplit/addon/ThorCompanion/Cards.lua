@@ -261,47 +261,6 @@ local function mine(a)
     end)
     return ok and yes
 end
--- In combat the target's auras are secret to addons ("cannot be accessed
--- when secret while tainted"), so the debuff icons the game's own target
--- frame shows are mirrored instead: their pictures and cooldowns are only
--- passed on, never read.
-local function gameTargetDebuffs(max)
-    local tf=_G.TargetFrame
-    if not tf then return {} end
-    local found={}
-    local function consider(b)
-        local okV,vis=pcall(b.IsVisible,b)
-        if not (okV and vis) then return end
-        local icon=b.Icon or b.icon
-        if not (icon and icon.GetTexture) then return end
-        -- (a debuff has a coloured border; a buff doesn't)
-        local debuff=b.Border~=nil or b.DebuffBorder~=nil
-        if not debuff then return end
-        local okL,l=pcall(b.GetLeft,b); local okT,t=pcall(b.GetTop,b)
-        found[#found+1]={b=b,icon=icon,cd=b.Cooldown or b.cooldown,x=okL and C.number(l) or 0,y=okT and C.number(t) or 0}
-    end
-    local pools=tf.auraPools
-    if pools and pools.EnumerateActive then
-        pcall(function() for b in pools:EnumerateActive() do consider(b) end end)
-    end
-    for i=1,16 do
-        local b=_G["TargetFrameDebuff"..i]
-        if b then consider(b) end
-    end
-    if #found==0 then
-        local function walk(f,depth)
-            if depth>3 then return end
-            for _,c in ipairs({f:GetChildren()}) do consider(c); walk(c,depth+1) end
-        end
-        pcall(walk,tf,0)
-    end
-    -- (in the order the game lays them out: top row first, left to right)
-    table.sort(found,function(a,b) if math.abs(a.y-b.y)>2 then return a.y>b.y end return a.x<b.x end)
-    local out={}
-    for i=1,math.min(max,#found) do out[i]={mirror=found[i]} end
-    return out
-end
-C.gameTargetDebuffs=gameTargetDebuffs
 -- By aura instance: the IDs are given out in combat, and each aura's data
 -- and its duration object are passed on to the icon and cooldown widgets
 -- without being read.
@@ -324,11 +283,7 @@ local function byInstance(max,log)
     end
     return out
 end
--- Your spells that land on the target, timed from your own casts: in
--- combat the game hides every aura API from addons, but your casts (their
--- spell IDs) still come through. A spell counts when its description says
--- how long it lasts ("... over 18 sec", "for 10 sec"); kept per target.
-local durations,tracked={},{}
+local durations={}
 local function lasts(id)
     if durations[id]~=nil then return durations[id] or nil end
     local d=false
@@ -344,37 +299,64 @@ local function lasts(id)
     durations[id]=d
     return d or nil
 end
-local function targetKey()
-    local ok,g=pcall(UnitGUID,"target")
-    if ok and C.readable(g) and type(g)=="string" then return g end
-    return "current"
+local targetCasts,targetEffects={},{}
+local lastTarget
+local function targetIdentity()
+    local guid=UnitGUID("target")
+    if C.readable(guid) then return guid end
 end
 do
     local f=CreateFrame("Frame")
+    f:RegisterUnitEvent("UNIT_SPELLCAST_SENT","player")
     f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED","player")
     f:RegisterEvent("PLAYER_TARGET_CHANGED")
-    f:SetScript("OnEvent",function(_,event,_,_,id)
-        if event=="PLAYER_TARGET_CHANGED" then tracked.current=nil return end
-        local okId,sid=pcall(function() return tonumber(id) end)
-        if not (okId and sid) then return end
-        local okH,hostile=pcall(function() return UnitExists("target") and UnitCanAttack("player","target") and true or false end)
-        if not (okH and hostile) then return end
-        local d=lasts(sid)
-        if not d then return end
-        local key=targetKey()
-        tracked[key]=tracked[key] or {}
-        tracked[key][sid]={at=GetTime(),dur=d,icon=(C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(sid)) or nil}
+    f:SetScript("OnEvent",function(_,event,_,a,b)
+        if event=="PLAYER_TARGET_CHANGED" then
+            targetCasts={}
+            lastTarget=nil
+            return
+        end
+        if event=="UNIT_SPELLCAST_SENT" then
+            if not (C.readable(a) and type(a)=="string" and C.readable(b) and type(b)=="string") then return end
+            local ok,attack=pcall(UnitCanAttack,"player","target")
+            if not (ok and C.readable(attack) and attack) then return end
+            local name=C.text(UnitName("target"))
+            if name=="" or a~=name then return end
+            local now=GetTime()
+            for cast,pending in pairs(targetCasts) do
+                if now-pending.at>60 then targetCasts[cast]=nil end
+            end
+            targetCasts[b]={guid=targetIdentity(),at=now}
+            return
+        end
+        if not (C.readable(a) and type(a)=="string") then return end
+        local pending=targetCasts[a]
+        targetCasts[a]=nil
+        local id=C.number(b)
+        local duration=pending and id and lasts(id)
+        if not duration then return end
+        local guid=pending.guid or targetIdentity()
+        local effects=guid and targetEffects[guid] or lastTarget or {}
+        local texture=C_Spell and C_Spell.GetSpellTexture or GetSpellTexture
+        local icon=texture and texture(id)
+        if not icon then return end
+        effects[id]={estimated=true,icon=icon,start=GetTime(),duration=duration}
+        if guid then targetEffects[guid]=effects end
+        lastTarget=effects
     end)
 end
-local function trackedDebuffs(max)
-    local list=tracked[targetKey()]
-    if not list then return {} end
-    local okD,dead=pcall(UnitIsDead,"target")
-    if okD and dead==true then return {} end
+local function estimatedDebuffs(max)
+    local guid=targetIdentity()
+    local effects=guid and targetEffects[guid] or lastTarget
     local now,out=GetTime(),{}
-    for id,t in pairs(list) do
-        if now>=t.at+t.dur then list[id]=nil
-        else out[#out+1]={own=true,icon=t.icon,start=t.at,dur=t.dur} end
+    for key,auras in pairs(targetEffects) do
+        for id,a in pairs(auras) do
+            if a.start+a.duration<=now then auras[id]=nil end
+        end
+        if not next(auras) then targetEffects[key]=nil end
+    end
+    for _,a in pairs(effects or {}) do
+        if a.start+a.duration>now then out[#out+1]=a end
     end
     table.sort(out,function(a,b) return a.start<b.start end)
     while #out>max do table.remove(out) end
@@ -384,9 +366,7 @@ function C.targetDebuffs(max)
     if InCombatLockdown and InCombatLockdown() then
         local list=byInstance(max)
         if list and #list>0 then return list end
-        list=trackedDebuffs(max)
-        if #list>0 then return list end
-        return gameTargetDebuffs(max)
+        return estimatedDebuffs(max)
     end
     local out={}
     for i=1,40 do
@@ -432,7 +412,7 @@ function C.targetAurasLog()
     end
     byInstance(8,say)
     local n=#C.targetDebuffs(8)
-    say("card would show "..n.." (mirrored from the game's target frame: "..#gameTargetDebuffs(8)..")")
+    say("card would show "..n)
     local bc=C.targetBuffContainer
     -- (each value on its own: any of them can be secret)
     local function safe(fn)
@@ -468,6 +448,15 @@ function C.targetAurasLog()
     if C_UnitAuras then for k in pairs(C_UnitAuras) do keys[#keys+1]=k end end
     table.sort(keys); say("C_UnitAuras: "..table.concat(keys,","))
 end
+local function targetLevelColor(level)
+    if level==-1 then return 1,0,0 end
+    if not level or level<1 then return 1,.82,0 end
+    if GetCreatureDifficultyColor then
+        local ok,c=pcall(GetCreatureDifficultyColor,level)
+        if ok and type(c)=="table" and c.r then return c.r,c.g,c.b end
+    end
+    return difficulty(level)
+end
 -- (its cast bar runs on the game's clock, every frame)
 local function clockStep(b) b:SetValue(GetTime()*1000) end
 register("target",{title="Target",
@@ -477,7 +466,10 @@ register("target",{title="Target",
         f:SetSize(w,h)
         C.fill(f,.085,.115,.15)
         local o={frame=f,auras={}}
-        o.name=text(f,13,{.92,.95,.98}); o.name:SetPoint("TOPLEFT",6,-6); o.name:SetWidth(w-12)
+        o.level=text(f,13); o.level:SetPoint("TOPRIGHT",-6,-6); o.level:SetJustifyH("RIGHT")
+        o.name=text(f,13,{.92,.95,.98}); o.name:SetPoint("TOPLEFT",6,-6)
+        o.name:SetPoint("TOPRIGHT",o.level,"TOPLEFT",-6,0)
+        if o.name.SetMaxLines then o.name:SetMaxLines(1) end
         o.hp=statusBar(f,.75,.27,.22); o.hp:SetPoint("TOPLEFT",6,-24); o.hp:SetSize(w-12,10)
         o.cast=statusBar(f,.79,.54,.18); o.cast:SetPoint("TOPLEFT",6,-40); o.cast:SetSize(w-12,8)
         o.castText=text(f,11,{.85,.7,.35}); o.castText:SetPoint("TOPLEFT",6,-50); o.castText:SetWidth(w-12)
@@ -517,9 +509,9 @@ register("target",{title="Target",
     update=function(o)
         if not UnitExists("target") then return end
         local level=C.number(UnitLevel("target"))
-        local r,g,b=difficulty(level and level>0 and level or 99)
-        o.name:SetText(string.format("%s |cff%02x%02x%02x%s|r",C.text(UnitName("target"),"Target"),r*255,g*255,b*255,
-            (level and level>0) and level or "??"))
+        o.name:SetText(C.text(UnitName("target"),"Target"))
+        o.level:SetText(level and level>0 and tostring(level) or "??")
+        o.level:SetTextColor(targetLevelColor(level))
         unitBar(o.hp,UnitHealth("target"),UnitHealthMax("target"))
         local friend=friendlyTarget()
         if friend then o.hp:SetStatusBarColor(.25,.75,.3,1) else o.hp:SetStatusBarColor(.75,.27,.22,1) end
@@ -542,9 +534,9 @@ register("target",{title="Target",
         local shown=#list
         for i,a in ipairs(list) do
             local f=o.auras[i]
-            if a.own then
-                if a.icon then pcall(f.icon.SetTexture,f.icon,a.icon) end
-                f.cd:SetCooldown(a.start,a.dur)
+            if a.estimated then
+                pcall(f.icon.SetTexture,f.icon,a.icon)
+                f.cd:SetCooldown(a.start,a.duration)
             elseif a.instance then
                 if a.icon then pcall(f.icon.SetTexture,f.icon,a.icon) end
                 local okS=false
@@ -554,14 +546,6 @@ register("target",{title="Target",
                 if not okS then
                     okS=pcall(function() f.cd:SetCooldown(a.data.expirationTime-a.data.duration,a.data.duration) end)
                 end
-                if not okS then f.cd:Clear() end
-            elseif a.mirror then
-                local m=a.mirror
-                pcall(function() f.icon:SetTexture(m.icon:GetTexture()) end)
-                local okS=m.cd and pcall(function()
-                    local s,d=m.cd:GetCooldownTimes()
-                    f.cd:SetCooldown(s/1000,d/1000)
-                end)
                 if not okS then f.cd:Clear() end
             else
                 pcall(f.icon.SetTexture,f.icon,a.icon)
