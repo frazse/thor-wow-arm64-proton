@@ -664,20 +664,42 @@ function inv:build(frame)
     self.scrollThumb:SetColorTexture(.46,.79,.87,.85)
     self.slots,self.headers={},{}
     -- the selected item: name, compare / details, actions
-    local detail=box(frame,404,-36,172,VIEW_HEIGHT)
+    local detail=box(frame,404,-36,172,C.PAGE_H-36)
     self.itemName=text(detail,7,-6,158,15)
     if self.itemName.SetMaxLines then self.itemName:SetMaxLines(2) end
     self.itemTag=text(detail,7,-42,158,13)
-    self.itemInfo=text(detail,7,-60,158,13)
-    -- (below the tag line, which can wrap to a second line)
-    self.itemInfo:ClearAllPoints(); self.itemInfo:SetPoint("TOPLEFT",self.itemTag,"BOTTOMLEFT",0,-5)
-    if self.itemInfo.SetMaxLines then self.itemInfo:SetMaxLines(7) end
-    self.status=text(detail,7,-146,158,12)
+    local details=CreateFrame("ScrollFrame",nil,detail)
+    details:SetPoint("TOPLEFT",self.itemTag,"BOTTOMLEFT",0,-5)
+    details:SetPoint("BOTTOMRIGHT",detail,"TOPRIGHT",-7,-207)
+    details:EnableMouse(true)
+    details:EnableMouseWheel(true)
+    local body=CreateFrame("Frame",nil,details)
+    body:SetSize(154,1)
+    details:SetScrollChild(body)
+    self.itemInfo=text(body,0,0,154,13)
+    self.detailScroll,self.detailBody=details,body
+    local function scroll(y)
+        details:SetVerticalScroll(clamp(y,0,math.max(0,body:GetHeight()-details:GetHeight())))
+    end
+    details:SetScript("OnMouseWheel",function(_,d) scroll(details:GetVerticalScroll()-d*40) end)
+    details:SetScript("OnMouseDown",function(f,button)
+        if button~="LeftButton" then return end
+        local _,y=GetCursorPosition()
+        local start=f:GetVerticalScroll()
+        f:SetScript("OnUpdate",function()
+            local _,now=GetCursorPosition()
+            scroll(start+(now-y)/f:GetEffectiveScale())
+        end)
+    end)
+    local function stopDetails(f) f:SetScript("OnUpdate",nil) end
+    details:SetScript("OnMouseUp",stopDetails)
+    details:SetScript("OnHide",stopDetails)
+    self.status=text(detail,7,-210,158,12)
     if self.status.SetMaxLines then self.status:SetMaxLines(1) end
     -- the main action follows what's open (see updateAction): a secure
     -- button doing the game's item action on the slot, aimed out of combat
     local act=CreateFrame("Button","ThorCompanionBagAction",detail,"SecureActionButtonTemplate")
-    act:SetSize(158,34); act:SetPoint("TOPLEFT",7,-164)
+    act:SetSize(158,28); act:SetPoint("TOPLEFT",7,-228)
     act:RegisterForClicks("AnyUp")
     act:SetAttribute("useOnKeyDown",false)
     local abg=C.fill(act,.12,.29,.21)
@@ -698,7 +720,7 @@ function inv:build(frame)
     self.act,self.actLabel=act,alab
     -- Equip: secure, the game's /equip (equipping from addon code is blocked)
     local eb=CreateFrame("Button","ThorCompanionBagEquip",detail,"SecureActionButtonTemplate")
-    eb:SetSize(158,30); eb:SetPoint("TOPLEFT",7,-202)
+    eb:SetSize(158,26); eb:SetPoint("TOPLEFT",7,-260)
     eb:RegisterForClicks("AnyUp")
     eb:SetAttribute("useOnKeyDown",false)
     local ebg=C.fill(eb,.105,.13,.16)
@@ -708,19 +730,20 @@ function inv:build(frame)
     eb:HookScript("OnClick",function() C.refresh() end)
     eb:SetAttribute("type","macro")
     self.equipBtn=eb
-    self.pick=control(detail,"Move",158,28,7,-236,function() useSlot(self,false) end)
-    self.cancel=control(detail,"Cancel move",158,28,7,-236,function()
+    self.pick=control(detail,"Move",158,26,7,-290,function() useSlot(self,false) end)
+    self.cancel=control(detail,"Cancel move",158,26,7,-290,function()
         if combat() then return notice(self,"Leave combat to cancel.") end
         if self.carrying and cursorItem() and ClearCursor then pcall(ClearCursor) end
         self.carrying=not not cursorItem()
         notice(self,self.carrying and "Finish the cursor action in the game." or "Move cancelled.")
     end)
-    self.minus=control(detail,"-",30,28,7,-268,function() self.amount=math.max(1,self.amount-1); C.refresh() end)
-    self.split,self.splitLabel=control(detail,"Split",90,28,41,-268,function() useSlot(self,true) end)
-    self.plus=control(detail,"+",30,28,135,-268,function()
+    self.minus=control(detail,"-",30,24,7,-320,function() self.amount=math.max(1,self.amount-1); C.refresh() end)
+    self.split,self.splitLabel=control(detail,"Split",90,24,41,-320,function() useSlot(self,true) end)
+    self.plus=control(detail,"+",30,24,135,-320,function()
         self.amount=math.min(math.max(1,(self.selected and self.selected.count or 1)-1),self.amount+1); C.refresh()
     end)
-    self.junk,self.junkLabel=control(detail,"Sell all junk",158,26,7,-298,function() self:sellJunk() end)
+    self.junk,self.junkLabel=control(detail,"Sell all junk",158,16,7,-344,function() self:sellJunk() end)
+    self.junkLabel:SetFont(STANDARD_TEXT_FONT,12,"")
     self:buildCarry(frame)
 end
 -- One item against another (what you wear): item levels, Polestar's score
@@ -799,20 +822,27 @@ local function recipeDetails(o,lines)
     local skillPattern=tooltipPattern(ITEM_MIN_SKILL or "Requires %s (%d)")
     local usePrefix=(ITEM_SPELL_TRIGGER_ONUSE or "Use:"):match("^(.-)%%s") or ITEM_SPELL_TRIGGER_ONUSE or "Use:"
     local afterUse=false
+    local preview={}
+    local itemLevelPattern=tooltipPattern(ITEM_MIN_LEVEL or "Requires Level %d")
     for i,line in ipairs(lines or {}) do
         if i>1 and C.readable(line) and type(line)=="table" then
             local text=C.text(line.leftText):gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r","")
-            if text==(ITEM_SPELL_KNOWN or "Already known") then known=true end
+            local already=text==(ITEM_SPELL_KNOWN or "Already known")
+            if already then known=true end
+            local first,second=text:match(skillPattern)
+            if text~="" and not already and not first then
+                local right=C.text(line.rightText)
+                preview[#preview+1]=text..(right~="" and ("  "..right) or "")
+            end
             if usePrefix~="" and text:sub(1,#usePrefix)==usePrefix then afterUse=true end
             if not afterUse then
-                local first,second=text:match(skillPattern)
                 if first then
                     if tonumber(first) then first,second=second,first end
                     skillName,minSkill=first,tonumber(second)
                     profession=profession or first
                 end
                 local color=line.leftColor
-                if text~="" and (not first or first~=profession) and not blocked and C.readable(color) and color
+                if text~="" and not text:match(itemLevelPattern) and (not first or first~=profession) and not blocked and C.readable(color) and color
                     and (C.number(color.r) or 0)>.8 and (C.number(color.g) or 1)<.35 and (C.number(color.b) or 1)<.35 then
                     blocked=text
                 end
@@ -846,6 +876,10 @@ local function recipeDetails(o,lines)
     else
         info[#info+1]="|cff79dc9bReady to learn|r"
     end
+    if #preview>0 then
+        info[#info+1]=""
+        for _,line in ipairs(preview) do info[#info+1]=line end
+    end
     return table.concat(info,"\n"),profession
 end
 local function getTooltip(o)
@@ -858,7 +892,6 @@ local function getTooltip(o)
             local s=C.text(line.leftText)
             local r=C.text(line.rightText)
             if i>1 and s~="" then lines[#lines+1]=s..(r~="" and ("  "..r) or "") end
-            if #lines>=7 then break end
         end
         if #lines>0 then return table.concat(lines,"\n") end
     end
@@ -1013,6 +1046,16 @@ function inv:refresh()
     self.itemTag:SetTextColor(tr,tg,tb)
     local cmp=o and category(o)==2 and compare(o)
     self.itemInfo:SetText(cmp or tooltip)
+    self.detailBody:SetHeight(math.max(1,self.itemInfo:GetStringHeight()))
+    if self.detailScroll.UpdateScrollChildRect then self.detailScroll:UpdateScrollChildRect() end
+    local detailKey=o and (o.key..":"..tostring(o.id)) or ""
+    if detailKey~=self.detailKey then
+        self.detailKey=detailKey
+        self.detailScroll:SetVerticalScroll(0)
+    else
+        local max=math.max(0,self.detailBody:GetHeight()-self.detailScroll:GetHeight())
+        self.detailScroll:SetVerticalScroll(math.min(max,self.detailScroll:GetVerticalScroll()))
+    end
     self.status:SetText(self.message or "")
     local enabled=o and o.occupied and not self.carrying and not combat() and not o.locked
     local canSplit=enabled and o.count>1

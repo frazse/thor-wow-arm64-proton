@@ -207,6 +207,49 @@ local function rankRecipes(recipes)
     return list
 end
 local prof={sel=nil,offset=0,cat=nil,onlyMake=false,log={},open=nil}
+local function craftProgress(job,now)
+    local elapsed=job.started and math.max(0,math.min(now-job.started,job.duration)) or 0
+    local each=job.duration and elapsed/job.duration or 0
+    local done=math.min(job.count,job.completed+each)
+    local left=job.duration and math.max(0,(job.count-done)*job.duration) or nil
+    return each,done,left
+end
+local function craftBar(parent,y,height,r,g,b)
+    local bar=CreateFrame("StatusBar",nil,parent)
+    bar:SetPoint("TOPLEFT",0,y); bar:SetSize(576,height)
+    C.fill(bar,.09,.13,.16)
+    bar:SetStatusBarTexture("Interface/Buttons/WHITE8X8")
+    bar:SetStatusBarColor(r,g,b,1)
+    bar:SetMinMaxValues(0,1); bar:SetValue(0)
+    return bar
+end
+local function tickCraft(progress)
+    local job=progress.job
+    local each,done,left=craftProgress(job,GetTime())
+    progress.total:SetValue(job.count>1 and 1-done/job.count or done)
+    progress.each:SetValue(each)
+    local remaining=left and ("   %.1fs"):format(left) or ""
+    local label=job.count>1 and ("%s   %d/%d"):format(job.name,job.completed,job.count) or job.name
+    local text=label..remaining
+    if progress.text~=text then progress.text=text; progress.label:SetText(text) end
+end
+function prof:syncCraftProgress()
+    local progress=self.progress
+    local job=self.batch
+    progress.job=job
+    progress:SetShown(job~=nil)
+    self.status:SetShown(job==nil)
+    if not job then C.animate(progress,nil); return end
+    progress.each:SetShown(job.count>1)
+    tickCraft(progress)
+    C.animate(progress,tickCraft)
+end
+function prof:endCraft(job)
+    if self.batch~=job then return end
+    self.batch=nil
+    self:syncCraftProgress()
+    if C.currentPage and C.currentPage()=="professions" then C.refresh() end
+end
 local ROWS=6
 function prof:build(frame)
     -- professions: a secure button each (casting the profession opens it)
@@ -308,8 +351,15 @@ function prof:build(frame)
     if self.dName.SetMaxLines then self.dName:SetMaxLines(2) end
     self.dInfo=C.label(d,11,{.75,.8,.84}); self.dInfo:SetPoint("TOPLEFT",6,-48); self.dInfo:SetWidth(218); self.dInfo:SetJustifyH("LEFT")
     if self.dInfo.SetWordWrap then self.dInfo:SetWordWrap(true) end
+    self.quantity=5
+    self.qtyMinus=C.button(d,"−",34,25,function() self.quantity=math.max(1,self.quantity-1); C.refresh() end)
+    self.qtyMinus:SetPoint("BOTTOMLEFT",6,74)
+    self.qtyPlus=C.button(d,"+",34,25,function() self.quantity=math.min(999,self.quantity+1); C.refresh() end)
+    self.qtyPlus:SetPoint("BOTTOMRIGHT",-6,74)
+    self.qtyText=C.label(d,12)
+    self.qtyText:SetPoint("BOTTOM",0,80)
     self.acts={}
-    for i,a in ipairs({{"Create 1",1},{"Create 5",5},{"Create all","all"},{"Track",nil}}) do
+    for i,a in ipairs({{"Create 1",1},{"Create 5","quantity"},{"Create all","all"},{"Track",nil}}) do
         local col,row=(i-1)%2,math.floor((i-1)/2)
         local b,bg,l=C.button(d,a[1],106,30,function() self:act(a[2],a[1]) end)
         b:SetPoint("BOTTOMLEFT",6+col*112,40-row*34)
@@ -317,9 +367,21 @@ function prof:build(frame)
         if i<=3 then bg:SetColorTexture(.16,.36,.2,1) end
         self.acts[i]={b=b,bg=bg,l=l}
     end
-    self.stop,_,self.stopLabel=C.button(d,"Stop",218,30,function() call(T and T.StopRecipeRepeat or SpellStopCasting); C.refresh() end)
+    self.stop,_,self.stopLabel=C.button(d,"Stop",218,30,function()
+        call(T and T.StopRecipeRepeat or SpellStopCasting)
+        if self.batch then self:endCraft(self.batch) else C.refresh() end
+    end)
     self.stop:SetPoint("BOTTOMLEFT",6,40)
     self.status=C.label(frame,12,{.75,.8,.84}); self.status:SetPoint("TOPLEFT",2,-353); self.status:SetWidth(560); self.status:SetJustifyH("LEFT")
+    local progress=CreateFrame("Frame",nil,frame)
+    progress:SetPoint("TOPLEFT",0,-353); progress:SetSize(576,38)
+    progress.total=craftBar(progress,0,23,.70,.47,.16)
+    progress.each=craftBar(progress,-26,9,.29,.69,.8)
+    progress.label=C.label(progress.total,13)
+    progress.label:SetFont(STANDARD_TEXT_FONT,13,"OUTLINE")
+    progress.label:SetPoint("CENTER")
+    progress:Hide()
+    self.progress=progress
 end
 -- whether a tracking spell is the minimap's tracking now
 local function tracking(id)
@@ -363,11 +425,21 @@ function prof:act(n,label)
         return
     end
     local can=num(call(T.GetCraftableCount,r.id)) or makeable(r) or 0
-    if n=="all" then n=can end
+    if n=="all" then n=can elseif n=="quantity" then n=self.quantity end
     n=math.min(n,can)
     if n<1 then self.msg="Not enough reagents." C.refresh() return end
-    call(T.CraftRecipe,r.id,n)
-    self.msg="Making "..n.." "..r.name.."..."
+    if self.batch or not (T and T.CraftRecipe) then return end
+    local job={id=r.id,name=r.name,count=n,completed=0}
+    self.batch=job
+    local ok=pcall(T.CraftRecipe,r.id,n)
+    if not ok then
+        self.msg="The game could not start this craft."
+        self:endCraft(job)
+        return
+    end
+    C_Timer.After(2,function()
+        if self.batch==job and not job.guid and job.completed==0 then self:endCraft(job) end
+    end)
     C.refresh()
 end
 function prof:refresh()
@@ -417,8 +489,6 @@ function prof:refresh()
     local hint=data and rankHint(data) or ""
     if self.guide then list=data and data.skill and data.max and data.skill>=data.max and {} or rankRecipes(list) end
     self.list=list
-    self.catBtn:SetShown(not self.guide)
-    self.makeBtn:SetShown(not self.guide)
     self.guideBg:SetColorTexture(self.guide and .13 or .105,self.guide and .27 or .13,self.guide and .35 or .16,1)
     local native=_G.ProfessionsFrame or _G.TradeSkillFrame
     self.nativeBtn:SetShown(native and native:IsShown() and true or false)
@@ -433,7 +503,7 @@ function prof:refresh()
     local shown={}
     for _,r in ipairs(list) do
         local n=makeable(r)
-        if self.guide or ((not self.cat or r.cat==self.cat) and (not self.onlyMake or (n or 0)>0)) then shown[#shown+1]=r end
+        if (not self.cat or r.cat==self.cat) and (not self.onlyMake or (n or 0)>0) then shown[#shown+1]=r end
     end
     self.shown=shown
     if self.offset>math.max(0,#shown-ROWS) then self.offset=math.max(0,#shown-ROWS) end
@@ -494,13 +564,17 @@ function prof:refresh()
     end
     local recasts=T and num(call(T.GetRemainingRecasts)) or 0
     local _,_,_,_,_,_,_,_,castID=call(UnitCastingInfo,"player")
-    local crafting=(T and call(T.IsRecipeRepeating)) or (recasts and recasts>0)
+    local crafting=self.batch or (T and call(T.IsRecipeRepeating)) or (recasts and recasts>0)
         or (num(castID) and self:recipeByID(castID))
     for i,a in ipairs(self.acts) do
         a.b:SetShown(r and (i==4 or not crafting and (not r.needsTarget or i==1)) and true or false)
     end
+    local showQty=r and not r.needsTarget and not crafting and true or false
+    self.qtyMinus:SetShown(showQty); self.qtyPlus:SetShown(showQty); self.qtyText:SetShown(showQty)
+    if showQty then self.qtyText:SetText("Quantity: "..self.quantity) end
     if r then
         self.acts[1].l:SetText(r.needsTarget and "Choose target" or "Create 1")
+        self.acts[2].l:SetText("Create "..self.quantity)
         local on=T and T.IsRecipeTracked and call(T.IsRecipeTracked,r.id,false)
         self.acts[4].l:SetText(on and "Untrack" or "Track")
     end
@@ -517,6 +591,40 @@ function prof:refresh()
         elseif not data then status="Tap a profession to open it." end
     end
     self.status:SetText(status or ""); self.msg=nil
+    self:syncCraftProgress()
+end
+function prof:craftEvent(event,guid,id)
+    local job=self.batch
+    if not job or id~=job.id then return end
+    if not C.readable(guid) or not guid then return end
+    if event=="UNIT_SPELLCAST_START" then
+        local _,_,_,startMS,endMS=call(UnitCastingInfo,"player")
+        local start,finish=num(startMS),num(endMS)
+        if start and finish and finish>start then
+            job.started,job.duration=start/1000,(finish-start)/1000
+        else
+            local spell=C_Spell and call(C_Spell.GetSpellInfo,id)
+            local duration=type(spell)=="table" and num(spell.castTime)
+            job.duration=(duration and duration>0 and duration/1000) or job.duration
+            if job.duration then job.started=GetTime() end
+        end
+        job.guid=guid
+    elseif event=="UNIT_SPELLCAST_SUCCEEDED" and guid~=job.completedGUID then
+        if guid~=job.guid then return end
+        job.completed=job.completed+1
+        job.completedGUID=guid
+        job.started=nil
+        local completed=job.completed
+        C_Timer.After(completed>=job.count and .2 or 1.5,function()
+            if job.completed==completed and job.guid==guid then self:endCraft(job) end
+        end)
+    elseif (event=="UNIT_SPELLCAST_INTERRUPTED" or event=="UNIT_SPELLCAST_FAILED") and job.guid==guid then
+        self:endCraft(job)
+    elseif event=="UNIT_SPELLCAST_STOP" and job.guid==guid then
+        C_Timer.After(.3,function()
+            if job.guid==guid and job.completedGUID~=guid then self:endCraft(job) end
+        end)
+    end
 end
 C.register("professions","Professions",prof,true)
 
@@ -550,10 +658,11 @@ ev:RegisterEvent("ADDON_LOADED")
 ev:RegisterEvent("PLAYER_LOGIN")
 hookProfessionBook()
 for _,e in ipairs({"TRADE_SKILL_SHOW","TRADE_SKILL_CLOSE","TRADE_SKILL_LIST_UPDATE","TRADE_SKILL_DATA_SOURCE_CHANGED","TRADE_SKILL_NAME_UPDATE","BAG_UPDATE_DELAYED","SKILL_LINES_CHANGED","PLAYER_REGEN_ENABLED","GET_ITEM_INFO_RECEIVED"}) do pcall(ev.RegisterEvent,ev,e) end
-for _,e in ipairs({"UNIT_SPELLCAST_START","UNIT_SPELLCAST_STOP","UNIT_SPELLCAST_SUCCEEDED","UNIT_SPELLCAST_INTERRUPTED"}) do
+for _,e in ipairs({"UNIT_SPELLCAST_START","UNIT_SPELLCAST_STOP","UNIT_SPELLCAST_SUCCEEDED","UNIT_SPELLCAST_INTERRUPTED","UNIT_SPELLCAST_FAILED"}) do
     pcall(ev.RegisterUnitEvent,ev,e,"player")
 end
-ev:SetScript("OnEvent",function(_,event,_,_,spellID)
+ev:SetScript("OnEvent",function(_,event,_,castGUID,spellID)
+    if event:match("^UNIT_SPELLCAST_") then prof:craftEvent(event,castGUID,num(spellID)) end
     if event=="ADDON_LOADED" or event=="PLAYER_LOGIN" then
         hookProfessionBook()
     elseif event=="PLAYER_REGEN_ENABLED" and returnPending then
@@ -568,6 +677,7 @@ ev:SetScript("OnEvent",function(_,event,_,_,spellID)
         C.openLater("professions")
     elseif event=="TRADE_SKILL_CLOSE" then
         prof.open=false
+        if prof.batch then prof:endCraft(prof.batch) end
         prof.data=nil
         returnFromProfession()
         if C.hideGameFrames then C.hideGameFrames() end
