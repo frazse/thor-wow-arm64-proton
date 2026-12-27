@@ -85,6 +85,18 @@ local function craftingWindow()
     local page=frame and frame.CraftingPage
     return frame and frame:IsShown() and (not page or page:IsShown()) and frame or nil
 end
+local function skillThresholds(recipe)
+    local thresholds=recipe.thresholds
+    if type(thresholds)~="table" then thresholds=recipe.difficulty end
+    if type(thresholds)=="table" then
+        local yellow=num(thresholds.yellow or thresholds[2])
+        local grey=num(thresholds.grey or thresholds[4])
+        if yellow and grey and grey>=yellow then return yellow,grey end
+    end
+    local low,high=num(recipe.trivialLow),num(recipe.trivialHigh)
+    if low and high and high>=low then return low,high end
+end
+
 local function readOpen()
     local ids=T and (T.GetAllRecipeIDs or T.GetFilteredRecipeIDs)
     if not ids then return nil end
@@ -135,7 +147,8 @@ local function readOpen()
             local special=type(sch)=="table" and sch.recipeType
             local types=Enum and Enum.TradeskillRecipeType
             local needsTarget=types and special~=nil and (special==types.Enchant or special==types.Salvage) or false
-            list[#list+1]={id=id,name=txt(r.name),icon=r.icon,cat=cat or "Other",diff=r.canSkillUp==false and 3 or diff or 3,
+            local yellow,grey=skillThresholds(r)
+            list[#list+1]={id=id,yellow=yellow,grey=grey,name=txt(r.name),icon=r.icon,cat=cat or "Other",diff=r.canSkillUp==false and 3 or diff or 3,
                 avail=num(call(T.GetCraftableCount,id)) or num(r.numAvailable),reagents=reag,needsTarget=needsTarget,
                 out=type(sch)=="table" and sch.outputItemID or nil}
         end
@@ -146,7 +159,8 @@ local function readOpen()
         max=type(info)=="table" and num(info.maxSkillLevel) or nil,recipes=list,live=true}
     -- (kept, without the live counts, for when it's closed)
     local keep={}
-    for i,r in ipairs(list) do keep[i]={id=r.id,name=r.name,icon=r.icon,cat=r.cat,diff=r.diff,reagents=r.reagents,out=r.out,needsTarget=r.needsTarget} end
+    for i,r in ipairs(list) do keep[i]={id=r.id,name=r.name,icon=r.icon,cat=r.cat,diff=r.diff,reagents=r.reagents,out=r.out,needsTarget=r.needsTarget,
+        yellow=r.yellow,grey=r.grey} end
     cacheDb()[pname]={recipes=keep,skill=out.skill,max=out.max,at=time()}
     return out
 end
@@ -246,6 +260,22 @@ local LEVELING_ROUTES={
         {285,300,"Tender Wolf Steak",52,18045,"Monster Omelet",12218},
     },
 }
+local function remainingCrafts(first,last,planned,skill,recipe)
+    local start=math.max(first,skill or first)
+    if start>=last then return 0 end
+    local yellow,grey=recipe and recipe.yellow,recipe and recipe.grey
+    if yellow and grey then
+        if last>grey then return nil end
+        local expected=0
+        for rank=start,last-1 do
+            expected=expected+(rank<yellow and 1 or (grey-yellow)/(grey-rank))
+        end
+        return math.ceil(expected)
+    end
+    local points=last-start
+    return math.max(points,math.ceil(planned*points/(last-first)))
+end
+
 local function routeRecipes(data)
     local route=data and LEVELING_ROUTES[data.name]
     if not route then return end
@@ -269,7 +299,8 @@ local function routeRecipes(data)
         row.name=recipe and recipe.name or name
         row.cat=recipe and recipe.cat or "Unlearned"
         row.diff=recipe and recipe.diff or 3
-        row.first,row.last,row.crafts=first,last,crafts
+        row.first,row.last=first,last
+        row.crafts=remainingCrafts(first,last,crafts,data.skill,recipe)
         row.done=data.skill and data.skill>=last or false
         if data.skill and data.skill>=first then current=i end
         list[i]=row
@@ -715,7 +746,7 @@ function prof:refresh()
             row.name:SetText(r.first and (r.first.."–"..r.last.."  "..r.name) or r.name)
             row.name:SetTextColor(c[1],c[2],c[3])
             local n=makeable(r)
-            row.n:SetText(r.first and (r.done and "Done" or "≈"..r.crafts) or (n and n>0 and ("x"..n) or ""))
+            row.n:SetText(r.first and (r.done and "Done" or r.crafts and "≈"..r.crafts or "—") or (n and n>0 and ("x"..n) or ""))
             local s=r.id==self.sel
             row.bg:SetColorTexture(s and .12 or .08,s and .21 or .11,s and .27 or .14,1)
             row:Show()
@@ -728,14 +759,20 @@ function prof:refresh()
     local lines={}
     if r then
         if r.first then
-            lines[1]=("Skill %d–%d · about %d crafts"):format(r.first,r.last,r.crafts)
+            lines[1]=("Skill %d–%d"):format(r.first,r.last)
+            if r.crafts and not r.done then
+                local label=r==list[currentStep] and "crafts left" or "crafts"
+                lines[1]=lines[1]..(" · about %d %s"):format(r.crafts,label)
+            elseif not r.done then
+                lines[2]="Recipe turns grey before the end of this bracket."
+            end
             if r.done then lines[2]="|cff8b98a3Bracket complete|r"
-            elseif r==list[currentStep] then lines[2]="|cff83dcf5Current bracket|r" end
+            elseif r==list[currentStep] then lines[#lines+1]="|cff83dcf5Current bracket|r" end
             if not r.recipe then lines[#lines+1]="Learn the recipe before crafting." end
         elseif self.guide and r==list[1] then lines[1]="|cff83dcf5Recommended skill-up|r" end
         for _,g in ipairs(r.reagents or {}) do
             local have=count(g.item)
-            local need=g.need*(r.crafts or 1)
+            local need=g.need*(r.crafts and r.crafts>0 and r.crafts or 1)
             lines[#lines+1]=(have>=need and "|cff70d070" or "|cffe06050")..have.."/"..need.."|r  "..itemName(g.item)
         end
         local recipeID=r.recipe and r.recipe.id or not r.first and r.id
