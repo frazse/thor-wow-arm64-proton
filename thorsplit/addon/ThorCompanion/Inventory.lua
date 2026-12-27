@@ -349,7 +349,7 @@ function inv:carry(d)
         z.use.can=true
         z.use.label:SetText(verb or self.isGear(o) and "Equip" or "Use")
         z.split.can=o.count>1; z.split.label:SetText(z.split.can and "Split in half" or "")
-        z.destroy.can=true; z.destroy.label:SetText("Destroy in WoW")
+        z.destroy.can=true; z.destroy.label:SetText("Find in WoW bags")
         for _,f in pairs(z) do f:SetShown(f.can) end
     end
     at(self.ghost,self.frame)
@@ -366,9 +366,6 @@ function inv:askToDestroy(o)
     self:endAsk()
     self.selected=live
     self.nativeDestroy=live
-    local open=C_Container and C_Container.OpenBag or OpenBag
-    if open then pcall(open,live.bag)
-    elseif OpenAllBags then pcall(OpenAllBags) end
     C.refresh()
 end
 function inv:drop(d)
@@ -814,7 +811,7 @@ function inv:build(frame)
     end)
     self.junk,self.junkLabel=control(detail,"Sell all junk",158,16,7,-344,function() self:sellJunk() end)
     self.junkLabel:SetFont(STANDARD_TEXT_FONT,12,"")
-    self.destroyBtn=control(detail,"Destroy in WoW",158,26,7,-319,function() self:askToDestroy(self.selected) end)
+    self.destroyBtn=control(detail,"Find in WoW bags",158,26,7,-319,function() self:askToDestroy(self.selected) end)
     self:buildCarry(frame)
     self:buildBagSlots(frame)
 end
@@ -1124,7 +1121,7 @@ function inv:refresh()
     if self.nativeDestroy and not same(self.nativeDestroy,o) then self.nativeDestroy=nil end
     if self.nativeDestroy then
         local bag=o.bag==0 and "Backpack" or ("Bag "..o.bag)
-        self.itemInfo:SetText(("%s, slot %d on the top screen. Select the item in WoW’s bags and use its Destroy action."):format(bag,o.slot))
+        self.itemInfo:SetText(("Open WoW’s bags with your normal bag control. Select the item in %s, slot %d, and use WoW’s Destroy action."):format(bag,o.slot))
     else
         self.itemInfo:SetText(cmp or tooltip)
     end
