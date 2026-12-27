@@ -4,20 +4,14 @@
 -- make now, and the selected recipe's reagents, requirements and cooldown
 -- with Create 1 / Create 5 / Create all, Stop and Track. A short log says
 -- what was just made.
--- Everything goes through the game's crafting functions (C_TradeSkillUI);
--- the game's own profession window is never touched. The game gives out a
--- profession's recipes only while it's open, so the last list seen for
--- each profession is kept and shown (counts from your bags) until it's
--- opened again.
--- No tab: it opens with the game's profession window, and from the
--- Character tab's header.
+-- The native crafting session stays open while the companion shows its recipes.
 local _,C=...
 local function txt(v,f) return C.text(v,f) end
 local function num(v) return C.number(v) end
 local function call(fn,...)
     if type(fn)~="function" then return end
-    local r={pcall(fn,...)}
-    if r[1] then return unpack(r,2,table.maxn(r)) end
+    local ok,a,b,c,d,e,f,g,h,i=pcall(fn,...)
+    if ok then return a,b,c,d,e,f,g,h,i end
 end
 local T=C_TradeSkillUI
 local function combat() return InCombatLockdown and InCombatLockdown() end
@@ -33,10 +27,12 @@ local DIFFNAME={orange=0,optimal=0,yellow=1,medium=1,green=2,easy=2,gray=3,grey=
 local function professions()
     local out={}
     if GetProfessions then
-        for _,i in ipairs({call(GetProfessions)}) do
+        local slots={call(GetProfessions)}
+        for slot=1,6 do
+            local i=slots[slot]
             if i then
-                local name,icon,skill,max,_,offset=call(GetProfessionInfo,i)
-                if name then out[#out+1]={name=txt(name),icon=icon,skill=num(skill),max=num(max)} end
+                local name,icon,skill,max,_,_,line=call(GetProfessionInfo,i)
+                if name then out[#out+1]={name=txt(name),icon=icon,skill=num(skill),max=num(max),line=num(line)} end
             end
         end
     end
@@ -48,6 +44,20 @@ local function professions()
             name=txt(name)
             if header then inProf=(name==TRADE_SKILLS or name=="Professions" or name==SECONDARY_SKILLS or name=="Secondary Skills")
             elseif inProf and name~="" then out[#out+1]={name=name,skill=num(rank),max=num(max)} end
+        end
+    end
+    if #out==0 and T and T.GetAllProfessionTradeSkillLines then
+        local seen={}
+        for _,line in ipairs(call(T.GetAllProfessionTradeSkillLines) or {}) do
+            local info=call(T.GetProfessionInfoBySkillLineID,line)
+            local skill=type(info)=="table" and num(info.skillLevel)
+            if skill and skill>0 then
+                local name=txt(info.parentProfessionName or info.professionName)
+                if name~="" and not seen[name] then
+                    seen[name]=true
+                    out[#out+1]={name=name,icon=call(T.GetTradeSkillTexture,line),skill=skill,max=num(info.maxSkillLevel),line=line}
+                end
+            end
         end
     end
     -- (the spell that opens each one, and its icon)
@@ -66,10 +76,12 @@ local function cacheDb()
     return C.db.professions
 end
 local function readOpen()
-    if not (T and T.GetAllRecipeIDs) then return nil end
+    local ids=T and (T.GetAllRecipeIDs or T.GetFilteredRecipeIDs)
+    if not ids then return nil end
+    if call(T.IsDataSourceChanging) then return nil end
     if T.IsTradeSkillReady and not call(T.IsTradeSkillReady) then return nil end
     local base=T.GetBaseProfessionInfo and call(T.GetBaseProfessionInfo)
-    local pname=type(base)=="table" and txt(base.professionName) or nil
+    local pname=type(base)=="table" and txt(base.parentProfessionName or base.professionName) or nil
     if not pname or pname=="" then
         local info=T.GetTradeSkillLine and {call(T.GetTradeSkillLine)}
         pname=info and txt(info[2]) or nil
@@ -77,9 +89,11 @@ local function readOpen()
     if not pname or pname=="" then return nil end
     local cats={}
     local list={}
-    for _,id in ipairs(call(T.GetAllRecipeIDs) or {}) do
+    local recipeIDs=call(ids)
+    if type(recipeIDs)~="table" then return nil end
+    for _,id in ipairs(recipeIDs) do
         local r=call(T.GetRecipeInfo,id)
-        if type(r)=="table" and r.learned~=false then
+        if type(r)=="table" and r.learned==true then
             local cat=r.categoryID and cats[r.categoryID]
             if r.categoryID and cat==nil then
                 local ci=call(T.GetCategoryInfo,r.categoryID)
@@ -87,27 +101,35 @@ local function readOpen()
                 cats[r.categoryID]=cat
             end
             local reag={}
-            local sch=T.GetRecipeSchematic and call(T.GetRecipeSchematic,id,false)
+            local sch=call(T.GetRecipeSchematic,id,false)
+            local basic=Enum and Enum.CraftingReagentType and Enum.CraftingReagentType.Basic or 1
             if type(sch)=="table" and type(sch.reagentSlotSchematics)=="table" then
                 for _,slot in ipairs(sch.reagentSlotSchematics) do
                     local first=type(slot.reagents)=="table" and slot.reagents[1]
                     -- (required reagents only: reagentType 1 where it's given)
-                    if first and first.itemID and (slot.reagentType==nil or slot.reagentType==1) then
+                    if first and first.itemID and slot.required~=false and (slot.reagentType==nil or slot.reagentType==basic) then
                         reag[#reag+1]={item=first.itemID,need=num(slot.quantityRequired) or 1}
                     end
                 end
             end
             local diff=num(r.relativeDifficulty)
-            if not diff and type(r.difficulty)=="string" then diff=DIFFNAME[r.difficulty:lower()] end
-            list[#list+1]={id=id,name=txt(r.name),icon=r.icon,cat=cat or "Other",diff=diff or 3,
-                avail=num(r.numAvailable),reagents=reag,out=type(sch)=="table" and sch.outputItemID or nil}
+            local difficulty=Enum and Enum.TradeskillRelativeDifficulty
+            if difficulty then
+                diff=diff==difficulty.Optimal and 0 or diff==difficulty.Medium and 1 or diff==difficulty.Easy and 2 or 3
+            elseif not diff and type(r.difficulty)=="string" then diff=DIFFNAME[r.difficulty:lower()] end
+            local special=type(sch)=="table" and sch.recipeType
+            local types=Enum and Enum.TradeskillRecipeType
+            local needsTarget=types and special~=nil and (special==types.Enchant or special==types.Salvage) or false
+            list[#list+1]={id=id,name=txt(r.name),icon=r.icon,cat=cat or "Other",diff=r.canSkillUp==false and 3 or diff or 3,
+                avail=num(call(T.GetCraftableCount,id)) or num(r.numAvailable),reagents=reag,needsTarget=needsTarget,
+                out=type(sch)=="table" and sch.outputItemID or nil}
         end
     end
     table.sort(list,function(a,b) if a.cat~=b.cat then return a.cat<b.cat end return a.name<b.name end)
     local out={name=pname,skill=type(base)=="table" and num(base.skillLevel) or nil,max=type(base)=="table" and num(base.maxSkillLevel) or nil,recipes=list,live=true}
     -- (kept, without the live counts, for when it's closed)
     local keep={}
-    for i,r in ipairs(list) do keep[i]={id=r.id,name=r.name,icon=r.icon,cat=r.cat,diff=r.diff,reagents=r.reagents,out=r.out} end
+    for i,r in ipairs(list) do keep[i]={id=r.id,name=r.name,icon=r.icon,cat=r.cat,diff=r.diff,reagents=r.reagents,out=r.out,needsTarget=r.needsTarget} end
     cacheDb()[pname]={recipes=keep,skill=out.skill,max=out.max,at=time()}
     return out
 end
@@ -123,23 +145,84 @@ local function makeable(r)
     return n
 end
 
+-- Rank thresholds and secondary-profession unlocks in WoW Forever.
+-- https://raiddex.com/en/wow-forever/guides/expert-artisan-trainers
+local EXPERT_BOOK={Cooking="Expert Cookbook",["First Aid"]="Expert First Aid - Under Wraps",Fishing="Expert Fishing - The Bass and You"}
+local ARTISAN_QUEST={Cooking="Clamlette Surprise",["First Aid"]="Triage",Fishing="Nat Pagle, Angler Extreme"}
+local EXPERT={
+    Alchemy={"Ainethil in Darnassus","Herbert Halsey in Undercity"},
+    Blacksmithing={"Bengus Deepforge in Ironforge","Saru Steelfury in Orgrimmar"},
+    Enchanting={"Kitta Firewind in Elwynn Forest","Hgarth in Stonetalon Mountains"},
+    Engineering={"Springspindle Fizzlegear in Ironforge","Roxxik in Orgrimmar"},
+    Leatherworking={"Telonis in Darnassus","Una in Thunder Bluff"},
+    Tailoring={"Georgio Bolero in Stormwind","Josef Gregorian in Undercity"},
+}
+local ARTISAN={
+    Alchemy={"Kylanna Windwhisper in Feralas","Rogvar in Swamp of Sorrows"},
+    Blacksmithing={"Brikk Keencraft in Booty Bay"},
+    Enchanting={"Annora in Uldaman"},
+    Engineering={"Buzzek Bracketswing in Gadgetzan"},
+    Leatherworking={"Drakk Stonehand in the Hinterlands","Hahrana Ironhide in Feralas"},
+    Tailoring={"Timothy Worthington in Theramore","Daryl Stack in Tarren Mill"},
+}
+local function trainerFor(list,name)
+    local trainers=list[name]
+    if not trainers then return "a profession trainer" end
+    return (call(UnitFactionGroup,"player")=="Horde" and trainers[2]) or trainers[1]
+end
+local function rankHint(data)
+    local skill,cap=data.skill,data.max
+    if not (skill and cap and cap>0) then return "" end
+    if skill>=cap and cap>=300 then return "Maximum skill reached." end
+    if cap==150 and EXPERT_BOOK[data.name] then return "At 125: read "..EXPERT_BOOK[data.name].."." end
+    if cap==225 and ARTISAN_QUEST[data.name] then return "At 225 and level 35: complete "..ARTISAN_QUEST[data.name].."." end
+    if cap==75 then return "Journeyman: visit a trainer from skill 50." end
+    if cap==150 then return "Expert at 125: "..trainerFor(EXPERT,data.name).."." end
+    if cap==225 then return "Artisan at 200: "..trainerFor(ARTISAN,data.name).."." end
+    return ""
+end
+local function rankRecipes(recipes)
+    local ranked={}
+    for _,recipe in ipairs(recipes) do
+        if recipe.diff<3 then
+            local missing=0
+            for _,r in ipairs(recipe.reagents or {}) do missing=missing+math.max(0,r.need-count(r.item)) end
+            ranked[#ranked+1]={recipe=recipe,can=makeable(recipe) or 0,missing=missing}
+        end
+    end
+    table.sort(ranked,function(a,b)
+        if (a.can>0)~=(b.can>0) then return a.can>0 end
+        if a.recipe.diff~=b.recipe.diff then return a.recipe.diff<b.recipe.diff end
+        if a.missing~=b.missing then return a.missing<b.missing end
+        if a.recipe.name~=b.recipe.name then return a.recipe.name<b.recipe.name end
+        return a.recipe.id<b.recipe.id
+    end)
+    local list={}
+    for i,entry in ipairs(ranked) do list[i]=entry.recipe end
+    return list
+end
 local prof={sel=nil,offset=0,cat=nil,onlyMake=false,log={},open=nil}
-local ROWS=7
+local ROWS=6
 function prof:build(frame)
     -- professions: a secure button each (casting the profession opens it)
     self.pbtn={}
-    for i=1,4 do
+    for i=1,6 do
         local b=CreateFrame("Button","ThorCompanionProfOpen"..i,frame,"SecureActionButtonTemplate")
-        b:SetSize(140,34); b:SetPoint("TOPLEFT",(i-1)*144,0)
+        b:SetSize(188,34); b:SetPoint("TOPLEFT",((i-1)%3)*194,-math.floor((i-1)/3)*36)
         b:RegisterForClicks("AnyUp","AnyDown")
         b.bg=C.fill(b,.105,.13,.16)
         b.icon=b:CreateTexture(nil,"ARTWORK"); b.icon:SetSize(26,26); b.icon:SetPoint("LEFT",4,0)
         b.icon:SetTexCoord(.08,.92,.08,.92)
-        b.name=C.label(b,12,{.92,.95,.98}); b.name:SetPoint("TOPLEFT",34,-4); b.name:SetWidth(102); b.name:SetJustifyH("LEFT")
+        b.name=C.label(b,12,{.92,.95,.98}); b.name:SetPoint("TOPLEFT",34,-4); b.name:SetWidth(149); b.name:SetJustifyH("LEFT")
         b.skill=C.label(b,10,{.62,.69,.75}); b.skill:SetPoint("TOPLEFT",34,-19)
         b.bar=b:CreateTexture(nil,"ARTWORK"); b.bar:SetColorTexture(.3,.6,.85,1); b.bar:SetPoint("BOTTOMLEFT",34,3); b.bar:SetHeight(2)
-        -- (a gathering profession has no window: a tap shows its cached list instead)
-        b:HookScript("OnClick",function() if b.prof and GATHER[b.prof] then self.view=b.prof; C.refresh() end end)
+        b:HookScript("OnClick",function(_,_,down)
+            if not b.prof or down then return end
+            if self.view~=b.prof then self.sel,self.cat,self.offset=nil,nil,0 end
+            self.view=b.prof
+            if not b.spell and b.line and not GATHER[b.prof] and not combat() then call(T and T.OpenTradeSkill,b.line) end
+            C.refresh()
+        end)
         self.pbtn[i]=b
     end
     -- filters
@@ -150,15 +233,27 @@ function prof:build(frame)
         idx=idx+1
         self.cat=cats[idx]; self.offset=0; C.refresh()
     end)
-    self.catBtn:SetPoint("TOPLEFT",0,-40)
+    self.catBtn:SetPoint("TOPLEFT",0,-76)
     self.makeBtn,self.makeBg,self.makeLabel=C.button(frame,"Can make",90,26,function() self.onlyMake=not self.onlyMake; self.offset=0; C.refresh() end)
-    self.makeBtn:SetPoint("TOPLEFT",154,-40)
+    self.makeBtn:SetPoint("TOPLEFT",154,-76)
+    self.guideBtn,self.guideBg=C.button(frame,"Leveling",90,26,function()
+        self.guide=not self.guide
+        self.sel,self.offset=nil,0
+        C.refresh()
+    end)
+    self.guideBtn:SetPoint("TOPLEFT",248,-76)
+    self.nativeBtn,_,self.nativeLabel=C.button(frame,"Game window",126,26,function()
+        self.native=not self.native
+        C.hideGameFrames()
+        C.refresh()
+    end)
+    self.nativeBtn:SetPoint("TOPRIGHT",0,-76)
     -- gathering tracking (Find Herbs, Find Minerals): the spell itself,
     -- cast by a secure button; lit while it's the minimap's tracking
     self.track={}
     for i,id in ipairs({2383,2580}) do
         local b=CreateFrame("Button","ThorCompanionTrack"..i,frame,"SecureActionButtonTemplate")
-        b:SetSize(44,26); b:SetPoint("TOPLEFT",250+(i-1)*48,-40)
+        b:SetSize(44,26); b:SetPoint("TOPLEFT",346+(i-1)*48,-76)
         b:RegisterForClicks("AnyUp","AnyDown")
         b:SetAttribute("type","spell"); b:SetAttribute("spell",id)
         b.bg=C.fill(b,.105,.13,.16)
@@ -174,10 +269,10 @@ function prof:build(frame)
     self.rows={}
     for i=1,ROWS do
         local r=CreateFrame("Button",nil,frame)
-        r:SetSize(338,36); r:SetPoint("TOPLEFT",0,-70-(i-1)*38)
+        r:SetSize(338,32); r:SetPoint("TOPLEFT",0,-106-(i-1)*34)
         r:RegisterForClicks("AnyUp")
         r.bg=C.fill(r,.08,.11,.14)
-        r.icon=r:CreateTexture(nil,"ARTWORK"); r.icon:SetSize(30,30); r.icon:SetPoint("LEFT",3,0)
+        r.icon=r:CreateTexture(nil,"ARTWORK"); r.icon:SetSize(26,26); r.icon:SetPoint("LEFT",3,0)
         r.icon:SetTexCoord(.08,.92,.08,.92)
         r.name=C.label(r,12,{.92,.95,.98}); r.name:SetPoint("LEFT",40,0); r.name:SetWidth(240); r.name:SetJustifyH("LEFT")
         if r.name.SetWordWrap then r.name:SetWordWrap(false) end
@@ -186,11 +281,21 @@ function prof:build(frame)
         r:SetScript("OnClick",function() local e=self.shown and self.shown[self.offset+index]; if e then self.sel=e.id; C.refresh() end end)
         self.rows[i]=r
     end
+    local function step(delta)
+        self.offset=math.max(0,self.offset+delta)
+        C.refresh()
+    end
+    self.prev=C.button(frame,"Previous",106,30,function() step(-ROWS) end)
+    self.prev:SetPoint("TOPLEFT",0,-314)
+    self.next=C.button(frame,"Next",106,30,function() step(ROWS) end)
+    self.next:SetPoint("TOPLEFT",232,-314)
+    self.range=C.label(frame,12)
+    self.range:SetPoint("TOPLEFT",116,-322)
     frame:EnableMouseWheel(true)
-    frame:SetScript("OnMouseWheel",function(_,d) self.offset=math.max(0,self.offset-d*3); C.refresh() end)
+    frame:SetScript("OnMouseWheel",function(_,d) step(-d*3) end)
     -- the recipe
     local d=CreateFrame("Frame",nil,frame)
-    d:SetPoint("TOPLEFT",346,-40); d:SetSize(230,302)
+    d:SetPoint("TOPLEFT",346,-106); d:SetSize(230,238)
     C.fill(d,.07,.1,.125)
     self.dIcon=d:CreateTexture(nil,"ARTWORK"); self.dIcon:SetSize(36,36); self.dIcon:SetPoint("TOPLEFT",6,-6)
     self.dIcon:SetTexCoord(.08,.92,.08,.92)
@@ -207,9 +312,9 @@ function prof:build(frame)
         if i<=3 then bg:SetColorTexture(.16,.36,.2,1) end
         self.acts[i]={b=b,bg=bg,l=l}
     end
-    self.stop,_,self.stopLabel=C.button(d,"Stop",218,30,function() call(T and T.StopRecipeRepeat); C.refresh() end)
+    self.stop,_,self.stopLabel=C.button(d,"Stop",218,30,function() call(T and T.StopRecipeRepeat or SpellStopCasting); C.refresh() end)
     self.stop:SetPoint("BOTTOMLEFT",6,40)
-    self.status=C.label(frame,12,{.75,.8,.84}); self.status:SetPoint("BOTTOMLEFT",2,2); self.status:SetWidth(560); self.status:SetJustifyH("LEFT")
+    self.status=C.label(frame,12,{.75,.8,.84}); self.status:SetPoint("TOPLEFT",2,-353); self.status:SetWidth(560); self.status:SetJustifyH("LEFT")
 end
 -- whether a tracking spell is the minimap's tracking now
 local function tracking(id)
@@ -222,8 +327,16 @@ local function tracking(id)
     end
     return false
 end
+function prof:recipeByID(id)
+    for _,r in ipairs(self.data and self.data.recipes or {}) do if r.id==id then return r end end
+end
 function prof:current()
     for _,r in ipairs(self.list or {}) do if r.id==self.sel then return r end end
+end
+function C.professionsOwnNative()
+    local frame=prof.frame
+    return frame and frame:IsVisible() and not prof.native
+        and (not prof.open or prof.data and prof.data.live)
 end
 function prof:act(n,label)
     local r=self:current()
@@ -236,7 +349,15 @@ function prof:act(n,label)
     end
     if not (self.data and self.data.live) then self.msg="Open "..(self.data and self.data.name or "the profession").." to craft." C.refresh() return end
     if combat() then self.msg="Not in combat." C.refresh() return end
-    local can=makeable(r) or 0
+    if r.needsTarget then
+        self.native=true
+        C.hideGameFrames()
+        call(T.OpenRecipe,r.id)
+        self.msg="Choose the target item in the game window."
+        C.refresh()
+        return
+    end
+    local can=num(call(T.GetCraftableCount,r.id)) or makeable(r) or 0
     if n=="all" then n=can end
     n=math.min(n,can)
     if n<1 then self.msg="Not enough reagents." C.refresh() return end
@@ -252,7 +373,7 @@ function prof:refresh()
         for i,b in ipairs(self.pbtn) do
             local p=plist[i]
             if p then
-                b.prof=p.name
+                b.prof,b.line,b.spell=p.name,p.line,p.spell
                 if p.spell and not GATHER[p.name] then b:SetAttribute("type","spell"); b:SetAttribute("spell",p.spell)
                 else b:SetAttribute("type",nil) end
                 b:Show()
@@ -260,15 +381,20 @@ function prof:refresh()
         end
     end
     -- what's shown: the open profession, else the one picked, else the first kept
-    local live=readOpen()
-    if live then self.view=live.name end
+    local live=self.open and readOpen() or nil
+    if live and not self.view then self.view=live.name end
     local db=cacheDb()
-    local data=live
+    local data=live and (not self.view or live.name==self.view) and live or nil
     if not data then
-        local name=self.view
-        if not name or not db[name] then for _,p in ipairs(plist) do if db[p.name] then name=p.name break end end end
-        local c=name and db[name]
-        if c then data={name=name,skill=c.skill,max=c.max,recipes=c.recipes,live=false} end
+        local name=self.view or (plist[1] and plist[1].name)
+        local cached=name and db[name]
+        for _,p in ipairs(plist) do
+            if p.name==name then
+                data={name=name,skill=p.skill or (cached and cached.skill),max=p.max or (cached and cached.max),
+                    recipes=cached and cached.recipes or {},live=false,cached=cached~=nil}
+                break
+            end
+        end
     end
     self.data=data
     for i,b in ipairs(self.pbtn) do
@@ -283,7 +409,15 @@ function prof:refresh()
         end
     end
     local list=data and data.recipes or {}
+    local hint=data and rankHint(data) or ""
+    if self.guide then list=data and data.skill and data.max and data.skill>=data.max and {} or rankRecipes(list) end
     self.list=list
+    self.catBtn:SetShown(not self.guide)
+    self.makeBtn:SetShown(not self.guide)
+    self.guideBg:SetColorTexture(self.guide and .13 or .105,self.guide and .27 or .13,self.guide and .35 or .16,1)
+    local native=_G.ProfessionsFrame or _G.TradeSkillFrame
+    self.nativeBtn:SetShown(native and native:IsShown() and true or false)
+    self.nativeLabel:SetText(self.native and "Companion" or "Game window")
     -- categories
     local cats,seen={},{}
     for _,r in ipairs(list) do if not seen[r.cat] then seen[r.cat]=true; cats[#cats+1]=r.cat end end
@@ -294,11 +428,15 @@ function prof:refresh()
     local shown={}
     for _,r in ipairs(list) do
         local n=makeable(r)
-        if (not self.cat or r.cat==self.cat) and (not self.onlyMake or (n or 0)>0) then shown[#shown+1]=r end
+        if self.guide or ((not self.cat or r.cat==self.cat) and (not self.onlyMake or (n or 0)>0)) then shown[#shown+1]=r end
     end
     self.shown=shown
     if self.offset>math.max(0,#shown-ROWS) then self.offset=math.max(0,#shown-ROWS) end
     if not self:current() then self.sel=shown[1] and shown[1].id or nil end
+    self.prev:SetShown(self.offset>0)
+    self.next:SetShown(self.offset+ROWS<#shown)
+    self.range:SetText(#shown>0 and (self.offset+1).."–"..math.min(self.offset+ROWS,#shown).." / "..#shown or "")
+
     for i,row in ipairs(self.rows) do
         local r=shown[self.offset+i]
         if r then
@@ -315,9 +453,10 @@ function prof:refresh()
     -- the recipe
     local r=self:current()
     self.dIcon:SetTexture(r and r.icon or nil)
-    self.dName:SetText(r and r.name or (data and "No recipes" or "Open a profession"))
+    self.dName:SetText(r and r.name or (data and data.name or "Professions"))
     local lines={}
     if r then
+        if self.guide and r==list[1] then lines[1]="|cff83dcf5Recommended skill-up|r" end
         for _,g in ipairs(r.reagents or {}) do
             local have=count(g.item)
             lines[#lines+1]=(have>=g.need and "|cff70d070" or "|cffe06050")..have.."/"..g.need.."|r  "..itemName(g.item)
@@ -333,6 +472,13 @@ function prof:refresh()
         local diffName=({[0]="Sure skill-up","Likely skill-up","Maybe a skill-up","No skill-up"})[r.diff]
         if diffName then lines[#lines+1]="|cff8b98a3"..diffName.."|r" end
     end
+    if not r then
+        if data and GATHER[data.name] then lines[1]="Gather at nodes that still give skill points."
+        elseif not data then lines[1]="Learn a profession from a trainer."
+        elseif not data.live and not data.cached then lines[1]="Open this profession to load its recipes."
+        elseif self.guide then lines[1]="No learned recipes currently grant skill points."
+        else lines[1]="No recipes to display." end
+    end
     self.dInfo:SetText(table.concat(lines,"\n"))
     for _,b in ipairs(self.track or {}) do
         local known=(IsPlayerSpell and IsPlayerSpell(b.id)) or (IsSpellKnown and IsSpellKnown(b.id))
@@ -341,11 +487,15 @@ function prof:refresh()
         local on=known and tracking(b.id)
         b.bg:SetColorTexture(on and .16 or .105,on and .36 or .13,on and .2 or .16,1)
     end
-    local crafting=T and T.IsRecipeRepeating and call(T.IsRecipeRepeating)
+    local recasts=T and num(call(T.GetRemainingRecasts)) or 0
+    local _,_,_,_,_,_,_,_,castID=call(UnitCastingInfo,"player")
+    local crafting=(T and call(T.IsRecipeRepeating)) or (recasts and recasts>0)
+        or (num(castID) and self:recipeByID(castID))
     for i,a in ipairs(self.acts) do
-        a.b:SetShown(r and (i==4 or not crafting) and true or false)
+        a.b:SetShown(r and (i==4 or not crafting and (not r.needsTarget or i==1)) and true or false)
     end
     if r then
+        self.acts[1].l:SetText(r.needsTarget and "Choose target" or "Create 1")
         local on=T and T.IsRecipeTracked and call(T.IsRecipeTracked,r.id,false)
         self.acts[4].l:SetText(on and "Untrack" or "Track")
     end
@@ -356,8 +506,9 @@ function prof:refresh()
     end
     local status=self.msg
     if not status then
-        if self.log[1] then status="Made "..table.concat(self.log,", ")
-        elseif data and not data.live then status="Showing the list from the last time you opened "..data.name..". Open it to craft."
+        if self.guide and hint~="" then status=hint
+        elseif self.log[1] then status="Made "..table.concat(self.log,", ")
+        elseif data and data.cached then status="Cached recipes. Open "..data.name.." to update the list or craft."
         elseif not data then status="Tap a profession to open it." end
     end
     self.status:SetText(status or ""); self.msg=nil
@@ -365,21 +516,56 @@ end
 C.register("professions","Professions",prof,true)
 
 -- open with the game's profession window, back when it closes
-local back
+local back,returnPending
+local function rememberPage()
+    local cur=C.currentPage and C.currentPage()
+    if cur~="professions" then back=cur end
+end
+local function returnFromProfession()
+    returnPending=not C.closeTemporaryPage("professions",back)
+    if not returnPending then back=nil end
+end
+local hookedBook
+local function hookProfessionBook()
+    local native=_G.ProfessionsFrame
+    if not (native and native.HookScript) or hookedBook==native then return end
+    hookedBook=native
+    native:HookScript("OnShow",function()
+        rememberPage()
+        returnPending=false
+        C.openLater("professions")
+    end)
+    native:HookScript("OnHide",function()
+        prof.native=false
+        if not prof.open then returnFromProfession() end
+    end)
+end
 local ev=CreateFrame("Frame")
-for _,e in ipairs({"TRADE_SKILL_SHOW","TRADE_SKILL_CLOSE","TRADE_SKILL_LIST_UPDATE","TRADE_SKILL_DATA_SOURCE_CHANGED","BAG_UPDATE_DELAYED","SKILL_LINES_CHANGED"}) do pcall(ev.RegisterEvent,ev,e) end
-pcall(ev.RegisterUnitEvent,ev,"UNIT_SPELLCAST_SUCCEEDED","player")
+ev:RegisterEvent("ADDON_LOADED")
+ev:RegisterEvent("PLAYER_LOGIN")
+hookProfessionBook()
+for _,e in ipairs({"TRADE_SKILL_SHOW","TRADE_SKILL_CLOSE","TRADE_SKILL_LIST_UPDATE","TRADE_SKILL_DATA_SOURCE_CHANGED","TRADE_SKILL_NAME_UPDATE","BAG_UPDATE_DELAYED","SKILL_LINES_CHANGED","PLAYER_REGEN_ENABLED","GET_ITEM_INFO_RECEIVED"}) do pcall(ev.RegisterEvent,ev,e) end
+for _,e in ipairs({"UNIT_SPELLCAST_START","UNIT_SPELLCAST_STOP","UNIT_SPELLCAST_SUCCEEDED","UNIT_SPELLCAST_INTERRUPTED"}) do
+    pcall(ev.RegisterUnitEvent,ev,e,"player")
+end
 ev:SetScript("OnEvent",function(_,event,_,_,spellID)
-    if event=="TRADE_SKILL_SHOW" then
-        local cur=C.currentPage and C.currentPage()
-        if cur~="professions" then back=cur end
+    if event=="ADDON_LOADED" or event=="PLAYER_LOGIN" then
+        hookProfessionBook()
+    elseif event=="PLAYER_REGEN_ENABLED" and returnPending then
+        returnFromProfession()
+    elseif event=="TRADE_SKILL_SHOW" then
+        prof.open=true
+        prof.native=false
+        prof.view,prof.sel,prof.cat,prof.offset=nil,nil,nil,0
+        rememberPage()
+        returnPending=false
         prof.log={}
         C.openLater("professions")
     elseif event=="TRADE_SKILL_CLOSE" then
-        C.cancelOpen("professions")
-        local cur=C.currentPage and C.currentPage()
-        if cur=="professions" and back and C.selectPage then C.selectPage(back,true) end
-        back=nil
+        prof.open=false
+        prof.data=nil
+        returnFromProfession()
+        if C.hideGameFrames then C.hideGameFrames() end
     elseif event=="UNIT_SPELLCAST_SUCCEEDED" then
         -- (a recipe made: the last few, newest first)
         local ok,id=pcall(function() return tonumber(spellID) end)

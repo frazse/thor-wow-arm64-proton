@@ -102,9 +102,62 @@ function C.redirectBooks()
     return C.db and C.db.enabled and dashboard and dashboard:IsVisible()
         and not oneScreen() and settings().books
 end
+-- Closing the native window ends the crafting session.
+local function companionCrafting()
+    return C.professionsOwnNative and C.professionsOwnNative() and not oneScreen() and settings().professions
+end
+local craftingInput,craftingFocus={},{}
+local mouseMethods={
+    {"IsMouseClickEnabled","SetMouseClickEnabled"},
+    {"IsMouseMotionEnabled","SetMouseMotionEnabled"},
+    {"IsMouseWheelEnabled","EnableMouseWheel"},
+}
+local function muteCraftingMouse(frame)
+    if (frame.IsForbidden and frame:IsForbidden()) or not frame:IsVisible() then return end
+    for _,methods in ipairs(mouseMethods) do
+        local get,set=frame[methods[1]],frame[methods[2]]
+        if get and set then
+            local ok,enabled=pcall(get,frame)
+            if ok and enabled and pcall(set,frame,false) then
+                local restore=craftingInput[frame] or {}
+                restore[set]=true
+                craftingInput[frame]=restore
+            end
+        end
+    end
+    if frame.GetChildren then
+        for _,child in ipairs({frame:GetChildren()}) do muteCraftingMouse(child) end
+    end
+end
+local function syncCraftingInput()
+    if InCombatLockdown and InCombatLockdown() then return end
+    if companionCrafting() then
+        local manager=GamepadMode and GamepadMode.FrameControlsManager
+        for _,name in ipairs(GROUPS.professions) do
+            local f=_G[name]
+            if f and f:IsVisible() then
+                muteCraftingMouse(f)
+                if manager and manager.FrameHidden then
+                    local ok,removed=pcall(manager.FrameHidden,manager,f)
+                    if ok and removed then craftingFocus[f]=manager end
+                end
+            end
+        end
+    else
+        for frame,methods in pairs(craftingInput) do
+            for set in pairs(methods) do pcall(set,frame,true) end
+            craftingInput[frame]=nil
+        end
+        for frame,manager in pairs(craftingFocus) do
+            if frame:IsVisible() and manager.FrameShown then pcall(manager.FrameShown,manager,frame,false,false) end
+            craftingFocus[frame]=nil
+        end
+    end
+end
 local function wanted(f)
     local g=owner[f]
     if g=="books" then return false end
+    if g=="professions" then return companionCrafting() end
     -- (the quest tracker is only ever hidden by choice, so there too)
     if oneScreen() and g~="tracker" then return false end
     if not (g and C.db and settings()[g]) then return false end
@@ -161,6 +214,7 @@ local function scan()
             if type(f)=="table" and f.SetAlpha and f.GetAlpha then take(f,group,name) end
         end
     end
+    syncCraftingInput()
 end
 -- frames that load later (the controller bar, the status bars) are taken
 -- up when they appear
