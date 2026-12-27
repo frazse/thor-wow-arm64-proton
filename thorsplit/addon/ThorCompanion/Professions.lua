@@ -336,6 +336,7 @@ local function routeRecipes(data)
             local faction=UnitFactionGroup and UnitFactionGroup("player")
             row.where=step.where or (faction=="Horde" and step.whereH or step.whereA)
             row.note=step.note
+            row.trainerSkill=step.src=="trainer" and step.srcSkill or nil
         end
         row.crafts=remainingCrafts(first,last,crafts or last-first,data.skill,row)
         row.done=data.skill and data.skill>=last or false
@@ -582,6 +583,12 @@ function prof:build(frame)
     self.qtyPlus:SetPoint("BOTTOMRIGHT",-6,74)
     self.qtyText=C.label(d,12)
     self.qtyText:SetPoint("BOTTOM",0,80)
+    self.craftRequirement=C.label(d,12,{1,.78,.45})
+    self.craftRequirement:SetPoint("BOTTOMLEFT",6,40)
+    self.craftRequirement:SetWidth(218)
+    self.craftRequirement:SetJustifyH("LEFT")
+    self.craftRequirement:SetWordWrap(true)
+    self.craftRequirement:Hide()
     self.acts={}
     for i,a in ipairs({{"Create 1",1},{"Create 5","quantity"},{"Create all","all"},{"Track",nil}}) do
         local col,row=(i-1)%2,math.floor((i-1)/2)
@@ -806,9 +813,6 @@ function prof:refresh()
             end
             if r.done then lines[2]="|cff8b98a3Bracket complete|r"
             elseif r==list[currentStep] and data.skill and data.skill>=r.first then lines[#lines+1]="|cff83dcf5Current bracket|r" end
-            if not r.recipe then
-                lines[#lines+1]=r.where or "Learn the recipe before crafting."
-            end
             if r.note then lines[#lines+1]=r.note end
         elseif self.guide and r==list[1] then lines[1]="|cff83dcf5Recommended skill-up|r" end
         for _,g in ipairs(r.reagents or {}) do
@@ -865,6 +869,17 @@ function prof:refresh()
     local crafting=self.batch or (T and call(T.IsRecipeRepeating)) or (recasts and recasts>0)
         or (num(castID) and self:recipeByID(castID))
     local craftRecipe=r and (r.recipe or not r.first and r)
+    local requirement
+    if r and r.first and not craftRecipe and not crafting then
+        requirement="Crafting locked: learn this recipe."
+        if r.trainerSkill then
+            requirement=requirement..("\n%s trainer · skill %d"):format(data.name,r.trainerSkill)
+        elseif r.where then
+            requirement=requirement.."\n"..r.where
+        end
+    end
+    self.craftRequirement:SetText(requirement or "")
+    self.craftRequirement:SetShown(requirement~=nil)
     for i,a in ipairs(self.acts) do
         a.b:SetShown(craftRecipe and (i==4 or not crafting and (not r.needsTarget or i==1)) and true or false)
     end
