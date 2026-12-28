@@ -592,7 +592,7 @@ C.lootQuality=qcolor
 -- wants (gold, named). Tap a point for its cost and the route; Fly here.
 -- Polestar's choice is read at run time (Polestar.QoL.Flight, and its
 -- FLIGHT_MARK_CHANGED message), never copied.
-local MAPW,MAPH,SIDEX,SIDEW=392,326,400,176
+local MAPW,MAPH,SIDEX,SIDEW=392,378,400,176
 local flights={sel=nil,nodes={},bySlot={},mark=nil}
 local function psFlight()
     local ps=_G.Polestar
@@ -684,15 +684,13 @@ local function hops(slot)
     end
     return out
 end
-local FLIGHT_ROWS=4
-local function sorted(availableOnly)
+local FLIGHT_ROWS=6
+local function sorted()
     local list={}
     for _,e in pairs(flights.bySlot) do
-        if e.kind=="REACHABLE" or (not availableOnly and e.kind~="CURRENT") then list[#list+1]=e end
+        if e.kind=="REACHABLE" then list[#list+1]=e end
     end
     table.sort(list,function(a,b)
-        local ar,br=a.kind=="REACHABLE",b.kind=="REACHABLE"
-        if ar~=br then return ar end
         if a.name~=b.name then return a.name<b.name end
         return a.slot<b.slot
     end)
@@ -759,7 +757,7 @@ function flights:build(frame)
         self.rows[i]=row
     end
     self.info=C.label(side,12,{.75,.8,.84})
-    self.info:SetPoint("TOPLEFT",8,-220)
+    self.info:SetPoint("TOPLEFT",8,-292)
     self.info:SetWidth(SIDEW-16)
     local fly,flyBg,flyL=C.button(side,"Fly here",SIDEW-16,40,function()
         local e=self.sel and flights.bySlot[self.sel]
@@ -773,14 +771,14 @@ function flights:build(frame)
         self.listOffset=math.max(0,(self.listOffset or 0)-FLIGHT_ROWS)
         C.refresh()
     end)
-    self.prevList:SetPoint("TOPLEFT",8,-194)
+    self.prevList:SetPoint("TOPLEFT",8,-268)
     self.nextList=C.button(side,">",38,24,function()
         self.listOffset=(self.listOffset or 0)+FLIGHT_ROWS
         C.refresh()
     end)
-    self.nextList:SetPoint("TOPRIGHT",-8,-194)
+    self.nextList:SetPoint("TOPRIGHT",-8,-268)
     self.listRange=C.label(side,11)
-    self.listRange:SetPoint("TOP",0,-200)
+    self.listRange:SetPoint("TOP",0,-273)
     self.status=C.label(frame,12,{.75,.8,.84}); self.status:SetPoint("TOPLEFT",0,-MAPH-8); self.status:SetWidth(576)
 end
 -- the view: every point that matters (here, reachable, Polestar's)
@@ -848,7 +846,7 @@ function flights:place()
     self.markName:Hide(); self.selName:Hide()
     for _,e in ipairs(flights.nodes) do
         local px,py=at(e)
-        if px and px>=-8 and px<=W+8 and py>=-8 and py<=H+8 then
+        if (e.kind=="CURRENT" or e.kind=="REACHABLE") and px and px>=-8 and px<=W+8 and py>=-8 and py<=H+8 then
             i=i+1
             local b=pinButton(self,i)
             local mark=e.slot and e.slot==flights.mark
@@ -899,7 +897,7 @@ function C.flightsOwnNative()
     return flights.open and flights.ready and flights.frame and flights.frame:IsVisible()
 end
 function flights:refreshList()
-    local entries=sorted(false)
+    local entries=sorted()
     self.entries=entries
     if self.lastListedSelection~=self.sel then
         for i,e in ipairs(entries) do
@@ -915,11 +913,9 @@ function flights:refreshList()
         row:SetShown(e~=nil)
         if e then
             local marked=e.slot==self.mark
-            local reachable=e.kind=="REACHABLE"
             row.name:SetText(e.name)
-            row.name:SetTextColor(marked and 1 or reachable and .92 or .59,
-                marked and .82 or reachable and .95 or .64,marked and .35 or reachable and .98 or .69)
-            local state=reachable and money(e.cost) or "Unavailable"
+            row.name:SetTextColor(marked and 1 or .92,marked and .82 or .95,marked and .35 or .98)
+            local state=money(e.cost)
             row.detail:SetText(marked and ("|cffffd659Polestar|r  ·  "..state) or state)
             C.chrome(row.bg,e.slot==self.sel and "active" or "button")
         end
@@ -964,7 +960,7 @@ function flights:refresh()
     if flights.mark and not (bySlot[flights.mark] and bySlot[flights.mark].kind=="REACHABLE") then flights.mark=nil end
     if self.sel and not (bySlot[self.sel] and bySlot[self.sel].kind=="REACHABLE") then self.sel=nil end
     if not self.sel and flights.mark then self.sel=flights.mark end
-    local destinations=sorted(true)
+    local destinations=sorted()
     local mapOK=false
     if not self.mapFailed then
         local okMap,shown=pcall(function()
