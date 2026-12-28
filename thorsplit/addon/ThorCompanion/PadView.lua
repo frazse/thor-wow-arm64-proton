@@ -426,8 +426,8 @@ end
 -- (items: the game gives them no duration object, only times)
 local function setCooldown(s,start,dur)
     if start==nil or dur==nil then s.cd:Clear() return end
-    local ok,long=pcall(function() return dur>1.5 end)
-    if ok and not long then s.cd:Clear() return end
+    local d=C.number(dur)
+    if d and d<=0 then s.cd:Clear() return end
     if not pcall(s.cd.SetCooldown,s.cd,start,dur) then s.cd:Clear() end
 end
 -- Short of mana / rage / energy (blue), can't be used now (grey: Judgement
@@ -588,9 +588,9 @@ local function cooldown(s,a)
         s.cd:Clear() return
     end
     if a and a.t=="spell" then
-        C.spellCooldown(s.cd,a.v) return
+        C.spellCooldown(s.cd,a.v,true) return
     elseif a and a.t=="macro" and not a.radar and macroSpell(a) then
-        C.spellCooldown(s.cd,macroSpell(a)) return
+        C.spellCooldown(s.cd,macroSpell(a),true) return
     elseif a and a.t=="item" then
         local fn=(C_Container and C_Container.GetItemCooldown) or GetItemCooldown
         if fn then start,dur=fn(a.v) end
@@ -740,7 +740,8 @@ local function fill(s,a,combo,key,layer)
         s.name:SetText(a.name or "")
         if s.text then s.text:SetText(a.name or "") end
         s.f:SetAlpha(.75)
-        if a.slot then C.slotCooldown(s.cd,a.slot)
+        if a.slot then C.slotCooldown(s.cd,a.slot,true)
+        elseif a.spell then C.spellCooldown(s.cd,a.spell,true)
         else s.cd:Clear() end
         setOn(s,a.slot and IsCurrentAction and IsCurrentAction(a.slot))
         s.act,s.gslot,s.spell,s.spellUnit=nil,a.slot,a.spell,a.spellUnit
@@ -845,7 +846,8 @@ function view:update(force)
         for _,sl in pairs(self.slots) do
             if sl.icon then tint(sl) end
             if sl.act then cooldown(sl,sl.act)
-            elseif sl.gslot then C.slotCooldown(sl.cd,sl.gslot) end
+            elseif sl.gslot then C.slotCooldown(sl.cd,sl.gslot,true)
+            elseif sl.spell then C.spellCooldown(sl.cd,sl.spell,true) end
             -- Smart attack's picture follows what it will do
             local a=sl.act
             if sl.icon and a and a.t=="macro" and (a.smart or a.name=="Smart attack") then
@@ -875,7 +877,7 @@ function view:update(force)
                 local id=P.applied.rangedSpell
                 local label=(C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id))
                     or (GetSpellInfo and GetSpellInfo(id)) or "Shoot"
-                a={native=true,icon=GetInventoryItemTexture("player",18) or spellTex(id) or QUESTION,name=label,spell=id,spellUnit=smartUnit}
+                a={native=true,icon=spellTex(id) or GetInventoryItemTexture("player",18) or QUESTION,name=label,spell=id,spellUnit=smartUnit}
             else
                 local i=P.keyIndex().X
                 local btn=bars and bars.bare and i and bars.bare[i]
@@ -915,6 +917,13 @@ function view:update(force)
     if CONDNAME[cond]~="" then parts[#parts+1]=CONDNAME[cond] end
     self.state:SetText(table.concat(parts," • "))
     self.layer:SetText(hold=="lb|" and "Hold LB" or hold=="rb|" and "Hold RB" or hold=="lbrb|" and "LB + RB" or LAYERNAME[layer])
+end
+do
+    local ev=CreateFrame("Frame")
+    for _,e in ipairs({"SPELL_UPDATE_COOLDOWN","ACTIONBAR_UPDATE_COOLDOWN"}) do pcall(ev.RegisterEvent,ev,e) end
+    ev:SetScript("OnEvent",function()
+        if C.padView then C.padView.tintAt=nil end
+    end)
 end
 -- (for the Binds tab)
 C.padTitle=titleOf

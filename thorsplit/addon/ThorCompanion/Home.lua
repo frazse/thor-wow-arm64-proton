@@ -233,14 +233,16 @@ function home:build(frame)
     cb.fill=cb:GetStatusBarTexture()
     cb.idle=C.label(cb,16)
     cb.idle:SetFont(STANDARD_TEXT_FONT,16,"OUTLINE")
-    cb.idle:SetPoint("CENTER")
+    cb.idle:SetPoint("CENTER",cb,"LEFT",257,0)
     cb.idle:SetText("No cast")
     local top=CreateFrame("Frame",nil,cb); top:SetAllPoints(cb)
     top:SetFrameLevel(cb:GetFrameLevel()+3)
     cb.words=top
     top:SetAlpha(0)
     cb.fill:SetAlpha(0)
-    self.cast.text:SetParent(top); self.cast.text:ClearAllPoints(); self.cast.text:SetPoint("CENTER",cb,"CENTER")
+    self.cast.text:SetParent(top); self.cast.text:ClearAllPoints(); self.cast.text:SetPoint("CENTER",cb,"LEFT",257,0)
+    self.cast.text:SetWidth(360); self.cast.text:SetJustifyH("CENTER")
+    if self.cast.text.SetMaxLines then self.cast.text:SetMaxLines(1) end
     self.castTime=C.label(top,16); self.castTime:SetFont(STANDARD_TEXT_FONT,16,"OUTLINE")
     self.castTime:SetPoint("RIGHT",cb,"RIGHT",-8,0); self.castTime:SetJustifyH("RIGHT")
     self.castDelay=C.label(top,15)
@@ -252,6 +254,13 @@ function home:build(frame)
     local row=CreateFrame("Frame",nil,frame)
     row:SetPoint("TOPLEFT",0,-236); row:SetSize(576,27); row:Hide()
     self.swingRow=row
+    local sIconBox=CreateFrame("Frame",nil,row)
+    sIconBox:SetSize(27,27); sIconBox:SetPoint("TOPLEFT",0,0); sIconBox:Hide()
+    C.fill(sIconBox,.12,.15,.18)
+    self.swingIconBox=sIconBox
+    self.swingIcon=sIconBox:CreateTexture(nil,"ARTWORK")
+    self.swingIcon:SetPoint("TOPLEFT",1,-1); self.swingIcon:SetPoint("BOTTOMRIGHT",-1,1)
+    self.swingIcon:SetTexCoord(.08,.92,.08,.92)
     local function swingBar(y,h,r,g,b)
         local f=CreateFrame("StatusBar",nil,row)
         f:SetPoint("TOPLEFT",0,y); f:SetSize(576,h)
@@ -411,7 +420,7 @@ local function wandStep(b)
     b:SetMinMaxValues(0,w.dur); b:SetValue(math.min(w.dur,GetTime()-w.at))
 end
 local function setText(f,s) if f.was~=s then f.was=s; f:SetText(s) end end
-local castEpoch,castGuid=0,nil
+local castEpoch,castGuid,castSpellID=0,nil,nil
 do
     local f=CreateFrame("Frame")
     for _,e in ipairs({"UNIT_SPELLCAST_START","UNIT_SPELLCAST_STOP","UNIT_SPELLCAST_FAILED",
@@ -419,22 +428,85 @@ do
         "UNIT_SPELLCAST_CHANNEL_UPDATE","UNIT_SPELLCAST_CHANNEL_STOP"}) do
         pcall(f.RegisterUnitEvent,f,e,"player")
     end
-    f:SetScript("OnEvent",function(_,event,_,guid)
+    f:SetScript("OnEvent",function(_,event,_,guid,evSpell)
         if event=="UNIT_SPELLCAST_START" or event=="UNIT_SPELLCAST_CHANNEL_START" then
             castEpoch=castEpoch+1
             castGuid=(event=="UNIT_SPELLCAST_START" and C.readable(guid) and type(guid)=="string") and guid or nil
+            castSpellID=C.number(evSpell)
         elseif event=="UNIT_SPELLCAST_STOP" or event=="UNIT_SPELLCAST_FAILED" or event=="UNIT_SPELLCAST_INTERRUPTED" then
             if castGuid and C.readable(guid) and type(guid)=="string" and guid~=castGuid then return end
             castEpoch=castEpoch+1
-            castGuid=nil
+            castGuid,castSpellID=nil,nil
         elseif event=="UNIT_SPELLCAST_CHANNEL_STOP" then
             castEpoch=castEpoch+1
-            castGuid=nil
+            castGuid,castSpellID=nil,nil
         elseif (event=="UNIT_SPELLCAST_DELAYED" or event=="UNIT_SPELLCAST_CHANNEL_UPDATE")
             and home.frame and home.frame:IsVisible() then
             pcall(home.live,home,0)
         end
     end)
+end
+local SCHOOL_COLORS={
+    [2]={.96,.80,.24},  -- Holy
+    [4]={.92,.34,.14},  -- Fire
+    [8]={.24,.76,.34},  -- Nature
+    [16]={.22,.68,.96}, -- Frost
+    [32]={.56,.28,.82}, -- Shadow
+    [64]={.86,.46,.95}, -- Arcane
+}
+local function spellSchoolColor(spellID,rawName)
+    local mask
+    if spellID then
+        local fn=(C_Spell and C_Spell.GetSpellSchoolMask) or GetSpellSchoolMask
+        if type(fn)=="function" then mask=C.number(call(fn,spellID)) end
+    end
+    if mask and mask>1 then
+        for _,bit in ipairs({2,4,8,16,32,64}) do
+            if math.floor(mask/bit)%2==1 then return unpack(SCHOOL_COLORS[bit]) end
+        end
+    end
+    local _,class=call(UnitClass,"player")
+    if spellID then
+        local descFn=(C_Spell and C_Spell.GetSpellDescription) or GetSpellDescription
+        local desc=type(descFn)=="function" and C.text(call(descFn,spellID)):lower() or ""
+        if desc~="" then
+            if desc:find("holy damage",1,true) then return unpack(SCHOOL_COLORS[2])
+            elseif desc:find("fire damage",1,true) then return unpack(SCHOOL_COLORS[4])
+            elseif desc:find("nature damage",1,true) then return unpack(SCHOOL_COLORS[8])
+            elseif desc:find("frost damage",1,true) then return unpack(SCHOOL_COLORS[16])
+            elseif desc:find("shadow damage",1,true) then return unpack(SCHOOL_COLORS[32])
+            elseif desc:find("arcane damage",1,true) then return unpack(SCHOOL_COLORS[64])
+            elseif desc:find("heals ",1,true) or desc:find("restores ",1,true) and desc:find("health",1,true) then
+                return unpack(SCHOOL_COLORS[(class=="DRUID" or class=="SHAMAN") and 8 or 2])
+            end
+        end
+    end
+    local low=C.text(rawName):lower()
+    if low:find("holy",1,true) or low:find("smite",1,true) or low:find("heal",1,true) or low:find("renew",1,true) then return unpack(SCHOOL_COLORS[2])
+    elseif low:find("fire",1,true) or low:find("flame",1,true) or low:find("pyro",1,true) or low:find("scorch",1,true) or low:find("immolate",1,true) then return unpack(SCHOOL_COLORS[4])
+    elseif low:find("frost",1,true) or low:find("ice",1,true) or low:find("blizzard",1,true) then return unpack(SCHOOL_COLORS[16])
+    elseif low:find("shadow",1,true) or low:find("mind ",1,true) or low:find("drain ",1,true) or low:find("curse ",1,true) then return unpack(SCHOOL_COLORS[32])
+    elseif low:find("arcane",1,true) or low:find("polymorph",1,true) then return unpack(SCHOOL_COLORS[64])
+    elseif low:find("wrath",1,true) or low:find("lightning",1,true) or low:find("rejuvenation",1,true) or low:find("regrowth",1,true) then return unpack(SCHOOL_COLORS[8]) end
+    local cc=class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
+    if cc and C.number(cc.r) then
+        -- keep outlined castbar text readable on bright class colours (e.g. Priest white)
+        local scale=(cc.r>.9 and cc.g>.9 and cc.b>.9) and .84 or 1
+        return cc.r*scale,cc.g*scale,cc.b*scale
+    end
+    return .75,.53,.2
+end
+local function castLabel(raw)
+    local t=C.text(raw):gsub("%s*%-%s*[Nn][Oo]%s+[Tt][Ee][Xx][Tt]%s*$",""):gsub("%s+$","")
+    local low=t:lower()
+    if low=="opening" or low=="opening container" then
+        if UnitExists and UnitExists("softinteract") and not call(UnitCanAttack,"player","softinteract") then
+            local obj=C.text(call(UnitName,"softinteract"))
+            if obj~="" then return "Opening "..obj end
+        end
+        return "Opening"
+    end
+    return t~="" and t or C.text(raw)
 end
 function home:live(dt)
     if self.padOn then self.padView:update(false) end
@@ -449,9 +521,10 @@ function home:live(dt)
     name=name:sub(1,1)..name:sub(2):lower()
     updateBar(self.power,call(UnitPower,"player",power),call(UnitPowerMax,"player",power),name,unpack(color))
     updateManaStrip(self.power,C.text(token))
-    local cast,_,texture,startMS,endMS,_,castID=call(UnitCastingInfo,"player")
+    local cast,_,texture,startMS,endMS,_,castID,_,spellID=call(UnitCastingInfo,"player")
     local channel=false
-    if not cast then cast,_,texture,startMS,endMS=call(UnitChannelInfo,"player"); channel=true end
+    if not cast then cast,_,texture,startMS,endMS,_,_,spellID=call(UnitChannelInfo,"player"); channel=true end
+    spellID=C.number(spellID) or castSpellID
     local start,finish,now=C.number(startMS),C.number(endMS),C.number(call(GetTime))
     if C.text(cast)~="" and start and finish and finish>start and now then
         -- pushback: how far the end has moved since the cast began (later
@@ -463,7 +536,8 @@ function home:live(dt)
         if self.castKey~=key then
             self.castKey,self.castEnd=key,finish
             b.appeared,b.ended=now*1000,nil
-            b:SetStatusBarColor(.75,.53,.2,1)
+            local cr,cg,cb=spellSchoolColor(spellID,cast)
+            b:SetStatusBarColor(cr,cg,cb,1)
             if pcall(self.castIcon.SetTexture,self.castIcon,texture) then self.castIcon:Show() end
         end
         local moved=(finish-self.castEnd)/1000
@@ -471,7 +545,7 @@ function home:live(dt)
         b.start,b.finish,b.channel=start,finish,channel
         castStep(b)
         C.animate(b,castStep)
-        setText(self.cast.text,C.text(cast))
+        setText(self.cast.text,castLabel(cast))
         setText(self.castTime,string.format("%.1fs",math.max(0,finish-now*1000)/1000))
         if math.abs(moved)>=.05 then
             setText(self.castDelay,string.format("%+.1fs",moved))
@@ -519,10 +593,17 @@ function home:swingLive(casting)
         copySwing(to,from); C.animate(to,swingStep)
     end
     -- (moved only when the layout changes)
-    local function put(bar,y,h)
-        if bar.y==y and bar.high==h then return end
-        bar.y,bar.high=y,h
-        bar:ClearAllPoints(); bar:SetPoint("TOPLEFT",0,y); bar:SetHeight(h)
+    local function put(bar,y,h,hasIcon)
+        local x=hasIcon and 31 or 0
+        local w=hasIcon and 545 or 576
+        if bar.x==x and bar.y==y and bar.high==h then return end
+        bar.x,bar.y,bar.high=x,y,h
+        bar:ClearAllPoints(); bar:SetPoint("TOPLEFT",x,y); bar:SetSize(w,h)
+    end
+    local function setSwingIcon(tex)
+        local show=tex and pcall(self.swingIcon.SetTexture,self.swingIcon,tex) or false
+        if self.swingIconBox then self.swingIconBox:SetShown(show and true or false) end
+        return show and true or false
     end
     -- the wand: the game has no swing bar for it; timed here from each
     -- Shoot that goes off and the wand's speed
@@ -539,7 +620,10 @@ function home:swingLive(casting)
         wandStep(bar); C.animate(bar,wandStep)
         if casting then self.swingRow:Hide(); bar:Show() return end
         self.swingStrip:Hide()
-        put(bar,0,27)
+        local icon=(GetInventoryItemTexture and GetInventoryItemTexture("player",18))
+            or (C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(5019))
+            or (GetSpellTexture and GetSpellTexture(5019))
+        put(bar,0,27,setSwingIcon(icon))
         bar:SetStatusBarColor(.62,.48,.85,1)
         bar.text:SetText(wandName)
         if bar.time then bar.time:SetText(("%.1f"):format(left)) end
@@ -552,8 +636,8 @@ function home:swingLive(casting)
         return
     end
     self.swingStrip:Hide()
-    local function fill(bar,f,name,y,h,r,g,b)
-        put(bar,y,h)
+    local function fill(bar,f,name,y,h,r,g,b,hasIcon)
+        put(bar,y,h,hasIcon)
         copy(bar,f)
         -- out of range: the game dims its bar; ours goes red
         local far=false
@@ -572,11 +656,15 @@ function home:swingLive(casting)
         bar:Show()
     end
     if second then
-        fill(self.swingMH,first,"Main hand",0,13,.80,.78,.70)
-        fill(self.swingOH,second,"Off hand",-14,13,.55,.58,.62)
+        setSwingIcon(nil)
+        fill(self.swingMH,first,"Main hand",0,13,.80,.78,.70,false)
+        fill(self.swingOH,second,"Off hand",-14,13,.55,.58,.62,false)
     else
         local ranged=first==rg
-        fill(self.swingMH,first,ranged and "Ranged" or "Main hand",0,27,ranged and .45 or .80,.78,ranged and .45 or .70)
+        local icon=(GetInventoryItemTexture and GetInventoryItemTexture("player",ranged and 18 or 16))
+            or (C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(ranged and 75 or 6603))
+            or (GetSpellTexture and GetSpellTexture(ranged and 75 or 6603))
+        fill(self.swingMH,first,ranged and "Ranged" or "Main hand",0,27,ranged and .45 or .80,.78,ranged and .45 or .70,setSwingIcon(icon))
         self.swingOH:Hide()
     end
     self.swingRow:Show()

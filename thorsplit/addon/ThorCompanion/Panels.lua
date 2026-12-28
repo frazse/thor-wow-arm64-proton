@@ -320,41 +320,32 @@ function mapPage:build(frame)
         self.world=C.newWorldCanvas(holder,564,290)
         self.world.art:Hide()
     end
+    local level=math.max(self.map.art:GetFrameLevel(),self.world and self.world.art:GetFrameLevel() or 1)+10
     self.mapControls={}
-    local function control(text,w,offset,fn)
-        local b=C.button(frame,text,w,36,function() fn(); C.refresh() end)
-        b:SetPoint("TOPRIGHT",-offset,-7)
+    local function control(text,w,y,size,alpha,bgAlpha,fn)
+        local b=C.overlayButton(holder,text,w,28,level,size,fn,alpha,bgAlpha)
+        b:SetPoint("TOPRIGHT",holder,"TOPRIGHT",-5,-y)
         self.mapControls[#self.mapControls+1]=b
+        return b
     end
-    control("+",40,6,function()
-        if self.worldOn then self.world:zoomBy(1.4)
-        elseif not C.zoomNativeWorldMap(1) then self.map:changeZoom(1.4) end
-    end)
-    control("-",40,50,function()
-        if self.worldOn then self.world:zoomBy(1/1.4)
-        elseif not C.zoomNativeWorldMap(-1) then self.map:changeZoom(1/1.4) end
-    end)
-    control("Center",84,94,function()
+    control("Center",76,5,13,nil,nil,function()
         C.mapFocus=nil
         self.map:reset(); self.focusRevision=(self.focusRevision or 0)+1
         if self.worldOn then self.world:frameZone(self.world:zoneFor(C.playerMap()),true); self.world:paint() end
+        C.refresh()
+    end)
+    control("+",28,38,20,.7,.55,function()
+        if self.worldOn then self.world:zoomBy(1.4) return end
+        if not C.zoomNativeWorldMap(1) then self.map:changeZoom(1.4) end
+        C.refresh()
+    end)
+    control("-",28,70,20,.7,.55,function()
+        if self.worldOn then self.world:zoomBy(1/1.4) return end
+        if not C.zoomNativeWorldMap(-1) then self.map:changeZoom(1/1.4) end
+        C.refresh()
     end)
     self.zoomText=textAt(frame,14,300,-30,270,{.68,.76,.80})
     self:fullMap(false)
-end
--- The +, - and Center buttons sit in the dashboard's title row, so the
--- map can start at the top of the page. Done again only when the button
--- they line up with changes (Show PS comes and goes).
-function mapPage:placeControls()
-    local anchor=C.headerAnchor and C.headerAnchor()
-    if not anchor or self.controlAnchor==anchor then return end
-    self.controlAnchor=anchor
-    local prev=anchor
-    for _,b in ipairs(self.mapControls) do
-        b:ClearAllPoints()
-        b:SetPoint("TOPRIGHT",prev,"TOPLEFT",-6,0)
-        prev=b
-    end
 end
 -- Fill mode (a map that shows its own zone and position): the tab's own
 -- lines and buttons make room, leaving eight units clear of the tabs.
@@ -473,7 +464,6 @@ function mapPage:worldMap(id)
     w:setInfo(x and string.format("%.1f, %.1f",x,y) or "")
 end
 function mapPage:refresh()
-    self:placeControls()
     self.zone:SetText(C.text(GetZoneText and GetZoneText(),"Unknown zone"))
     local id=C.playerMap()
     if self.world and C.db and C.db.guideMap~="native" and C.continentOf(id) then

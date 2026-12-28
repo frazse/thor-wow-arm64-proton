@@ -20,6 +20,37 @@ local function cardsDb()
     C.db.cards=C.db.cards or {left="pet",right="target",center="none"}
     return C.db.cards
 end
+local function cardGet(field,inherit)
+    local v=cardsDb()[field]
+    if inherit and v==nil then return "same" end
+    if C.cardSlotList then
+        local list=C.cardSlotList(v,field=="center")
+        return #list==0 and "none" or list
+    end
+    return v or "none"
+end
+local function cardToggle(field,val,inherit)
+    local d=cardsDb()
+    if val=="same" and inherit then d[field]=nil; return true end
+    if val=="none" then d[field]="none"; return true end
+    local cur=C.cardSlotList and C.cardSlotList(d[field],field=="center") or {}
+    local out,removed={},false
+    for _,id in ipairs(cur) do
+        if id==val then removed=true else out[#out+1]=id end
+    end
+    if not removed then out[#out+1]=val end
+    if #out==0 then d[field]="none"
+    elseif #out==1 then d[field]=out[1]
+    else d[field]=out end
+    return false
+end
+local function cardSelected(cur,key)
+    if type(cur)=="table" then
+        for _,id in ipairs(cur) do if id==key then return true end end
+        return false
+    end
+    return cur==key
+end
 -- each row: a label and its pills; get() the value, set(v) to change it
 local ROWS={
     {label="Theme",choices={{"cool","Thor"},{"warm","Warcraft"}},
@@ -43,12 +74,15 @@ local ROWS={
     {label="Touch keyboard",choices={{"auto","Auto"},{"on","On"},{"off","Off"}},
         get=function() local k=C.db.keyboard if k==nil then return "auto" end return k and "on" or "off" end,
         set=function(v) if v=="auto" then C.db.keyboard=nil else C.db.keyboard=v=="on" end end},
+    {label="Zoom detail",choices={{"minimap","Terrain"},{"off","Off"}},
+        get=function() return C.db.detailMap==false and "off" or "minimap" end,
+        set=function(v) C.db.detailMap=v=="minimap"; if C.redrawWorldMaps then C.redrawWorldMaps() end end},
     {head="Cards on the pad panel"},
-    {label="Left",choices=CARDS,get=function() return cardsDb().left or "none" end,set=function(v) cardsDb().left=v end},
-    {label="Left in a group",choices=GROUPCARDS,get=function() return cardsDb().leftGroup or "same" end,set=function(v) cardsDb().leftGroup=v~="same" and v or nil end},
-    {label="Right",choices=CARDS,get=function() return cardsDb().right or "none" end,set=function(v) cardsDb().right=v end},
-    {label="Right in a group",choices=GROUPCARDS,get=function() return cardsDb().rightGroup or "same" end,set=function(v) cardsDb().rightGroup=v~="same" and v or nil end},
-    {label="Middle",choices=MIDDLE,get=function() return cardsDb().center or "none" end,set=function(v) cardsDb().center=v end},
+    {label="Left",multi=true,choices=CARDS,get=function() return cardGet("left") end,set=function(v) return cardToggle("left",v) end},
+    {label="Left in a group",multi=true,choices=GROUPCARDS,get=function() return cardGet("leftGroup",true) end,set=function(v) return cardToggle("leftGroup",v,true) end},
+    {label="Right",multi=true,choices=CARDS,get=function() return cardGet("right") end,set=function(v) return cardToggle("right",v) end},
+    {label="Right in a group",multi=true,choices=GROUPCARDS,get=function() return cardGet("rightGroup",true) end,set=function(v) return cardToggle("rightGroup",v,true) end},
+    {label="Middle",multi=true,choices=MIDDLE,get=function() return cardGet("center") end,set=function(v) return cardToggle("center",v) end},
     {label="Chat",choices={{"right","Right"},{"left","Left"},{"middle","Middle"},{"off","Off"}},
         get=function() local c=cardsDb().chat return c and c.side or "right" end,
         set=function(v) local d=cardsDb(); d.chat=d.chat or {side="right",whisper=true,party=true,raid=true,guild=false}; d.chat.side=v end},
@@ -110,7 +144,7 @@ function settings:openDropdown(row,anchor,anchorX,anchorY)
     local items=row.choices or {}
     local cols=#items>6 and 2 or 1
     local iw,ih,pad,gap=cols==2 and 118 or DROPW,22,4,3
-    local rowsN=math.ceil(#items/cols)
+    local rowsN=math.ceil(#items/cols)+(row.multi and 1 or 0)
     local mw,mh=cols*iw+(cols-1)*gap+pad*2,rowsN*ih+(rowsN-1)*gap+pad*2
     menu:SetSize(mw,mh)
     menu:ClearAllPoints()
@@ -120,7 +154,13 @@ function settings:openDropdown(row,anchor,anchorX,anchorY)
     local vAnchor=openUp and "TOP" or "BOTTOM"
     local hSide=rightCol and "RIGHT" or "LEFT"
     menu:SetPoint(vMenu..hSide,anchor,vAnchor..hSide,0,openUp and 2 or -2)
-    local cur=row.get()
+    local function paintMenu()
+        local cur=row.get()
+        for i,c in ipairs(items) do
+            local it=menu.items[i]
+            if it then C.chrome(it.bg,cardSelected(cur,c[1]) and "active" or "button") end
+        end
+    end
     for i,c in ipairs(items) do
         local it=menu.items[i]
         if not it then
@@ -134,15 +174,39 @@ function settings:openDropdown(row,anchor,anchorX,anchorY)
         it.b:ClearAllPoints()
         it.b:SetPoint("TOPLEFT",menu,"TOPLEFT",pad+col*(iw+gap),-pad-rIdx*(ih+gap))
         it.lab:SetText(c[2])
-        C.chrome(it.bg,c[1]==cur and "active" or "button")
         it.b:SetScript("OnClick",function()
-            self:closeDropdown()
-            if combat() and not row.combatAllowed then self.msg="Leave combat to move cards."; C.refresh(); return end
-            row.set(c[1]); self.msg=nil; C.refresh()
+            if combat() and not row.combatAllowed then self:closeDropdown(); self.msg="Leave combat to move cards."; C.refresh(); return end
+            local close=row.set(c[1])
+            self.msg=nil
+            if not row.multi or close then
+                self:closeDropdown()
+            else
+                paintMenu()
+            end
+            C.refresh()
         end)
         it.b:Show()
     end
-    for i=#items+1,#menu.items do menu.items[i].b:Hide() end
+    local total=#items
+    if row.multi then
+        total=total+1
+        local it=menu.items[total]
+        if not it then
+            local b,bg,lab=C.button(menu,"Done",mw-pad*2,ih)
+            lab:SetFont(STANDARD_TEXT_FONT,12,"")
+            it={b=b,bg=bg,lab=lab}
+            menu.items[total]=it
+        end
+        it.b:SetSize(mw-pad*2,ih)
+        it.b:ClearAllPoints()
+        it.b:SetPoint("TOPLEFT",menu,"TOPLEFT",pad,-pad-(rowsN-1)*(ih+gap))
+        it.lab:SetText("Done")
+        C.chrome(it.bg,"button")
+        it.b:SetScript("OnClick",function() self:closeDropdown(); C.refresh() end)
+        it.b:Show()
+    end
+    for i=total+1,#menu.items do menu.items[i].b:Hide() end
+    paintMenu()
     catch:Show(); menu:Show()
     self:refresh()
 end
@@ -237,8 +301,18 @@ function settings:refresh()
     for _,r in ipairs(self.rows) do
         if r.drop then
             local cur=r.get()
-            local label=tostring(cur or "")
-            for _,c in ipairs(r.choices) do if c[1]==cur then label=c[2]; break end end
+            local function nameOf(id)
+                for _,c in ipairs(r.choices) do if c[1]==id then return c[2] end end
+                return tostring(id or "")
+            end
+            local label
+            if type(cur)=="table" then
+                if #cur==1 then label=nameOf(cur[1])
+                elseif #cur==2 then label=nameOf(cur[1]).."+"..nameOf(cur[2])
+                else label=nameOf(cur[1]).." +"..(#cur-1) end
+            else
+                label=nameOf(cur)
+            end
             r.drop.lab:SetText(label)
             C.chrome(r.drop.bg,self.openRow==r and "active" or "button")
         else

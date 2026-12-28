@@ -20,13 +20,14 @@ function C.number(v)
 end
 -- Cooldown swipes. In combat the times are secret, and SetCooldown refuses
 -- secret values from an addon; a duration object is the way the game allows.
--- The global cooldown is left out. Without an object: the plain times.
-local function swipe(cd,okD,object,okT,start,dur)
+-- When includeGCD is omitted/false, the global cooldown is left out.
+local function swipe(cd,okD,object,okT,start,dur,includeGCD)
     if okD and object and cd.SetCooldownFromDurationObject
         and pcall(cd.SetCooldownFromDurationObject,cd,object) then return end
     if not okT or start==nil or dur==nil then cd:Clear() return end
-    local ok,long=pcall(function() return dur>1.5 end)
-    if ok and not long then cd:Clear() return end
+    local d=C.number(dur)
+    if d and d<=0 then cd:Clear() return end
+    if not includeGCD and d and d<=1.5 then cd:Clear() return end
     if not pcall(cd.SetCooldown,cd,start,dur) then cd:Clear() end
 end
 local function times(modern,old,id)
@@ -37,17 +38,19 @@ local function times(modern,old,id)
     if old then return pcall(old,id) end
     return false
 end
-function C.spellCooldown(cd,id)
+function C.spellCooldown(cd,id,includeGCD)
     local S=C_Spell
     local okD,object=false,nil
-    if S and S.GetSpellCooldownDuration then okD,object=pcall(S.GetSpellCooldownDuration,id,true) end
-    swipe(cd,okD,object,times(S and S.GetSpellCooldown,GetSpellCooldown,id))
+    if S and S.GetSpellCooldownDuration then okD,object=pcall(S.GetSpellCooldownDuration,id,not includeGCD) end
+    local okT,start,dur=times(S and S.GetSpellCooldown,GetSpellCooldown,id)
+    swipe(cd,okD,object,okT,start,dur,includeGCD)
 end
-function C.slotCooldown(cd,slot)
+function C.slotCooldown(cd,slot,includeGCD)
     local A=C_ActionBar
     local okD,object=false,nil
-    if A and A.GetActionCooldownDuration then okD,object=pcall(A.GetActionCooldownDuration,slot,true) end
-    swipe(cd,okD,object,times(A and A.GetActionCooldown,GetActionCooldown,slot))
+    if A and A.GetActionCooldownDuration then okD,object=pcall(A.GetActionCooldownDuration,slot,not includeGCD) end
+    local okT,start,dur=times(A and A.GetActionCooldown,GetActionCooldown,slot)
+    swipe(cd,okD,object,okT,start,dur,includeGCD)
 end
 function C.label(parent,size,color)
     local f=parent:CreateFontString(nil,"OVERLAY","GameFontNormal")
@@ -170,6 +173,15 @@ local function button(parent,title,w,h,callback)
     return b,bg,label
 end
 C.button=button
+function C.overlayButton(parent,title,w,h,level,size,callback,alpha,bgAlpha)
+    local b,bg,l=button(parent,title,w,h,callback)
+    b:SetFrameStrata("HIGH")
+    b:SetFrameLevel(level)
+    b:SetAlpha(alpha or .78)
+    bg:SetAlpha(bgAlpha or .58)
+    l:SetFont(STANDARD_TEXT_FONT,size or 13,"OUTLINE")
+    return b,bg,l
+end
 -- hidden: a page with no tab of its own, opened by the game's windows
 -- (the vendor, the trainer)
 local extra={}
@@ -265,10 +277,8 @@ local function selectPage(id,automatic)
         setShown(p.frame,name==page)
         if buttons[name] then styleTab(name,buttons[name]) end
     end
-    if id=="home" then
-        if C.syncMinimapDock then C.syncMinimapDock(true) end
-    end
     refresh()
+    if C.syncMinimapDock then C.syncMinimapDock(true) end
     return true
 end
 C.selectPage=selectPage
@@ -503,9 +513,10 @@ local function layoutToasts()
             row.accent:SetColorTexture(item.r,item.g,item.b,1)
             row.icon:SetShown(item.icon~=nil)
             if item.icon then row.icon:SetTexture(item.icon) end
+            if row.questMark then row.questMark:SetShown(item.quest==true) end
             row.text:ClearAllPoints()
             row.text:SetPoint("LEFT",item.icon and row.icon or row,item.icon and "RIGHT" or "LEFT",item.icon and 6 or 10,0)
-            row.text:SetPoint("RIGHT",-8,0)
+            row.text:SetPoint("RIGHT",item.quest and -26 or -8,0)
             row.text:SetText(item.msg)
             row:Show()
         elseif row then
@@ -591,14 +602,16 @@ local function makeToastRow()
     local bRight=f:CreateTexture(nil,"BORDER"); bRight:SetPoint("TOPRIGHT"); bRight:SetPoint("BOTTOMRIGHT"); bRight:SetWidth(1); bRight:SetColorTexture(.25,.35,.45,.9)
     local accent=f:CreateTexture(nil,"ARTWORK"); accent:SetPoint("TOPLEFT"); accent:SetPoint("BOTTOMLEFT"); accent:SetWidth(3)
     local ic=f:CreateTexture(nil,"ARTWORK"); ic:SetSize(18,18); ic:SetPoint("LEFT",9,0); ic:SetTexCoord(.08,.92,.08,.92)
+    local qm=f:CreateTexture(nil,"OVERLAY"); qm:SetSize(14,14); qm:SetPoint("RIGHT",-8,0)
+    qm:SetTexture("Interface/GossipFrame/ActiveQuestIcon"); qm:Hide()
     local t=C.label(f,12,{.92,.95,.99})
     t:SetJustifyV("MIDDLE"); t:SetHeight(TOAST_H)
     if t.SetMaxLines then t:SetMaxLines(1) end
     f:Hide()
-    f.accent,f.icon,f.text=accent,ic,t
+    f.accent,f.icon,f.questMark,f.text=accent,ic,qm,t
     return f
 end
-function C.toast(msg,icon,r,g,b)
+function C.toast(msg,icon,r,g,b,opts)
     if not root or not msg or msg=="" then return end
     if not toastDriver then
         toastDriver=CreateFrame("Frame",nil,root)
@@ -606,7 +619,7 @@ function C.toast(msg,icon,r,g,b)
         toastDriver:Hide()
     end
     while #toastRows<MAX_TOASTS do toastRows[#toastRows+1]=makeToastRow() end
-    table.insert(toastFeed,1,{msg=msg,icon=icon,r=r or .49,g=g or .84,b=b or .96,untilAt=GetTime()+4})
+    table.insert(toastFeed,1,{msg=msg,icon=icon,r=r or .49,g=g or .84,b=b or .96,quest=type(opts)=="table" and opts.quest==true or false,untilAt=GetTime()+4})
     while #toastFeed>MAX_TOASTS do table.remove(toastFeed) end
     toastDriver:Show()
     layoutToasts()
@@ -776,7 +789,7 @@ local function hookTooltips()
 end
 -- The cards and screen settings every character shares (saved with the
 -- shared binds, Settings > Binds).
-local LOOK={"theme","cards","hideGame","minimapMode","gameCastbar","fog","guideMap","homeMap","homeZoom","homeWorldZoom",
+local LOOK={"theme","cards","hideGame","minimapMode","gameCastbar","fog","guideMap","detailMap","homeMap","homeZoom","homeWorldZoom",
     "worldMapFollow","worldMapMode","combatHome","tapCast","gameBags","window","windowPos","windowScale","mainCooldowns","mainProcs"}
 local function copied(v)
     if type(v)~="table" then return v end

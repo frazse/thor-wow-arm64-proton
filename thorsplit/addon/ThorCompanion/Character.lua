@@ -9,7 +9,7 @@ local ROW=29
 local function combat() return InCombatLockdown and InCombatLockdown() end
 local function try(fn,...)
     local r={pcall(fn,...)}
-    if r[1] then return select(2,unpack(r,1,table.maxn(r))) end
+    if r[1] then return select(2,unpack(r,1,(table.maxn and table.maxn(r)) or #r)) end
 end
 local function num(v) return C.number(v) end
 local function txt(v,fallback) return C.text(v,fallback) end
@@ -275,10 +275,99 @@ function C.gearPointsText(delta,pct)
     end
     return string.format("%+.1f",delta)
 end
-local function better(o,cur)
+local CASTER_CLASSES={PRIEST=true,MAGE=true,WARLOCK=true}
+local PHYS_CLASSES={WARRIOR=true,ROGUE=true}
+local function fallbackScore(o)
+    if not (o and o.link) then return nil,false end
+    local stats=(C_Item and C_Item.GetItemStats) or GetItemStats
+    if not stats then return nil,false end
+    local ok,t=pcall(stats,o.link)
+    if not ok or type(t)~="table" then return nil,false end
+    local okClass,_,classFile
+    if UnitClass then okClass,_,classFile=pcall(UnitClass,"player") end
+    if not okClass then classFile=nil end
+    local caster=CASTER_CLASSES[classFile]
+    local phys=PHYS_CLASSES[classFile]
+    local isHunter=classFile=="HUNTER"
+    local w={
+        ITEM_MOD_STAMINA_SHORT=caster and 0.9 or 1.0,
+        ITEM_MOD_INTELLECT_SHORT=caster and 1.1 or isHunter and 0.5 or phys and 0.05 or 1.0,
+        ITEM_MOD_SPIRIT_SHORT=caster and 0.9 or phys and 0.05 or 0.7,
+        ITEM_MOD_STRENGTH_SHORT=caster and 0.05 or isHunter and 0.3 or 1.2,
+        ITEM_MOD_AGILITY_SHORT=caster and 0.05 or (isHunter or phys) and 1.2 or 0.9,
+        ITEM_MOD_SPELL_POWER_SHORT=caster and 1.5 or phys and 0 or 1.1,
+        ITEM_MOD_SPELL_DAMAGE_DONE_SHORT=caster and 1.5 or phys and 0 or 1.1,
+        ITEM_MOD_SPELL_HEALING_DONE_SHORT=caster and 1.4 or phys and 0 or 1.1,
+        ITEM_MOD_MANA_REGENERATION_SHORT=caster and 1.2 or phys and 0 or 1.0,
+        ITEM_MOD_HEALTH_REGEN_SHORT=0.3,
+        ITEM_MOD_ATTACK_POWER_SHORT=caster and 0 or 0.5,
+        ITEM_MOD_RANGED_ATTACK_POWER_SHORT=isHunter and 0.5 or 0.1,
+        ITEM_MOD_FERAL_ATTACK_POWER_SHORT=classFile=="DRUID" and 0.5 or 0,
+        ITEM_MOD_CRIT_RATING_SHORT=caster and 1.1 or 1.2,
+        ITEM_MOD_SPELL_CRIT_RATING_SHORT=caster and 1.2 or phys and 0 or 1.0,
+        ITEM_MOD_HIT_RATING_SHORT=caster and 1.2 or 1.2,
+        ITEM_MOD_SPELL_HIT_RATING_SHORT=caster and 1.3 or phys and 0 or 1.0,
+        ITEM_MOD_HASTE_RATING_SHORT=1.1,
+        ITEM_MOD_SPELL_HASTE_RATING_SHORT=caster and 1.2 or phys and 0 or 1.0,
+        ITEM_MOD_DEFENSE_SKILL_RATING_SHORT=caster and 0.1 or 0.6,
+        ITEM_MOD_DODGE_RATING_SHORT=caster and 0.2 or 0.7,
+        ITEM_MOD_PARRY_RATING_SHORT=0.7,
+        ITEM_MOD_BLOCK_RATING_SHORT=0.6,
+        ITEM_MOD_BLOCK_VALUE_SHORT=0.4,
+        ITEM_MOD_EXPERTISE_RATING_SHORT=caster and 0 or 1.2,
+        RESISTANCE0_NAME=phys and 0.04 or 0.025,
+    }
+    if o.classID==2 then
+        local isWand=o.subclassID==19
+        local isRanged=o.subclassID==2 or o.subclassID==3 or o.subclassID==18 or o.subclassID==16
+        w.ITEM_MOD_DAMAGE_PER_SECOND_SHORT=(isWand and caster and 1.4)
+            or (isRanged and isHunter and 2.2)
+            or (caster and 0.02)
+            or (isRanged and 0.3)
+            or 2.0
+    end
+    local total,hasStat=0,false
+    for k,val in pairs(t) do
+        local n=num(val) or 0
+        if n~=0 then
+            hasStat=true
+            local wt=w[k]
+            if wt==nil then wt=k:match("^RESISTANCE%d") and 0.03 or 0.5 end
+            total=total+n*wt
+        end
+    end
+    return total,hasStat
+end
+local function baselineFor(o,slot,cur)
+    if not cur then
+        -- an off-hand while holding a 2H weapon isn't filling an "empty" slot
+        if slot==17 then
+            local mh=equipped(16)
+            if mh and mh.equipLoc=="INVTYPE_2HWEAPON" then return mh,nil end
+        end
+        return nil,nil
+    end
+    if o.equipLoc=="INVTYPE_2HWEAPON" and slot==16 then
+        return cur,equipped(17)
+    end
+    return cur,nil
+end
+local function better(o,cur,slot)
     local up=C.gearScore(o.link)
     if up~=nil then return up end
-    return not cur or o.ilvl>cur.ilvl
+    local base,extra=baselineFor(o,slot,cur)
+    if not base then return true end
+    local newScore,newHas=fallbackScore(o)
+    local baseScore,baseHas=fallbackScore(base)
+    if not (newScore and baseScore) then return false end
+    if extra then
+        local exScore,exHas=fallbackScore(extra)
+        if not exScore then return false end
+        baseScore=baseScore+exScore
+        baseHas=baseHas or exHas
+    end
+    if not (newHas or baseHas) then return false end
+    return newScore>baseScore+0.1
 end
 local SLOTNAME={}
 for _,s in ipairs(SLOTS) do SLOTNAME[s[1]]=s[2] end
@@ -303,13 +392,15 @@ function C.inspectBagUpgrade(bag,slot)
     end
     if not can then return nil end
     local slots=(o.equipLoc=="INVTYPE_WEAPON" and not canDualWield()) and {16} or fits
-    local bestSlot,bestCur,bestIlvl
+    local bestSlot,bestCur,bestScore
     for _,s in ipairs(slots) do
         local cur=equipped(s)
-        if not cur then bestSlot,bestCur=s,nil; break end
-        if not bestIlvl or cur.ilvl<bestIlvl then bestSlot,bestCur,bestIlvl=s,cur,cur.ilvl end
+        local base=baselineFor(o,s,cur)
+        if not base then bestSlot,bestCur=s,nil; break end
+        local sc=fallbackScore(base) or base.ilvl or 0
+        if not bestScore or sc<bestScore then bestSlot,bestCur,bestScore=s,base,sc end
     end
-    if not (bestSlot and better(o,bestCur)) then return nil end
+    if not (bestSlot and better(o,bestCur,bestSlot)) then return nil end
     upCache=nil
     return {
         bag=bag,slot=slot,targetSlot=bestSlot,slotName=SLOTNAME[bestSlot] or "Gear",
@@ -324,7 +415,7 @@ function C.gearUpgrades()
     for slot,list in pairs(bagCandidates()) do
         local cur=equipped(slot)
         for _,o in ipairs(list) do
-            if o.usable and better(o,cur) then out[o.bag..":"..o.slot]=true end
+            if o.usable and better(o,cur,slot) then out[o.bag..":"..o.slot]=true end
         end
     end
     upCache,upTime=out,now

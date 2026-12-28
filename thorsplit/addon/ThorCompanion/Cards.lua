@@ -1666,38 +1666,127 @@ register("totems",{title="Totems",
 ---------------------------------------------------------------------------
 local built={}      -- card id -> instance
 local placed={}     -- card id -> slot it was put in
-local function instance(id,dock,slot)
+local function slotList(raw,centerOnly)
+    local out,seen={},{}
+    local function add(id)
+        if type(id)~="string" or id=="" or id=="none" or id=="same" or seen[id] then return end
+        local def=CARDS[id]
+        if not def or (def.center and not centerOnly) then return end
+        seen[id]=true
+        out[#out+1]=id
+    end
+    if type(raw)=="table" then
+        for _,id in ipairs(raw) do add(id) end
+    else
+        add(raw)
+    end
+    return out
+end
+C.cardSlotList=slotList
+local slotHolders,slotSwaps={},{}
+local SWAP_ATLASES={"common-icon-rotate-right","Glue-RefreshIcon","transmog-icon-revert"}
+local function applySwapIcon(tex)
+    if C_Texture and C_Texture.GetAtlasInfo then
+        for _,atlas in ipairs(SWAP_ATLASES) do
+            local ok,info=pcall(C_Texture.GetAtlasInfo,atlas)
+            if ok and info and (not info.width or info.width>0) and tex.SetAtlas then
+                tex:SetAtlas(atlas); tex:SetVertexColor(.82,.91,1,1); return
+            end
+        end
+    end
+    tex:SetTexture("Interface/Buttons/UI-RefreshButton")
+    tex:SetVertexColor(.82,.91,1,1)
+end
+local function ensureSwapButton(dock,slot)
+    if slotSwaps[slot] then return slotSwaps[slot] end
+    local sw=CreateFrame("Button","ThorCompanionCardSwap_"..slot,dock,"SecureHandlerClickTemplate")
+    sw:SetSize(22,22)
+    local x=slot=="left" and 156 or slot=="right" and 398 or 440
+    sw:SetPoint("TOPLEFT",dock,"TOPLEFT",x,-2)
+    sw:SetFrameLevel(dock:GetFrameLevel()+16)
+    sw:RegisterForClicks("AnyUp")
+    local bg=C.fill(sw,.11,.16,.22,.94)
+    for _,e in ipairs({{"TOPLEFT","TOPRIGHT",true},{"BOTTOMLEFT","BOTTOMRIGHT",true},
+        {"TOPLEFT","BOTTOMLEFT",false},{"TOPRIGHT","BOTTOMRIGHT",false}}) do
+        local t=sw:CreateTexture(nil,"BORDER")
+        t:SetPoint(e[1]); t:SetPoint(e[2])
+        if e[3] then t:SetHeight(1) else t:SetWidth(1) end
+        t:SetColorTexture(.32,.46,.60,.95)
+    end
+    local icon=sw:CreateTexture(nil,"ARTWORK")
+    icon:SetSize(16,16); icon:SetPoint("CENTER")
+    applySwapIcon(icon)
+    sw:SetAttribute("_onclick",[[
+        local n=self:GetAttribute("count") or 0
+        if n<=1 then return end
+        local idx=(self:GetAttribute("idx") or 1)%n+1
+        self:SetAttribute("idx",idx)
+        for i=1,n do
+            local h=self:GetFrameRef("h"..i)
+            if h then if i==idx then h:Show() else h:Hide() end end
+        end
+    ]])
+    sw:Hide()
+    sw.bg,sw.icon=bg,icon
+    slotHolders[slot]={}
+    slotSwaps[slot]=sw
+    return sw
+end
+local function slotHolder(dock,slot,i)
+    slotHolders[slot]=slotHolders[slot] or {}
+    local h=slotHolders[slot][i]
+    if not h then
+        h=CreateFrame("Frame",nil,dock)
+        h:SetSize(SLOT[slot].w,H)
+        h:SetPoint("TOPLEFT",dock,"TOPLEFT",SLOT[slot].x,-1)
+        h:SetFrameLevel(dock:GetFrameLevel()+6)
+        h:Hide()
+        slotHolders[slot][i]=h
+    end
+    return h
+end
+local function instance(id,dock,slot,parent)
     local def=CARDS[id]
     if not def then return end
-    -- (the pet card's buttons are secure: built once, at 150, out of combat)
-    local sw=def.secure and 150 or SLOT[slot].w
+    -- (the pet and party cards' buttons are secure: built once, at 150, out of combat)
+    local sw=(def.secure and not def.center) and 150 or SLOT[slot].w
     local o=built[id]
     if o and o.width~=sw then o.frame:Hide(); o=nil end
     if not o then
         if def.secure and combat() then return end
-        o=def.build(dock,sw,H); o.width=sw; built[id]=o; placed[id]=nil
+        o=def.build(parent or dock,sw,H); o.width=sw; built[id]=o; placed[id]=nil
         -- (a secure card is shown and hidden by the game itself, also in combat)
         if def.visibility then RegisterStateDriver(o.frame,"visibility",def.visibility) end
-        -- (above the crosses while they slide)
-        o.frame:SetFrameLevel(dock:GetFrameLevel()+6)
     end
-    if placed[id]~=slot and not (def.secure and combat()) then
+    local host=parent or dock
+    local placeKey=slot..":"..tostring(parent)
+    if placed[id]~=placeKey and not (def.secure and combat()) then
+        if o.frame:GetParent()~=host then o.frame:SetParent(host) end
+        o.frame:SetFrameLevel(host:GetFrameLevel()+1)
         o.frame:ClearAllPoints()
-        o.frame:SetPoint("TOPLEFT",dock,"TOPLEFT",SLOT[slot].x+(SLOT[slot].w-sw)/2,-1)
-        placed[id]=slot
+        if parent then
+            o.frame:SetPoint("TOPLEFT",host,"TOPLEFT",(SLOT[slot].w-sw)/2,0)
+        else
+            o.frame:SetPoint("TOPLEFT",dock,"TOPLEFT",SLOT[slot].x+(SLOT[slot].w-sw)/2,-1)
+        end
+        placed[id]=placeKey
     end
     return o
 end
 local function assigned()
     local s=settings()
-    if s.center and s.center~="none" and CARDS[s.center] then return {center=s.center} end
+    local center=slotList(s.center,true)
+    if #center>0 then return {center=center} end
     -- (in a group the "in a group" choice, when set, takes the side's place)
     local grouped=IsInGroup and IsInGroup()
-    local left=(grouped and s.leftGroup) or s.left
-    local right=(grouped and s.rightGroup) or s.right
+    local left=slotList((grouped and s.leftGroup~=nil) and s.leftGroup or s.left,false)
+    local right=slotList((grouped and s.rightGroup~=nil) and s.rightGroup or s.right,false)
+    local seen,cleanRight={},{}
+    for _,id in ipairs(left) do seen[id]=true end
+    for _,id in ipairs(right) do if not seen[id] then cleanRight[#cleanRight+1]=id end end
     local out={}
-    if left and left~="none" and CARDS[left] and not CARDS[left].center then out.left=left end
-    if right and right~="none" and CARDS[right] and not CARDS[right].center and right~=left then out.right=right end
+    if #left>0 then out.left=left end
+    if #cleanRight>0 then out.right=cleanRight end
     return out
 end
 ---------------------------------------------------------------------------
@@ -2180,23 +2269,31 @@ function C.cardCrosses(fight)
     local rs=C.rollsShowing and C.rollsShowing()
     local gs=C.groupShowing and C.groupShowing()
     local function on(id) return id and CARDS[id] and CARDS[id].active() end
+    local function anyOn(list)
+        for _,id in ipairs(list or {}) do if on(id) then return true end end
+        return false
+    end
+    local function anyMay(list)
+        for _,id in ipairs(list or {}) do if mayShow(id) then return true end end
+        return false
+    end
     -- tap to cast: the crosses can't move in combat, so as it starts
     -- (PadView.lua) they go where no card can cover them, and stay there;
     -- out of combat they follow the cards that show, as below
     if (fight or combat()) and C.tapCastOn and C.tapCastOn() then
-        if mayShow(a.center) then return 66,510 end
-        return mayShow(a.left) and 222 or 150,mayShow(a.right) and 354 or 426
+        if anyMay(a.center) then return 66,510 end
+        return anyMay(a.left) and 222 or 150,anyMay(a.right) and 354 or 426
     end
     if (rs or gs) and not a.center then
-        local l=on(a.left) or rs=="left" or gs=="left"
-        local r=on(a.right) or rs=="right" or gs=="right"
+        local l=anyOn(a.left) or rs=="left" or gs=="left"
+        local r=anyOn(a.right) or rs=="right" or gs=="right"
         return l and 222 or 150,r and 354 or 426
     end
     if a.center then
-        if on(a.center) then return 66,510 end
+        if anyOn(a.center) then return 66,510 end
         return 150,426
     end
-    return on(a.left) and 222 or 150,on(a.right) and 354 or 426
+    return anyOn(a.left) and 222 or 150,anyOn(a.right) and 354 or 426
 end
 local wait=0
 function C.cardsTick(view)
@@ -2206,20 +2303,50 @@ function C.cardsTick(view)
     wait=now+.1
     local a=assigned()
     local inUse={}
-    for slot,id in pairs(a) do
-        local o=instance(id,view.dock,slot)
-        if o then
-            inUse[id]=true
-            local def=CARDS[id]
-            local on=def.active()
-            if not def.secure then o.frame:SetShown(on and view.holder:IsShown()) end
-            if on then pcall(def.update,o) end
+    for _,slot in ipairs({"left","right","center"}) do
+        local list=a[slot]
+        local sw=ensureSwapButton(view.dock,slot)
+        if list and #list>0 then
+            local sig=table.concat(list,",")
+            local curIdx=sw:GetAttribute("idx") or 1
+            if curIdx<1 or curIdx>#list then curIdx=1 end
+            if not combat() and sw.sig~=sig then
+                sw.sig=sig
+                sw:SetAttribute("count",#list)
+                sw:SetAttribute("idx",curIdx)
+                for i,id in ipairs(list) do
+                    local h=slotHolder(view.dock,slot,i)
+                    SecureHandlerSetFrameRef(sw,"h"..i,h)
+                    h:SetShown(i==curIdx)
+                end
+                for i=#list+1,#(slotHolders[slot] or {}) do slotHolders[slot][i]:Hide() end
+                sw:SetShown(#list>1 and view.holder:IsShown())
+            elseif not combat() then
+                sw:SetShown(#list>1 and view.holder:IsShown())
+            end
+            for i,id in ipairs(list) do
+                local h=slotHolder(view.dock,slot,i)
+                local o=instance(id,view.dock,slot,h)
+                if o then
+                    inUse[id]=true
+                    local def=CARDS[id]
+                    local on=def.active()
+                    if not def.secure then o.frame:SetShown(on and view.holder:IsShown()) end
+                    if on and i==curIdx then pcall(def.update,o) end
+                end
+            end
+        elseif not combat() then
+            sw.sig=nil
+            sw:SetAttribute("count",0)
+            sw:Hide()
+            for _,h in ipairs(slotHolders[slot] or {}) do h:Hide() end
         end
     end
     -- (the wide chat: the side cards fade out of the way - secure ones only
     -- see-through in combat, where they can't be hidden)
     local wide=C.chatWide()
     for _,o in pairs(built) do pcall(o.frame.SetAlpha,o.frame,wide and 0 or 1) end
+    for _,sw in pairs(slotSwaps) do pcall(sw.SetAlpha,sw,wide and 0 or 1) end
     if rolls.frame then rolls.frame:SetAlpha(wide and 0 or 1); rolls.peek:SetAlpha(wide and 0 or 1) end
     -- (the rolls strip back to full height; the chat strip halves it again)
     if rolls.peek then rolls.peek:SetHeight(H) end
@@ -2253,20 +2380,29 @@ function C.cardsTick(view)
 end
 
 function C.cardCommand(arg)
-    local slot,id=(arg or ""):lower():match("^(%S*)%s*(%S*)$")
+    local slot,raw=(arg or ""):lower():match("^(%S*)%s*(.-)%s*$")
     local s=settings()
-    if SLOT[slot] and CARDS[id] and CARDS[id].center and slot~="center" then
-        print("|cff66ccffThorCompanion|r: the "..id.." card only fits in the middle (card center "..id..")")
-        return
-    end
-    if SLOT[slot] and (id=="none" or CARDS[id]) then
+    if SLOT[slot] and raw~="" then
         if combat() then print("|cff66ccffThorCompanion|r: not in combat") return end
-        s[slot]=id
-        if slot=="center" and id~="none" then print("|cff66ccffThorCompanion|r: the middle card takes the whole panel; left / right are set aside while it's on") end
-        print("|cff66ccffThorCompanion|r: "..slot.." card: "..id)
-        return
+        if raw=="none" then s[slot]="none"; print("|cff66ccffThorCompanion|r: "..slot.." card: none") return end
+        local list,bad={}
+        for id in raw:gmatch("[^,%s]+") do
+            if not CARDS[id] then bad=id break end
+            if CARDS[id].center and slot~="center" then
+                print("|cff66ccffThorCompanion|r: the "..id.." card only fits in the middle (card center "..id..")")
+                return
+            end
+            list[#list+1]=id
+        end
+        if not bad and #list>0 then
+            s[slot]=#list==1 and list[1] or list
+            if slot=="center" then print("|cff66ccffThorCompanion|r: the middle card takes the whole panel; left / right are set aside while it's on") end
+            print("|cff66ccffThorCompanion|r: "..slot.." card: "..table.concat(list,", "))
+            return
+        end
     end
-    print("|cff66ccffThorCompanion|r: cards left="..tostring(s.left).." right="..tostring(s.right).." center="..tostring(s.center)
+    local function fmt(v) return type(v)=="table" and table.concat(v,",") or tostring(v) end
+    print("|cff66ccffThorCompanion|r: cards left="..fmt(s.left).." right="..fmt(s.right).." center="..fmt(s.center)
         .."   (/thorcompanion card <left|right|center> <"..table.concat(ORDER,"|").."|none>)")
 end
 

@@ -36,8 +36,9 @@ local function questAPI(id)
     end
     return false
 end
-local objectiveIDs,objectiveNames={},{}
+local objectiveIDs,objectiveNames,objectivesAt={},{}
 local function scanObjectives()
+    objectivesAt=GetTime and GetTime() or 0
     objectiveIDs,objectiveNames={},{}
     local q=C_QuestLog
     if not (q and q.GetNumQuestLogEntries and q.GetInfo) then return end
@@ -123,7 +124,33 @@ local function readSlot(bag,slot)
         end
     end
     o.needed=questAPI(o.id) or (o.id and objectiveIDs[o.id]) or objectiveNames[o.name:lower()] or false
+    o.questIcon=o.needed or o.quest==true or o.class==12 or o.bind==4
     return o
+end
+local function keepSet()
+    if not C.db then return nil end
+    C.db.keepItems=C.db.keepItems or {}
+    return C.db.keepItems
+end
+local function isKeep(id)
+    local s=id and keepSet()
+    return (s and s[id]==true) or false
+end
+local function toggleKeep(o)
+    if not (o and o.occupied and o.id) then return false end
+    local s=keepSet()
+    if not s then return false end
+    if s[o.id] then s[o.id]=nil else s[o.id]=true end
+    return s[o.id]==true
+end
+C.isKeepItem=isKeep
+local function isQuestItem(id,name,class,bind)
+    if id and questAPI(id) then return true end
+    if class==12 or bind==4 then return true end
+    if not objectivesAt or (GetTime and GetTime()-objectivesAt>2) then scanObjectives() end
+    if id and objectiveIDs[id] then return true end
+    local low=name and name~="" and name:lower()
+    return (low and objectiveNames[low]) and true or false
 end
 local function category(o)
     if not o.occupied then return 8 end
@@ -370,10 +397,11 @@ function inv:carry(d)
         self.ghost.icon:SetTexture(d.lifted.icon); self.ghost:Show()
         local o,z=d.lifted,self.zones
         local ctx,verb=self:context()
-        z.use.can=true
+        local kept=isKeep(o.id)
+        z.use.can=not (kept and ctx=="merchant")
         z.use.label:SetText(verb or self.isGear(o) and "Equip" or "Use")
         z.split.can=o.count>1; z.split.label:SetText(z.split.can and "Split in half" or "")
-        z.destroy.can=true; z.destroy.label:SetText("Destroy")
+        z.destroy.can=not kept; z.destroy.label:SetText("Destroy")
         for _,f in pairs(z) do f:SetShown(f.can) end
     end
     at(self.ghost,self.frame)
@@ -385,6 +413,7 @@ function inv:carry(d)
 end
 function inv:askToDestroy(o)
     if combat() or self.carrying or cursorBusy() or not (o and o.occupied and not o.locked) then return end
+    if isKeep(o.id) then return notice(self,"Marked as Keep - unmark to destroy.") end
     local live=readSlot(o.bag,o.slot)
     if not same(o,live) or live.locked then return notice(self,"Slot changed or locked. Try again.") end
     self:endAsk()
@@ -452,6 +481,7 @@ function inv:drop(d)
     self.selected,self.message=live,""
     if over=="use" then
         if self:context() then
+            if self:context()=="merchant" and isKeep(live.id) then return notice(self,"Marked as Keep - unmark to sell.") end
             local use=C_Container.UseContainerItem or UseContainerItem
             if not (use and pcall(use,o.bag,o.slot)) then return notice(self,"The game didn't take that.") end
         else
@@ -586,8 +616,11 @@ function inv:slot(i)
     local count=C.label(b,13); count:SetPoint("BOTTOMRIGHT",-3,3)
     count:SetFont(STANDARD_TEXT_FONT,13,"OUTLINE")
     local questMark=b:CreateTexture(nil,"OVERLAY",nil,3)
-    questMark:SetSize(15,15); questMark:SetPoint("TOPRIGHT",1,1)
+    questMark:SetSize(14,14); questMark:SetPoint("TOPLEFT",1,-1)
     questMark:SetTexture("Interface/GossipFrame/ActiveQuestIcon"); questMark:Hide()
+    local keepMark=b:CreateTexture(nil,"OVERLAY",nil,3)
+    keepMark:SetSize(13,13); keepMark:SetPoint("BOTTOMLEFT",1,1)
+    keepMark:SetTexture("Interface/TargetingFrame/UI-RaidTargetingIcon_1"); keepMark:Hide()
     local selected=b:CreateTexture(nil,"OVERLAY")
     selected:SetColorTexture(.3,.85,1,.3); selected:SetAllPoints(b); selected:Hide()
     -- better than what you wear (Character tab)
@@ -602,7 +635,7 @@ function inv:slot(i)
         if not b.suppressTap and (not b.downSlot or b.downSlot==key) then self:tap(b.slotData) end
         b.downSlot=nil
     end)
-    r={button=b,bg=bg,icon=icon,count=count,selected=selected,questMark=questMark,up=up,unusable=unusable}
+    r={button=b,bg=bg,icon=icon,count=count,selected=selected,questMark=questMark,keepMark=keepMark,up=up,unusable=unusable}
     self.slots[i]=r
     return r
 end
@@ -810,7 +843,7 @@ function inv:build(frame)
     self.itemTag=text(detail,7,-42,158,13)
     local details=CreateFrame("ScrollFrame",nil,detail)
     details:SetPoint("TOPLEFT",self.itemTag,"BOTTOMLEFT",0,-5)
-    details:SetPoint("BOTTOMRIGHT",detail,"TOPRIGHT",-7,-207)
+    details:SetPoint("BOTTOMRIGHT",detail,"TOPRIGHT",-7,-180)
     details:EnableMouse(true)
     details:EnableMouseWheel(true)
     local body=CreateFrame("Frame",nil,details)
@@ -834,6 +867,12 @@ function inv:build(frame)
     local function stopDetails(f) f:SetScript("OnUpdate",nil) end
     details:SetScript("OnMouseUp",stopDetails)
     details:SetScript("OnHide",stopDetails)
+    self.keepBtn,self.keepLabel=control(detail,"Mark as Keep",158,22,7,-183,function()
+        if self.carrying or not (self.selected and self.selected.occupied and self.selected.id) then return end
+        local on=toggleKeep(self.selected)
+        notice(self,on and "Marked as Keep - won't sell." or "Removed Keep mark.")
+    end)
+    self.keepLabel:SetFont(STANDARD_TEXT_FONT,12,"")
     self.status=text(detail,7,-210,158,12)
     if self.status.SetMaxLines then self.status:SetMaxLines(1) end
     -- the main action follows what's open (see updateAction): a secure
@@ -852,6 +891,8 @@ function inv:build(frame)
         local slotRef=self.actSlot
         if self.actVerb=="Choose bag slot" and not combat() then
             self.bagSlotsOpen=true
+        elseif self.actCtx=="merchant" and isKeep(self.selected and self.selected.id) then
+            return notice(self,"Marked as Keep - unmark to sell.")
         elseif self.actCtx and slotRef and not combat() then
             local use=C_Container.UseContainerItem or UseContainerItem
             local ok=use and pcall(use,slotRef[1],slotRef[2])
@@ -1088,7 +1129,7 @@ function inv:refresh()
             byKey[o.key]=o
             local cat=category(o)
             o.unusable=not o.up and itemUnusable(o,cat)
-            if cat==6 then junkValue=junkValue+sellPrice(o) end
+            if cat==6 and not isKeep(o.id) then junkValue=junkValue+sellPrice(o) end
             local matches=self.query=="" or (o.name and o.name:lower():find(self.query,1,true))
             if matches then
                 if cat~=8 then totals[1]=totals[1]+1 end
@@ -1134,7 +1175,7 @@ function inv:refresh()
     local counts,values={},{}
     for _,o in ipairs(items) do
         local k=group(o); counts[k]=(counts[k] or 0)+1
-        if category(o)==6 then values[k]=(values[k] or 0)+sellPrice(o) end
+        if category(o)==6 and not isKeep(o.id) then values[k]=(values[k] or 0)+sellPrice(o) end
     end
     for i,o in ipairs(items) do
         local key=group(o)
@@ -1159,13 +1200,8 @@ function inv:refresh()
             r.icon:SetTexture(o.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
             r.icon:SetVertexColor(o.locked and .5 or 1,o.locked and .5 or 1,o.locked and .5 or 1,1)
         end
-        local ps=_G.Polestar
-        local paint=ps and ps.API and ps.API.PaintBagButton
-        local painted=false
-        if type(paint)=="function" then
-            painted=pcall(paint,r.button,o.bag,o.slot,o.link~="" and o.link or nil)
-        end
-        r.questMark:SetShown(not painted and o.needed==true)
+        r.questMark:SetShown(o.questIcon==true and not o.up and not o.unusable)
+        r.keepMark:SetShown(o.occupied==true and isKeep(o.id))
         r.up:SetShown(o.up==true)
         r.unusable:SetShown(o.unusable==true)
         r.count:SetText(o.occupied and o.count>1 and tostring(o.count) or "")
@@ -1215,6 +1251,8 @@ function inv:refresh()
     end
     local tooltip,recipeProfession=getTooltip(o)
     if recipeProfession then tagText=recipeProfession.." recipe" end
+    local kept=o and o.occupied and isKeep(o.id) or false
+    if kept and tagText~="" then tagText=tagText.." · Keep" elseif kept then tagText="Keep" end
     self.itemTag:SetText(tagText)
     local tr,tg,tb=unpack(tagColors[o and category(o) or 7])
     self.itemTag:SetTextColor(tr,tg,tb)
@@ -1240,11 +1278,14 @@ function inv:refresh()
     local enabled=o and o.occupied and not self.carrying and not combat() and not o.locked
     local canSplit=enabled and o.count>1
     local gear=o and o.occupied and category(o)==2
+    self.keepBtn:SetShown(not not (o and o.occupied and o.id and not self.carrying))
+    self.keepLabel:SetText(kept and "Kept (unmark)" or "Mark as Keep")
+    self.keepLabel:SetTextColor(kept and 1 or .88,kept and .84 or .92,kept and .22 or .96)
     self.pick:SetShown(not not enabled)
     self.minus:SetShown(not not canSplit); self.plus:SetShown(not not canSplit); self.split:SetShown(not not canSplit)
     self.splitLabel:SetText("Split "..self.amount)
     self.destroyBtn:SetPoint("TOPLEFT",7,canSplit and -347 or -319)
-    self.destroyBtn:SetShown(not not (enabled and not ctx))
+    self.destroyBtn:SetShown(not not (enabled and not ctx and not kept))
     self.cancel:SetShown(not not self.carrying)
     -- Equip as its own button when the main one sells / deposits
     if not combat() then
@@ -1285,28 +1326,34 @@ function inv:updateAction(o)
         return
     end
     local key=item and (o.bag.." "..o.slot) or nil
+    local keepLocked=ctx=="merchant" and item and isKeep(o.id)
     -- (with a window open the click itself moves the item: see build)
     self.actCtx=ctx
-    self.actSlot=item and {o.bag,o.slot} or nil
-    if key~=self.actKey or verb~=self.actVerb then
+    self.actSlot=(item and not keepLocked) and {o.bag,o.slot} or nil
+    local bindKey=(not keepLocked) and key or nil
+    if bindKey~=self.actKey or verb~=self.actVerb then
         -- gear with nothing open: the game's /equip; else its item use
         local id=o and o.link and o.link:match("item:(%d+)")
-        if key and not ctx and verb=="Equip" and id then
+        if bindKey and not ctx and verb=="Equip" and id then
             self.act:SetAttribute("type","macro")
             self.act:SetAttribute("macrotext","/equip item:"..id)
             self.act:SetAttribute("item",nil)
         else
-            self.act:SetAttribute("type",(key and not ctx and verb~="Choose bag slot") and "item" or nil)
-            self.act:SetAttribute("item",key)
+            self.act:SetAttribute("type",(bindKey and not ctx and verb~="Choose bag slot") and "item" or nil)
+            self.act:SetAttribute("item",bindKey)
             self.act:SetAttribute("macrotext",nil)
         end
-        self.actKey,self.actVerb=key,verb
+        self.actKey,self.actVerb=bindKey,verb
     end
     self.act:SetShown(key~=nil)
     local label=verb or ""
     if ctx=="merchant" and item then
-        local price=sellPrice(o)
-        label=price>0 and ("Sell  ·  "..money(price)) or "Can't be sold"
+        if keepLocked then
+            label="Kept (won't sell)"
+        else
+            local price=sellPrice(o)
+            label=price>0 and ("Sell  ·  "..money(price)) or "Can't be sold"
+        end
     end
     self.actLabel:SetText(label)
 end
@@ -1318,7 +1365,7 @@ function inv:sellJunk()
     for bag=0,(NUM_BAG_SLOTS or 4) do
         for slot=1,(C.number(api.GetContainerNumSlots(bag)) or 0) do
             local info=api.GetContainerItemInfo(bag,slot)
-            if info and info.quality==0 and not info.hasNoValue and not info.isLocked then list[#list+1]={bag,slot} end
+            if info and info.quality==0 and not info.hasNoValue and not info.isLocked and not isKeep(info.itemID) then list[#list+1]={bag,slot} end
         end
     end
     if #list==0 then return notice(self,"No junk to sell.") end
@@ -1457,15 +1504,36 @@ do
             if not q and hr then return icon,tonumber(hr,16)/255,tonumber(hg,16)/255,tonumber(hb,16)/255 end
         end
         local c=q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
-        if c and C.number(c.r) then return icon,c.r,c.g,c.b end
-        return icon
+        if c and C.number(c.r) then return icon,c.r,c.g,c.b,q end
+        return icon,nil,nil,nil,q
     end
-    local function addLoot(cur,label,qty,dedupeKey)
+    local function isQuestLoot(linkOrId)
+        local id=type(linkOrId)=="number" and linkOrId or tonumber(C.text(linkOrId):match("item:(%d+)"))
+        local name=type(linkOrId)=="string" and linkOrId:match("|h%[(.-)%]|h") or nil
+        local class,bind
+        local inst=C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
+        if inst and (id or linkOrId) then
+            local ok,_,_,_,_,_,c=pcall(inst,id or linkOrId)
+            if ok then class=C.number(c) end
+        end
+        local full=C_Item and C_Item.GetItemInfo or GetItemInfo
+        if full and (id or linkOrId) then
+            local ok,n,_,_,_,_,_,_,_,_,_,_,c,_,b=pcall(full,id or linkOrId)
+            if ok then
+                if not name and C.text(n)~="" then name=C.text(n) end
+                class=class or C.number(c); bind=C.number(b)
+            end
+        end
+        return isQuestItem(id,name,class,bind)
+    end
+    local function addLoot(cur,label,qty,dedupeKey,itemRef)
         if not cur or not label or label=="" then return end
         local k=dedupeKey or label
         if cur.seen[k] then return end
         cur.seen[k]=true
-        cur.items[#cur.items+1]=(qty and qty>1) and (label.." x"..qty) or label
+        local quest=isQuestLoot(itemRef or label)
+        if quest then cur.hasQuest=true end
+        cur.items[#cur.items+1]=((qty and qty>1) and (label.." x"..qty) or label)..(quest and " |cffffd100[Quest]|r" or "")
     end
     local function activeOpen()
         local now=GetTime()
@@ -1490,7 +1558,7 @@ do
             local link=GetLootSlotLink and GetLootSlotLink(i)
             local label=C.text(link)
             if label=="" then label=C.text(name) end
-            if label~="" then addLoot(cur,label,C.number(qty),link and link:match("item:(%d+)") or label) end
+            if label~="" then addLoot(cur,label,C.number(qty),link and link:match("item:(%d+)") or label,link or label) end
         end
     end
     local function flushOpen(cur)
@@ -1502,7 +1570,9 @@ do
         if DEFAULT_CHAT_FRAME then
             DEFAULT_CHAT_FRAME:AddMessage("|cff7fd4f5ThorCompanion|r "..msg)
         end
-        if alertsMode()~="off" and C.toast then C.toast(msg,cur.icon,.95,.78,.32) end
+        if alertsMode()~="off" and C.toast then
+            C.toast(msg,cur.icon,cur.hasQuest and 1 or .95,cur.hasQuest and .82 or .78,cur.hasQuest and .18 or .32,cur.hasQuest and {quest=true} or nil)
+        end
         if C.currentPage and C.currentPage()=="bags" then
             inv.message=msg:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|cn[^:]+:",""):gsub("|H[^|]*|h",""):gsub("|h",""):gsub("|r","")
             if C.refresh then C.refresh() end
@@ -1777,7 +1847,7 @@ do
     local f=CreateFrame("Frame")
     for _,e in ipairs({"BAG_UPDATE_DELAYED","LOOT_READY","LOOT_OPENED","LOOT_CLOSED","CHAT_MSG_LOOT",
         "CHAT_MSG_MONEY","PLAYER_REGEN_ENABLED","PLAYER_EQUIPMENT_CHANGED","GET_ITEM_INFO_RECEIVED",
-        "PLAYER_ENTERING_WORLD","PLAYER_LEVEL_UP","SPELLS_CHANGED","SKILL_LINES_CHANGED",
+        "PLAYER_ENTERING_WORLD","PLAYER_LEVEL_UP","SPELLS_CHANGED","SKILL_LINES_CHANGED","QUEST_LOG_UPDATE",
         "UNIT_SPELLCAST_STOP","UPDATE_SHAPESHIFT_FORM",
         "ADDON_ACTION_BLOCKED","ADDON_ACTION_FORBIDDEN"}) do
         pcall(f.RegisterEvent,f,e)
@@ -1791,6 +1861,9 @@ do
             if DEFAULT_CHAT_FRAME then
                 DEFAULT_CHAT_FRAME:AddMessage("|cff7fd4f5ThorCompanion|r Auto-open containers was blocked by the client.")
             end
+            return
+        elseif event=="QUEST_LOG_UPDATE" then
+            objectivesAt=nil
             return
         elseif event=="PLAYER_LEVEL_UP" or event=="SPELLS_CHANGED" or event=="SKILL_LINES_CHANGED" then
             if C.clearInventoryUsableCache then C.clearInventoryUsableCache() end
@@ -1834,8 +1907,10 @@ do
                 return
             end
             if alertsMode()=="all" and C.toast then
-                local icon,r,g,b=itemVisual(link)
-                C.toast("Looted "..link..(qty>1 and (" x"..qty) or ""),icon,r,g,b)
+                local icon,r,g,b,q=itemVisual(link)
+                local quest=isQuestLoot(link)
+                if quest and (not q or q<2) then r,g,b=1,.82,.18 end
+                C.toast("Looted "..link..(qty>1 and (" x"..qty) or "")..(quest and "  |cffffd100[Quest]|r" or ""),icon,r,g,b,quest and {quest=true} or nil)
             end
             return
         elseif event=="CHAT_MSG_MONEY" then

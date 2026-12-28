@@ -203,7 +203,8 @@ local function drawPin(P,id,layer,pin,compact)
     if compact then size=math.max(7,math.min(19,size*.78))
     else size=math.max(8,math.min(26,size)) end
     P.pins[#P.pins+1]={x=x,y=y,atlas=atlas~="" and atlas or nil,texture=texture,uv=pin.uv,
-        r=r,g=g,b=b,a=a,size=size,sub=layer=="gather" and 3 or 4}
+        r=r,g=g,b=b,a=a,size=size,sub=layer=="gather" and 3 or 4,layer=layer,
+        onClick=(layer=="nav.spots" or layer=="nav.goals") and type(pin.onClick)=="function" and pin.onClick or nil}
     return true
 end
 local function paintPin(m,p)
@@ -513,7 +514,7 @@ function guide:layout()
     local rw=self.expanded and 576 or 570-lw
     self.left:SetShown(not self.expanded)
     self.left:SetSize(lw,PAGE_H)
-    self.stepTitle:SetWidth(lw-16)
+    self.stepTitle:SetWidth(self.doneBtn and self.doneBtn:IsShown() and (lw-92) or (lw-16))
     self.step:SetWidth(lw-16)
     local lh=listHeight()
     self.scroll:SetSize(lw-16,lh)
@@ -526,29 +527,31 @@ function guide:layout()
     self.right:SetSize(rw,PAGE_H)
     self.zone:SetWidth(rw-12)
     -- A docked map shows the zone itself, so the zone line goes and the
-    -- map buttons move up.
+    -- map fills the panel; controls float cleanly as overlays on the map.
     local top=4
     self.zone:SetShown(not self.dockedMap)
-    if not self.dockedMap then top=38 end
-    if not self.compactMap then
-        local player,target,plus,minus=unpack(self.mapControls)
-        player:ClearAllPoints(); player:SetPoint("TOPLEFT",5,-top)
-        target:ClearAllPoints(); target:SetPoint("TOPLEFT",81,-top)
-        plus:ClearAllPoints(); plus:SetPoint("TOPRIGHT",-5,-top)
-        minus:ClearAllPoints(); minus:SetPoint("TOPRIGHT",-45,-top)
-        top=top+38
-    end
-    local height=PAGE_H-top-42
+    if not self.dockedMap then top=34 end
+    local height=PAGE_H-top-4
     self.holder:ClearAllPoints()
     self.holder:SetPoint("TOPLEFT",4,-top)
     self.holder:SetSize(rw-8,height)
     self.map:setSize(rw-8,height)
     if self.world then self.world:setSize(rw-8,height) end
     self.legend:ClearAllPoints()
-    self.legend:SetPoint("TOPLEFT",6,-(PAGE_H-29))
-    self.legend:SetWidth(rw-146)
+    self.legend:SetPoint("BOTTOMLEFT",self.holder,"BOTTOMLEFT",6,8)
+    self.legend:SetWidth(math.max(80,rw-156))
     self.expandLabel:SetText(self.expanded and "Back" or "Expand")
     self.splitButton:SetShown(not self.expanded)
+end
+function guide:styleMode()
+    if not (self.playerBtn and self.targetBtn) then return end
+    local f=self.follow
+    self.playerBtn:SetAlpha(f and .92 or .68)
+    self.playerBg:SetAlpha(f and .82 or .52)
+    self.playerLabel:SetTextColor(f and .49 or .88,f and .84 or .91,f and .96 or .94)
+    self.targetBtn:SetAlpha((not f) and .92 or .68)
+    self.targetBg:SetAlpha((not f) and .82 or .52)
+    self.targetLabel:SetTextColor((not f) and .49 or .88,(not f) and .84 or .91,(not f) and .96 or .94)
 end
 function guide:build(frame)
     if C.findButtons then self.findButtons=C.findButtons(frame) end
@@ -558,6 +561,14 @@ function guide:build(frame)
     left:SetPoint("TOPLEFT",0,0); left:SetSize(244,360)
     C.fill(left,.06,.065,.075)
     self.stepTitle=label(left,8,-6,228,18,{.9,.8,.55}); twoLines(self.stepTitle)
+    self.doneBtn,_,self.doneLabel=C.button(left,"Done",78,28,function()
+        local show=not (C.db and C.db.guideShowDone==true)
+        if C.db then C.db.guideShowDone=show end
+        if show then self.scrollResetToTop=true else self.ensureActiveVisible=true end
+        C.refresh()
+    end)
+    self.doneBtn:SetPoint("TOPRIGHT",-6,-6)
+    self.doneBtn:Hide()
     self.step=label(left,8,-46,228,15,{.67,.76,.82})
     -- The goal list scrolls by the pixel: drag it with a finger (on a row
     -- too; a drag is not a tap) or turn the wheel. A thin bar on its right
@@ -595,50 +606,64 @@ function guide:build(frame)
     self.right=right
     C.fill(right,.06,.065,.075)
     self.zone=label(right,6,-4,310,18); twoLines(self.zone)
-    local player=C.button(right,"Player",72,34,function()
-        self.follow=true; self.selectedGoal=nil; self.map:reset(); self.focusRevision=(self.focusRevision or 0)+1
-        if self.world then self.world.handUntil=nil end
-        C.refresh()
-    end)
-    player:SetPoint("TOPLEFT",5,-38)
-    local target=C.button(right,"Objective",98,34,function()
-        self.follow=false; self.selectedGoal=nil; self.map:reset(); self.focusRevision=(self.focusRevision or 0)+1
-        if self.world then self.world.handUntil=nil end
-        C.refresh()
-    end)
-    target:SetPoint("TOPLEFT",81,-38)
-    local plus=C.button(right,"+",36,34,function()
-        if self.worldOn then self.world:zoomBy(1.4) return end
-        if not C.zoomNativeWorldMap(1) then self.map:changeZoom(1.4); C.refresh() end
-    end)
-    plus:SetPoint("TOPRIGHT",-5,-38)
-    local minus=C.button(right,"-",36,34,function()
-        if self.worldOn then self.world:zoomBy(1/1.4) return end
-        if not C.zoomNativeWorldMap(-1) then self.map:changeZoom(1/1.4); C.refresh() end
-    end)
-    minus:SetPoint("TOPRIGHT",-45,-38)
-    self.mapControls={player,target,plus,minus}
     self.holder=CreateFrame("Frame",nil,right)
-    self.holder:SetPoint("TOPLEFT",4,-76); self.holder:SetSize(318,244)
-    self.map=C.newMap(self.holder,318,244)
+    self.holder:SetPoint("TOPLEFT",4,-4); self.holder:SetSize(318,PAGE_H-8)
+    self.map=C.newMap(self.holder,318,PAGE_H-8)
     if C.newWorldCanvas then
-        self.world=C.newWorldCanvas(self.holder,318,244)
+        self.world=C.newWorldCanvas(self.holder,318,PAGE_H-8)
         self.world.art:Hide()
     end
     C.createWorldMapDock(self.holder,self.map.art)
-    self.legend=label(right,6,-331,180,14,{.67,.76,.82}); twoLines(self.legend)
-    local expand,bg,l=C.button(right,"Expand",78,32,function()
+    self.legend=label(self.holder,6,8,180,14,{.67,.76,.82}); twoLines(self.legend)
+    self.legend:SetFont(STANDARD_TEXT_FONT,13,"OUTLINE")
+    local level=math.max(self.map.art:GetFrameLevel(),self.world and self.world.art:GetFrameLevel() or 1)+10
+    local player,pbg,pl=C.overlayButton(self.holder,"Player",62,28,level,13,function()
+        self.follow=true; self.selectedGoal=nil; self.map:reset(); self.focusRevision=(self.focusRevision or 0)+1
+        if self.world then self.world.handUntil=nil; self.world.zoomTo=nil end
+        C.refresh()
+    end)
+    player:SetPoint("TOPRIGHT",self.holder,"TOPRIGHT",-91,-5)
+    self.playerBtn,self.playerBg,self.playerLabel=player,pbg,pl
+    local target,tbg,tl=C.overlayButton(self.holder,"Objective",82,28,level,13,function()
+        self.follow=false; self.selectedGoal=nil; self.map:reset(); self.focusRevision=(self.focusRevision or 0)+1
+        if self.world then self.world.handUntil=nil; self.world.zoomTo=nil end
+        C.refresh()
+    end)
+    target:SetPoint("TOPRIGHT",self.holder,"TOPRIGHT",-5,-5)
+    self.targetBtn,self.targetBg,self.targetLabel=target,tbg,tl
+    local plus=C.overlayButton(self.holder,"+",28,28,level,20,function()
+        if self.worldOn then self.world:zoomBy(1.4) return end
+        if not C.zoomNativeWorldMap(1) then self.map:changeZoom(1.4); C.refresh() end
+    end,.7,.55)
+    plus:SetPoint("TOPRIGHT",self.holder,"TOPRIGHT",-5,-38)
+    local minus=C.overlayButton(self.holder,"-",28,28,level,20,function()
+        if self.worldOn then self.world:zoomBy(1/1.4) return end
+        if not C.zoomNativeWorldMap(-1) then self.map:changeZoom(1/1.4); C.refresh() end
+    end,.7,.55)
+    minus:SetPoint("TOPRIGHT",self.holder,"TOPRIGHT",-5,-70)
+    self.mapControls={player,target,plus,minus}
+    self.spotBtn,self.spotBg,self.spotLabel=C.overlayButton(self.holder,"Area",92,28,level,13,function()
+        local p=ps()
+        if p and p.Nav and p.Nav.NextSpot then pcall(p.Nav.NextSpot) end
+        if self.world then self.world.handUntil=nil; self.world.zoomTo=nil end
+        C.refresh()
+    end)
+    self.spotBtn:SetPoint("BOTTOMLEFT",self.holder,"BOTTOMLEFT",5,5)
+    self.spotBtn:Hide()
+    local expand,bg,l=C.overlayButton(self.holder,"Expand",68,28,level,13,function()
         self.expanded=not self.expanded
         self:layout(); C.refresh()
     end)
     self.expandLabel=l
-    expand:SetPoint("BOTTOMRIGHT",-5,5)
-    self.splitButton=C.button(right,"Split",60,32,function()
+    expand:SetPoint("BOTTOMRIGHT",self.holder,"BOTTOMRIGHT",-5,5)
+    local sbg,sl
+    self.splitButton,sbg,sl=C.overlayButton(self.holder,"Split",56,28,level,13,function()
         self.splitIndex=self.splitIndex%#splits+1
         self.index=1
         self:layout(); C.refresh()
     end)
-    self.splitButton:SetPoint("BOTTOMRIGHT",-87,5)
+    self.splitButton:SetPoint("BOTTOMRIGHT",self.holder,"BOTTOMRIGHT",-77,5)
+    self:styleMode()
     self:layout()
 end
 function guide:scrollTo(y)
@@ -730,9 +755,17 @@ function guide:refresh()
         if kind~="" and not name:lower():find(kind:lower(),1,true) then what=kind..(name~="" and " "..name or "") end
         goals[1]={status="trip",text="Navigating to "..(what~="" and what or "the place you picked"),note="Tap to go back to the guide"}
     end
+    local showDone=C.db and C.db.guideShowDone==true
+    local doneCount=0
     for _,goal in ipairs(view and view.goals or {}) do
-        if not goal.folded and goal.status~="na" then goals[#goals+1]=goal end
+        if not goal.folded and goal.status~="na" then
+            if goal.status=="done" then doneCount=doneCount+1 end
+            if showDone or goal.status~="done" then goals[#goals+1]=goal end
+        end
         if #goals>=96 then break end
+    end
+    if #goals==0 and doneCount>0 then
+        goals[1]={status="note",text="All step objectives done"}
     end
     -- The step's instructions (Polestar's step note, its "author's tip")
     -- go below the goals, as Polestar's guide frame shows them.
@@ -747,7 +780,15 @@ function guide:refresh()
         end
     end
     local lw=splits[self.splitIndex]
+    if self.doneBtn then
+        self.doneBtn:SetShown(doneCount>0)
+        if doneCount>0 then
+            self.doneLabel:SetText(showDone and "Hide done" or ("Done ("..doneCount..")"))
+        end
+        self.stepTitle:SetWidth(doneCount>0 and (lw-92) or (lw-16))
+    end
     local height=0
+    local activeTop,activeBottom
     for i,goal in ipairs(goals) do
         local r=self:row(i)
         r[1].goal=goal
@@ -769,10 +810,12 @@ function guide:refresh()
         r[2]:SetText(message)
         local measured=r[2].GetStringHeight and r[2]:GetStringHeight()
         local rh=math.max(36,(measured and measured>0 and measured or 18)+12)
+        local rowTop=height
         r[1]:ClearAllPoints()
         r[1]:SetPoint("TOPLEFT",self.content,"TOPLEFT",0,-height)
         r[1]:SetSize(lw-16,rh)
         height=height+rh+4
+        if current and not activeTop then activeTop,activeBottom=rowTop,rowTop+rh end
         -- Instructions: a size smaller, in Polestar's dim text colour.
         if whileHere then r[2]:SetTextColor(.6,.87,.61)
         elseif info then r[2]:SetTextColor(.76,.73,.66)
@@ -785,12 +828,25 @@ function guide:refresh()
     local total=math.max(listHeight(),height)
     self.contentH=total
     self.content:SetSize(lw-16,total)
+    local activeKey=table.concat({tostring(idx),tostring(view and view.current)},":")
+    if self.scrollResetToTop then
+        self.offset=0
+        self.scrollResetToTop=nil
+    elseif activeTop and (activeKey~=self.lastActiveKey or self.ensureActiveVisible) then
+        local lh=listHeight()
+        if activeTop<self.offset or activeBottom>self.offset+lh then
+            self.offset=math.max(0,activeTop-4)
+        end
+        self.ensureActiveVisible=nil
+    end
+    self.lastActiveKey=activeKey
     self:scrollTo(self.offset)
     local playerMap=C.playerMap()
     local target=ps() and ps().Nav and ps().Nav.GetTarget and ps().Nav.GetTarget()
     local waypoint=not target and view and e.GetWaypoint and e.GetWaypoint()
     target=self.selectedGoal or target or waypoint
     local id=self.follow and playerMap or (target and C.number(target.map)) or playerMap
+    self:styleMode()
     local info=id and C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(id)
     self.zone:SetText(info and C.text(info.name,"Map") or C.text(GetZoneText and GetZoneText(),"Map"))
     -- The continent map (default; /thorcompanion mapsource native for the
@@ -849,6 +905,7 @@ function guide:refresh()
         return
     end
     if self.compactMap or self.dockedMap then self.compactMap=false; self.dockedMap=false; self:layout() end
+    if self.spotBtn then self.spotBtn:Hide() end
     for _,button in ipairs(self.mapControls) do button:Show() end
     self.map:prepare(id)
     if not self.map.manual then
@@ -878,6 +935,104 @@ end
 -- follows the player. A goal on another continent shows that continent.
 -- The view jumps only on first show and on the Player/Objective buttons;
 -- step and goal changes ease there like any other move.
+local function inPoly(x,y,poly)
+    local insidePoly=false
+    local j=#poly
+    for i=1,#poly do
+        local xi,yi=poly[i][1],poly[i][2]
+        local xj,yj=poly[j][1],poly[j][2]
+        if ((yi>y)~=(yj>y)) and (x<(xj-xi)*(y-yi)/(yj-yi)+xi) then insidePoly=not insidePoly end
+        j=i
+    end
+    return insidePoly
+end
+local function polyBounds(cid,c,hull)
+    if not (c and type(hull)=="table" and #hull>=6) then return end
+    local n=math.min(#hull,256)
+    local poly,x0,x1,y0,y1={},100,0,100,0
+    for i=1,n-1,2 do
+        local x,y=worldToMap(cid,c,hull[i],hull[i+1])
+        if x and y then
+            poly[#poly+1]={x,y}
+            x0,x1=math.min(x0,x),math.max(x1,x)
+            y0,y1=math.min(y0,y),math.max(y1,y)
+        end
+    end
+    if #poly>=3 and x1>x0 and y1>y0 then return {x0=x0,x1=x1,y0=y0,y1=y1,poly=poly} end
+end
+local function circleBounds(cid,c,wx,wy,radius)
+    if not (c and wx and wy and radius and radius>0) then return end
+    local x0,x1,y0,y1=100,0,100,0
+    local n=0
+    for j=0,15 do
+        local a=j*math.pi/8
+        local x,y=worldToMap(cid,c,wx+math.cos(a)*radius,wy+math.sin(a)*radius)
+        if x and y then
+            n=n+1
+            x0,x1=math.min(x0,x),math.max(x1,x)
+            y0,y1=math.min(y0,y),math.max(y1,y)
+        end
+    end
+    if n>=4 and x1>x0 and y1>y0 then return {x0=x0,x1=x1,y0=y0,y1=y1} end
+end
+local function rectDistSq(x,y,b)
+    local dx=x<b.x0 and (b.x0-x) or (x>b.x1 and (x-b.x1) or 0)
+    local dy=y<b.y0 and (b.y0-y) or (y>b.y1 and (y-b.y1) or 0)
+    return dx*dx+dy*dy
+end
+-- Connected objective region around (gx, gy) on continent cid: frames the
+-- whole active spawn area without merging separated camps on the zone map.
+local function activeAreaBox(cid,gx,gy,target,useNavAreas)
+    if not (cid and gx and gy and target) then return end
+    local p=ps()
+    local boxes={}
+    if useNavAreas and p and p.Pins and p.Pins.GetLayer then
+        for _,rg in ipairs(p.Pins.GetLayer("nav.areas") or {}) do
+            local b=rg.hull and polyBounds(cid,rg.c,rg.hull)
+            if not b and C.number(rg.area) and rg.area>0 then b=circleBounds(cid,rg.c,rg.wx,rg.wy,rg.area) end
+            if b then boxes[#boxes+1]=b end
+        end
+    end
+    if #boxes>0 then
+        local seed,bestD
+        for i,b in ipairs(boxes) do
+            if b.poly and inPoly(gx,gy,b.poly) then seed=i; break end
+            local d=rectDistSq(gx,gy,b)
+            if d<=4 and (not bestD or d<bestD) then seed,bestD=i,d end
+        end
+        if not seed then return end
+        local seen={[seed]=true}
+        local q={seed}
+        local s0=boxes[seed]
+        local ux0,ux1,uy0,uy1=s0.x0,s0.x1,s0.y0,s0.y1
+        local head=1
+        while q[head] do
+            local cur=boxes[q[head]]; head=head+1
+            for i,b in ipairs(boxes) do
+                if not seen[i] and b.x0<=cur.x1+.15 and b.x1>=cur.x0-.15 and b.y0<=cur.y1+.15 and b.y1>=cur.y0-.15 then
+                    seen[i]=true
+                    q[#q+1]=i
+                    ux0,ux1=math.min(ux0,b.x0),math.max(ux1,b.x1)
+                    uy0,uy1=math.min(uy0,b.y0),math.max(uy1,b.y1)
+                end
+            end
+        end
+        return {x0=ux0,x1=ux1,y0=uy0,y1=uy1}
+    end
+    if target.hull and target.c then
+        local b=polyBounds(cid,target.c,target.hull)
+        if b then return b end
+    end
+    local r=C.number(target.area)
+    if r and r>0 then
+        local c,wx,wy=target.c,C.number(target.wx),C.number(target.wy)
+        local compat=p and p.Compat
+        if not (c and wx and wy) and compat and compat.MapToWorld and target.map and target.x and target.y then
+            c,wx,wy=compat.MapToWorld(target.map,target.x,target.y,target.f)
+        end
+        return circleBounds(cid,c,wx,wy,r)
+    end
+end
 function guide:worldMap(playerMap,target)
     local w=self.world
     if not self.worldOn then
@@ -898,6 +1053,7 @@ function guide:worldMap(playerMap,target)
     cid=cid or goalCid
     w:setMap(cid)
     if not cid then
+        if self.spotBtn then self.spotBtn:Hide() end
         w:update(); renderOverlays(w,nil)
         self.legend:SetText("World map: not on a continent")
         return
@@ -914,16 +1070,25 @@ function guide:worldMap(playerMap,target)
     if w.playerZone then zones[1]=w.playerZone end
     if w.goalZone and w.goalZone~=w.playerZone then zones[#zones+1]=w.goalZone end
     w.extraZones=zones
+    local spots=not self.selectedGoal and target and type(target.spots)=="table" and #target.spots>1 and target.spots or nil
+    if self.spotBtn then
+        local canCycle=spots and ps() and ps().Nav and ps().Nav.NextSpot
+        self.spotBtn:SetShown(canCycle and true or false)
+        if canCycle then
+            local idx=C.number(target.spot) or 1
+            self.spotLabel:SetText(string.format("Area %d/%d",math.max(1,math.min(#spots,idx)),#spots))
+        end
+    end
+    local areaBox=(not self.follow) and activeAreaBox(cid,gx,gy,target,not self.selectedGoal) or nil
     local key=tostring(self.focusRevision or 0)..":"..tostring(self.follow)
     local snap=w.aimKey~=key
     w.aimKey=key
-    w:aim(px,py,gx,gy,not self.follow,snap)
+    w:aim(px,py,gx,gy,not self.follow,snap,areaBox)
     w:update()
     renderOverlays(w,cid)
     w.markerState=nil
     w:player()
-    local mode=w.mode or (self.follow and "Player" or "Objective")
-    self.legend:SetText(string.format("World map • %s • %.1fx",mode,w.z))
+    self.legend:SetText("")
 end
 function guide:live(dt)
     if self.worldOn then self.world:live(dt)

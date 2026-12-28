@@ -22,8 +22,13 @@ local DETAIL_FROM,DETAIL_FULL=140,260 -- zone width on screen where its art fade
 local CITY_AREA=30   -- zones smaller than this (percent^2 of continent) draw above others
 local MARGIN=48      -- screen units kept clear around player and goal
 local SPEED=3        -- higher: the view catches up faster
-local ZOOM_MAX=40    -- 1 = whole continent width in the box
+local ZOOM_SPEED=14  -- snappy log-space glide for wheel / +/- zoom
+local ZOOM_MAX=160   -- 1 = whole continent width in the box
 local HAND=4         -- seconds a touch or +/- holds the view
+local TILE_YARDS=1600/3
+local CONT_INST={[1415]=0,[1414]=1}
+local UNDERGROUND={[1455]=true,[1458]=true}
+local MINI_TINT={.98,.95,.88}
 canvas.MARGIN,canvas.SPEED=MARGIN,SPEED
 
 local function clamp(v,lo,hi) return math.max(lo,math.min(hi,v)) end
@@ -158,7 +163,7 @@ function C.redrawWorldMaps()
     end
 end
 function C.newWorldCanvas(parent,w,h)
-    local self=setmetatable({w=w,h=h,cx=50,cy=50,z=1,zones={},basePool={},dirty=true,arrow={}},canvas)
+    local self=setmetatable({w=w,h=h,cx=50,cy=50,z=1,zones={},basePool={},miniPool={},dirty=true,arrow={}},canvas)
     all[#all+1]=self
     local art=CreateFrame("Frame",nil,parent)
     self.art=art
@@ -194,16 +199,31 @@ function C.newWorldCanvas(parent,w,h)
     art:EnableMouseWheel(true)
     art:SetScript("OnMouseWheel",function(_,d) self:zoomBy(d>0 and 1.4 or 1/1.4) end)
     local function stop(f) f:SetScript("OnUpdate",nil) end
-    art:SetScript("OnMouseUp",stop)
+    local downX,downY,moved
     art:SetScript("OnHide",stop)
+    art:SetScript("OnMouseUp",function(f,button)
+        stop(f)
+        if button=="LeftButton" and moved and moved<=10 and GetCursorPosition and f.GetLeft and f.GetTop then
+            local scale=f:GetEffectiveScale()
+            local cx,cy=GetCursorPosition()
+            if scale and scale>0 and cx and cy then
+                self:tap(cx/scale-f:GetLeft(),f:GetTop()-cy/scale)
+            end
+        end
+        downX,downY,moved=nil,nil,nil
+    end)
     art:SetScript("OnMouseDown",function(f,button)
         if button~="LeftButton" or not GetCursorPosition then return end
         local x,y=GetCursorPosition()
+        downX,downY,moved=x,y,0
         f:SetScript("OnUpdate",function()
             if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then stop(f); return end
             local nx,ny=GetCursorPosition()
             local scale=f:GetEffectiveScale()
-            if scale>0 and (nx~=x or ny~=y) then self:pan((nx-x)/scale,(ny-y)/scale) end
+            if scale>0 and (nx~=x or ny~=y) then
+                moved=(moved or 0)+(math.abs(nx-x)+math.abs(ny-y))/scale
+                if moved>4 then self:pan((nx-x)/scale,(ny-y)/scale) end
+            end
             x,y=nx,ny
         end)
     end)
@@ -277,8 +297,16 @@ function canvas:pan(dx,dy)
 end
 function canvas:zoomBy(f)
     self:hold()
-    self:setView(self.cx,self.cy,self.z*f)
-    self:paint()
+    local lo,hi=self:zoomRange()
+    self.zoomTo=clamp((self.zoomTo or self.z)*f,lo,hi)
+end
+function C.worldDetailAlpha(w)
+    if not (C.db and C.db.detailMap~=false and w and w.cid and CONT_INST[w.cid]) then return 0 end
+    local z0=(w.playerZone and w:zoneZoom(w.playerZone)) or 6
+    local from=math.max(6.5,z0*1.1)
+    local full=math.min(24,from*1.85)
+    local t=clamp((w.z-from)/math.max(.5,full-from),0,1)
+    return t*t*(3-2*t)*.92
 end
 
 function canvas:setInfo(text)
@@ -290,12 +318,30 @@ function canvas:hideZone(zone)
     for _,t in ipairs(zone.pool) do t:Hide() end
     for _,t in ipairs(zone.basePool) do t:Hide() end
 end
+local function miniGrid(cid)
+    local inst=CONT_INST[cid]
+    local tiles=inst and C.MINIMAP_TILES and C.MINIMAP_TILES[inst]
+    if not tiles then return nil end
+    local fn=C_Map and C_Map.GetMapPosFromWorldPos
+    if not (fn and CreateVector2D) then return nil end
+    local ok0,_,p0=pcall(fn,inst,CreateVector2D(0,0),cid)
+    local ok1,_,p1=pcall(fn,inst,CreateVector2D(-TILE_YARDS,-TILE_YARDS),cid)
+    if not (ok0 and ok1 and p0 and p1 and p0.GetXY and p1.GetXY) then return nil end
+    local u0,v0=p0:GetXY()
+    local u1,v1=p1:GetXY()
+    u0,v0,u1,v1=C.number(u0),C.number(v0),C.number(u1),C.number(v1)
+    if not (u0 and v0 and u1 and v1) then return nil end
+    local tw,th=(u1-u0)*100,(v1-v0)*100
+    if tw<=0 or th<=0 then return nil end
+    return {tiles=tiles,ox=u0*100,oy=v0*100,tw=tw,th=th}
+end
 function canvas:setMap(cid)
     if cid==self.cid and self.explorationRevision==C.explorationRevision then return end
     if cid~=self.cid then
         for _,zone in ipairs(self.zones) do self:hideZone(zone) end
         self.cid=cid
         self.base=cid and baseArt(cid)
+        self.mini=cid and miniGrid(cid)
         self.zones={}
         local kids=cid and C_Map.GetMapChildrenInfo and C_Map.GetMapChildrenInfo(cid,ZONE,false)
         for _,kid in ipairs(type(kids)=="table" and kids or {}) do
@@ -358,29 +404,79 @@ function canvas:frameZone(zone,snap)
     self.mode="Zone"
     if snap then
         self.target=nil
+        self.zoomTo=nil
         self.handUntil=nil
         self:setView(x,y,z)
     else
         self.target={x=x,y=y,z=z,mode="Zone"}
     end
 end
--- Where the camera should go. Objective: player and goal just inside the
--- box (in screen units); goal alone: its zone; Player: the player at the
--- current zoom (its zone on the first frame). snap: jump there now.
-function canvas:aim(px,py,gx,gy,objective,snap)
+-- Handle a tap on the canvas: fire the closest clickable Polestar pin
+-- (e.g. nav.spots to search another spawn area) within finger reach.
+function canvas:tap(lx,ly)
+    local pins=self.prims and self.prims.pins
+    if not (pins and self.drawn) then return false end
+    local best,bestD,bestSpot
+    for _,p in ipairs(pins) do
+        if p.onClick then
+            local nx,ny=self:normalized(p.x,p.y)
+            if nx and ny and nx>=0 and nx<=100 and ny>=0 and ny<=100 then
+                local tx,ty=nx/100*self.w,ny/100*self.h
+                local dx,dy=lx-tx,ly-ty
+                local d=dx*dx+dy*dy
+                local r=math.max(22,p.size or 16)
+                local isSpot=p.layer=="nav.spots"
+                if d<=r*r and (not best or (isSpot and not bestSpot) or (isSpot==bestSpot and d<bestD)) then
+                    best,bestD,bestSpot=p,d,isSpot
+                end
+            end
+        end
+    end
+    if not best then return false end
+    self.handUntil=nil
+    self.zoomTo=nil
+    pcall(best.onClick,"LeftButton")
+    if C.refresh then C.refresh() end
+    return true
+end
+-- Where the camera should go. Objective: player and goal (or the full
+-- connected objective area when known) just inside the box; goal alone:
+-- its area or zone; Player: the player at the current zoom.
+function canvas:aim(px,py,gx,gy,objective,snap,area)
     if not self.cid then return end
     snap=snap or self.snap
     self.snap=nil
     local lw,lh=self:dims()
     local target
     if objective and gx and gy and px and py then
-        local dx=math.abs(gx-px)/100*lw
-        local dy=math.abs(gy-py)/100*lh
-        local s=math.min((self.w-2*MARGIN)/math.max(dx,1),(self.h-2*MARGIN)/math.max(dy,1))
-        target={x=(gx+px)/2,y=(gy+py)/2,z=s*lw/self.w,mode="Player + goal"}
+        local fx0,fx1=math.min(gx,px),math.max(gx,px)
+        local fy0,fy1=math.min(gy,py),math.max(gy,py)
+        local pad=MARGIN
+        if area then
+            fx0,fx1=math.min(fx0,area.x0),math.max(fx1,area.x1)
+            fy0,fy1=math.min(fy0,area.y0),math.max(fy1,area.y1)
+            pad=28
+        end
+        local dx=(fx1-fx0)/100*lw
+        local dy=(fy1-fy0)/100*lh
+        local uw=math.max(32,self.w-2*pad)
+        local uh=math.max(32,self.h-2*pad)
+        local s=math.min(uw/math.max(dx,1),uh/math.max(dy,1))
+        target={x=(fx0+fx1)/2,y=(fy0+fy1)/2,z=s*lw/self.w,mode="Player + goal"}
     elseif objective and gx and gy then
-        local zone=self.goalZone
-        target={x=gx,y=gy,z=zone and self:zoneZoom(zone) or 8,mode="Objective"}
+        if area then
+            local fx0,fx1=math.min(gx,area.x0),math.max(gx,area.x1)
+            local fy0,fy1=math.min(gy,area.y0),math.max(gy,area.y1)
+            local dx=(fx1-fx0)/100*lw
+            local dy=(fy1-fy0)/100*lh
+            local uw=math.max(32,self.w-56)
+            local uh=math.max(32,self.h-56)
+            local s=math.min(uw/math.max(dx,1),uh/math.max(dy,1))
+            target={x=(fx0+fx1)/2,y=(fy0+fy1)/2,z=s*lw/self.w,mode="Objective"}
+        else
+            local zone=self.goalZone
+            target={x=gx,y=gy,z=zone and self:zoneZoom(zone) or 8,mode="Objective"}
+        end
     elseif px and py then
         local zone=self.playerZone
         target={x=px,y=py,z=(snap or not self.followZoom) and zone and self:zoneZoom(zone) or nil,mode="Following player"}
@@ -391,6 +487,7 @@ function canvas:aim(px,py,gx,gy,objective,snap)
     if target and snap then
         self:setView(target.x,target.y,target.z or self.z)
         self.target=nil
+        self.zoomTo=nil
     end
 end
 
@@ -453,12 +550,36 @@ function canvas:showsZone(zone)
     local x,y=C.playerPosition(self.cid)
     return not (x and y and within(x,y))
 end
+function canvas:zoneAt(x,y)
+    local fn=C_Map and C_Map.GetMapInfoAtPosition
+    if fn and self.cid and x and y then
+        local ok,info=pcall(fn,self.cid,x/100,y/100)
+        local id=ok and type(info)=="table" and C.number(info.mapID)
+        local z=id and id~=self.cid and self:zoneFor(id)
+        if z and self:showsZone(z) then return z end
+    end
+    local pz=self.playerZone
+    if pz and pz.x0<=x and pz.x1>=x and pz.y0<=y and pz.y1>=y and self:showsZone(pz) then
+        local px,py=C.playerPosition(self.cid)
+        if px and py then
+            local l,t,sx,sy=self:bounds()
+            if px>=l and px<=l+sx and py>=t and py<=t+sy then return pz end
+        end
+    end
+    local named
+    for _,zone in ipairs(self.zones) do
+        if zone.x0<=x and zone.x1>=x and zone.y0<=y and zone.y1>=y
+            and self:showsZone(zone) and (not named or zone.area<named.area) then named=zone end
+    end
+    return named
+end
 function canvas:draw()
     self.dirty=false
     self.drawnZone=self.playerZone
     local b=self.base
     if not b then
         for _,t in ipairs(self.basePool) do t:Hide() end
+        for _,t in ipairs(self.miniPool) do t:Hide() end
         for _,zone in ipairs(self.zones) do self:hideZone(zone) end
         self.note:SetText(self.cid and "Map artwork unavailable" or "Map unavailable")
         self.name:SetText(""); self.nameBg:Hide()
@@ -474,14 +595,10 @@ function canvas:draw()
         end
     end
     local l,t,sx,sy=self:bounds()
-    -- The zone under the middle of the view (the smallest one there) names
-    -- the view, and its base art goes above its neighbours' where the
-    -- rectangles overlap.
-    local named
-    for _,zone in ipairs(self.zones) do
-        if zone.x0<=self.cx and zone.x1>=self.cx and zone.y0<=self.cy and zone.y1>=self.cy
-            and self:showsZone(zone) and (not named or zone.area<named.area) then named=zone end
-    end
+    -- The zone under the middle of the view: Blizzard's exact map polygon
+    -- first, then the player's zone when standing in overlapping bounds,
+    -- else the smallest zone rectangle there.
+    local named=self:zoneAt(self.cx,self.cy)
     for _,zone in ipairs(self.zones) do
         local width=(zone.x1-zone.x0)/sx*self.w
         local alpha=clamp((width-DETAIL_FROM)/(DETAIL_FULL-DETAIL_FROM),0,1)
@@ -520,6 +637,30 @@ function canvas:draw()
         for i=n+1,#zone.pool do zone.pool[i]:Hide() end
         for i=m+1,#zone.basePool do zone.basePool[i]:Hide() end
     end
+    local mk=0
+    local mg=self.mini
+    local miniAlpha=(mg and not (named and UNDERGROUND[named.id])) and C.worldDetailAlpha(self) or 0
+    if mg and miniAlpha>.01 then
+        local tx0=math.max(0,math.floor((l-mg.ox)/mg.tw)+32)
+        local tx1=math.min(63,math.floor((l+sx-mg.ox)/mg.tw)+32)
+        local ty0=math.max(0,math.floor((t-mg.oy)/mg.th)+32)
+        local ty1=math.min(63,math.floor((t+sy-mg.oy)/mg.th)+32)
+        if tx1>=tx0 and ty1>=ty0 and (tx1-tx0+1)*(ty1-ty0+1)<=64 then
+            for tx=tx0,tx1 do
+                local x0=mg.ox+(tx-32)*mg.tw
+                for ty=ty0,ty1 do
+                    local fid=mg.tiles[tx*64+ty]
+                    if fid then
+                        mk=mk+1
+                        local y0=mg.oy+(ty-32)*mg.th
+                        local layer={ox=x0,oy=y0,sx=mg.tw,sy=mg.th,w=1,h=1}
+                        place(self,texture(self,self.miniPool,mk),fid,layer,0,0,1,1,1,1,miniAlpha,"ARTWORK",1,MINI_TINT)
+                    end
+                end
+            end
+        end
+    end
+    for i=mk+1,#self.miniPool do self.miniPool[i]:Hide() end
     local info=not named and C_Map.GetMapInfo and C_Map.GetMapInfo(self.cid)
     local text=not self.noName and (named and named.name or (info and C.text(info.name))) or ""
     self.name:SetText(text)
@@ -541,6 +682,19 @@ function canvas:update()
     self:player()
 end
 function canvas:live(dt)
-    if self:ease(dt) and self.dirty then self:paint()
-    else self:player() end
+    local moved=false
+    if self.zoomTo then
+        local k=1-math.exp(-math.min(dt,.1)*ZOOM_SPEED)
+        local z=self.z*(self.zoomTo/self.z)^k
+        if math.abs(z/self.zoomTo-1)<.002 then z=self.zoomTo; self.zoomTo=nil end
+        self:setView(self.cx,self.cy,z)
+        moved=true
+    end
+    if self:ease(dt) then moved=true end
+    if moved and self.dirty then
+        self:paint()
+        if self.onStep then self:onStep() end
+    else
+        self:player()
+    end
 end
