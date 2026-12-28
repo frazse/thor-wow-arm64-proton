@@ -721,7 +721,7 @@ function flights:build(frame)
     local side=CreateFrame("Frame",nil,frame)
     side:SetPoint("TOPLEFT",SIDEX,0); side:SetSize(SIDEW,MAPH)
     C.fill(side,.07,.1,.125)
-    self.here=C.label(side,12,{.62,.78,.9}); self.here:SetPoint("TOPLEFT",8,-8); self.here:SetWidth(SIDEW-16)
+    self.hereLabel=C.label(side,12,{.62,.78,.9}); self.hereLabel:SetPoint("TOPLEFT",8,-8); self.hereLabel:SetWidth(SIDEW-16)
     self.name=C.label(side,16,{.95,.95,.95}); self.name:SetPoint("TOPLEFT",8,-46); self.name:SetWidth(SIDEW-16)
     if self.name.SetMaxLines then self.name:SetMaxLines(2) end
     self.info=C.label(side,12,{.75,.8,.84}); self.info:SetPoint("TOPLEFT",8,-90); self.info:SetWidth(SIDEW-16)
@@ -897,7 +897,7 @@ function flights:refresh()
     end
     self.box:SetShown(not not mapOK)
     if not mapOK and not self.sel and destinations[1] then self.sel=destinations[1].slot end
-    self.here:SetText(flights.here and ("You're at\n|cffffffff"..flights.here.name.."|r") or "")
+    self.hereLabel:SetText(flights.here and ("You're at\n|cffffffff"..flights.here.name.."|r") or "")
     local e=self.sel and bySlot[self.sel]
     if e then
         local town,zone=e.name:match("^(.-),%s*(.+)$")
