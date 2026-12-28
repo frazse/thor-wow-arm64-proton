@@ -23,6 +23,10 @@ end
 local ROWS={
     {label="Theme",choices={{"cool","Thor"},{"warm","Warcraft"}},
         get=function() return C.db.theme or "cool" end,set=C.setTheme},
+    {label="Ranged on X",choices={{"auto","Auto"},{"manual","Manual"}},
+        get=function() return C.pad.smartRangedEnabled() and "auto" or "manual" end,
+        set=function(v) C.pad.setSmartRangedEnabled(v=="auto") end,
+        combatAllowed=true},
     {head="Cards on the pad panel"},
     {label="Left",choices=CARDS,get=function() return cardsDb().left or "none" end,set=function(v) cardsDb().left=v end},
     {label="Left in a group",choices=GROUPCARDS,get=function() return cardsDb().leftGroup or "same" end,set=function(v) cardsDb().leftGroup=v~="same" and v or nil end},
@@ -105,7 +109,7 @@ function settings:rowsIn(frame,list)
             r.pills={}
             for i,c in ipairs(items) do
                 local b,bg,lab=C.button(frame,c[2],w-4,ROWH-6,function()
-                    if combat() and r.choices and list==ROWS then self.msg="Leave combat to move cards." C.refresh() return end
+                    if combat() and r.choices and list==ROWS and not r.combatAllowed then self.msg="Leave combat to move cards." C.refresh() return end
                     r.set(c[1]); self.msg=nil; C.refresh()
                 end)
                 local line=math.floor((i-1)/perLine)

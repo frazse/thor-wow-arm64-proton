@@ -89,6 +89,21 @@ local function account()
 end
 function P.newProfile() return {version=1,sets={},hostileMode="target"} end
 local function guid() return UnitGUID and UnitGUID("player") end
+
+-- Keep character preferences separate from imported and shared bind sets.
+function P.smartRangedEnabled()
+    local manual=account().manualRanged
+    return not (manual and manual[guid()])
+end
+
+function P.setSmartRangedEnabled(enabled)
+    local id=guid()
+    if not id then return end
+    local a=account()
+    a.manualRanged=a.manualRanged or {}
+    a.manualRanged[id]=not enabled or nil
+    P.apply()
+end
 -- This character's profile; a new character starts from the default.
 function P.profile()
     local a=account()
@@ -796,7 +811,7 @@ function P.apply()
     ClearOverrideBindings(h)
     if not P.enabled() then return false,P.blocked() end
     local p=P.profile()
-    local rangedSpell=equippedRangedAttack()
+    local rangedSpell=P.smartRangedEnabled() and equippedRangedAttack() or nil
     local shoot=rangedSpell and ((C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(rangedSpell))
         or (GetSpellInfo and GetSpellInfo(rangedSpell)) or RANGED_NAME[rangedSpell])
     local rangedMacro=shoot and ("/cast [@target,harm,nodead] "..((rangedSpell==5019 or rangedSpell==75) and "!" or "")..shoot)
