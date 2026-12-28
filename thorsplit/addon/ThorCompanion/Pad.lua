@@ -442,14 +442,14 @@ if kind=="wand" then
     local fighting=SecureCmdOptionParse("[combat] 1; 0")=="1"
     local interact
     if fighting then
-        interact=SecureCmdOptionParse("[@softinteract,exists,dead][@softinteract,exists,noharm] 1; 0")=="1"
+        interact=SecureCmdOptionParse(owner:GetAttribute("wand-soft-condition"))=="1"
     else
         interact=owner:GetAttribute("wand-interact")
     end
     local macro
     if interact then
         macro=self:GetAttribute("native") or self:GetAttribute("native:bare")
-    elseif SecureCmdOptionParse("[@target,harm,nodead] 1; 0")=="1" then
+    elseif SecureCmdOptionParse(owner:GetAttribute("wand-target-condition"))=="1" then
         macro=self:GetAttribute("wandshoot")
     end
     if not macro then return false end
@@ -523,6 +523,8 @@ local function ensureHeader()
     if header then return header end
     header=CreateFrame("Frame","ThorPadHeader",UIParent,"SecureHandlerStateTemplate")
     header:SetAttribute("resolve",RESOLVE)
+    header:SetAttribute("wand-soft-condition","[@softinteract,exists,dead][@softinteract,exists,noharm] 1; 0")
+    header:SetAttribute("wand-target-condition","[@target,harm,nodead] 1; 0")
     header:SetAttribute("_onstate-pad",[[self:SetAttribute("pad-state",newstate) self:RunAttribute("resolve")]])
     header:SetAttribute("_onstate-padform",[[self:SetAttribute("pad-form",newstate) self:RunAttribute("resolve")]])
     header:SetAttribute("settrig",SETTRIG)
@@ -530,6 +532,21 @@ local function ensureHeader()
     return header
 end
 P.header=function() return header end
+
+function P.wandXAction()
+    local b=buttons.ThorPad_X
+    if not (P.applied and P.applied.wand and b and header:GetAttribute("pad-ui")~="1"
+        and b:GetAttribute("r:bare:k")=="wand") then return end
+    local interact
+    if SecureCmdOptionParse("[combat] 1; 0")=="1" then
+        interact=SecureCmdOptionParse(header:GetAttribute("wand-soft-condition"))=="1"
+    else
+        interact=header:GetAttribute("wand-interact")
+    end
+    if interact then return "interact" end
+    if SecureCmdOptionParse(header:GetAttribute("wand-target-condition"))=="1" then return "shoot" end
+    return "idle"
+end
 
 -- The macro condition string for the state driver.
 function P.driver(p)
