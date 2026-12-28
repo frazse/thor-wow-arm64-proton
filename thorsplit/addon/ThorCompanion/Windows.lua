@@ -38,30 +38,6 @@ local function follow(page,openEvent,closeEvent,onOpen)
     end)
 end
 local closingBooks,pendingBooks={},{}
-local bookTooltips={}
-local function hideRedirectedBookTooltip(tip)
-    if combat() or not (C.redirectBooks and C.redirectBooks()) or not next(pendingBooks) then return end
-    local owner=tip:GetOwner()
-    while owner do
-        if pendingBooks[owner] then
-            tip:Hide()
-            return
-        end
-        owner=owner.GetParent and owner:GetParent()
-    end
-end
-local function syncBookTooltips()
-    for _,name in ipairs({"GameTooltip","GamepadTooltip"}) do
-        local tip=_G[name]
-        if tip and tip.GetOwner and tip.HookScript then
-            if not bookTooltips[tip] then
-                bookTooltips[tip]=true
-                tip:HookScript("OnShow",hideRedirectedBookTooltip)
-            end
-            if tip:IsShown() then hideRedirectedBookTooltip(tip) end
-        end
-    end
-end
 local function closeBookWindow(root)
     if combat() or not (C.redirectBooks and C.redirectBooks()) or not root:IsShown() then return end
     closingBooks[root]=true
@@ -82,10 +58,7 @@ local function followFrame(page,names,onOpen)
                 f:HookScript("OnShow",function()
                     pendingBooks[root]=page
                     local redirectNow=not combat() and C.redirectBooks and C.redirectBooks()
-                    if redirectNow then
-                        if C.setBookRedirect then C.setBookRedirect(root,true) end
-                        syncBookTooltips()
-                    end
+                    if redirectNow and C.setBookRedirect then C.setBookRedirect(root,true) end
                     local cur=C.currentPage and C.currentPage()
                     if cur~=page then back[page]=cur end
                     if onOpen then pcall(onOpen) end

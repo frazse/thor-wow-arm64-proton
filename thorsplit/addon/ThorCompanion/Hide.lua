@@ -178,11 +178,41 @@ local function wanted(f)
     local fw=FRAMEWHEN[names and names[f] or ""]
     return not fw or fw(f) and true or false
 end
+local handledTooltips={}
+local function hideRedirectedTooltip(tip)
+    if InCombatLockdown and InCombatLockdown() then return end
+    local frame=tip:GetOwner()
+    while frame do
+        local group=owner[frame]
+        if (group=="books" or group=="professions" or group=="flights") and wanted(frame) then
+            tip:Hide()
+            return
+        end
+        frame=frame.GetParent and frame:GetParent()
+    end
+end
+local function syncRedirectedTooltips()
+    for _,name in ipairs({"GameTooltip","GamepadTooltip"}) do
+        local tip=_G[name]
+        if tip and tip.GetOwner and tip.HookScript then
+            if not handledTooltips[tip] then
+                handledTooltips[tip]=true
+                tip:HookScript("OnShow",hideRedirectedTooltip)
+            end
+            if tip:IsShown() then hideRedirectedTooltip(tip) end
+        end
+    end
+end
 local function apply(f)
     if busy[f] then return end
     busy[f]=true
-    pcall(f.SetAlpha,f,wanted(f) and 0 or (gameAlpha[f] or 1))
+    local hidden=wanted(f)
+    pcall(f.SetAlpha,f,hidden and 0 or (gameAlpha[f] or 1))
     busy[f]=nil
+    local group=owner[f]
+    if hidden and (group=="books" or group=="professions" or group=="flights") and f:IsShown() then
+        syncRedirectedTooltips()
+    end
 end
 local function take(f,group,name)
     owner[f]=group; names[f]=name
