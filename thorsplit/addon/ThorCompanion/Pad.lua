@@ -301,7 +301,15 @@ for i=1,(self:GetAttribute("count") or 0) do
             local set=self:GetAttribute(list..":"..j)
             kind=b:GetAttribute("k:"..set..":"..layer)
             if kind then
-                val=b:GetAttribute("v:"..set..":"..layer)
+                -- Bare X still loots with the hostile set selected. Attack
+                -- binds on trigger and shoulder layers are unaffected.
+                local hostileX=layer=="bare" and b:GetAttribute("interactkey")
+                    and (set=="hostile" or set:sub(1,8)=="hostile:")
+                if hostileX and (self:GetAttribute("pad-xcombat")~="1" or self:GetAttribute("pad-xloot")=="1") then
+                    kind=nil
+                else
+                    val=b:GetAttribute("v:"..set..":"..layer)
+                end
                 break
             end
         end
@@ -527,6 +535,7 @@ local function ensureHeader()
     header:SetAttribute("_onstate-padform",[[self:SetAttribute("pad-form",newstate) self:RunAttribute("resolve")]])
     header:SetAttribute("settrig",SETTRIG)
     header:SetAttribute("_onstate-xcombat",[[self:SetAttribute("pad-xcombat",newstate) self:RunAttribute("resolve")]])
+    header:SetAttribute("_onstate-xloot",[[self:SetAttribute("pad-xloot",newstate) self:RunAttribute("resolve")]])
     header:SetAttribute("_onstate-padmodkey",[[self:SetAttribute("trig-m",tostring(newstate)=="1" and 1 or nil) self:RunAttribute("settrig")]])
     return header
 end
@@ -719,6 +728,7 @@ function P.apply()
     local h=ensureHeader()
     UnregisterStateDriver(h,"pad")
     UnregisterStateDriver(h,"xcombat")
+    UnregisterStateDriver(h,"xloot")
     ClearOverrideBindings(h)
     if not P.enabled() then return false,P.blocked() end
     local p=P.profile()
@@ -883,6 +893,7 @@ function P.apply()
     h:SetAttribute("count",count)
     h:SetAttribute("guard-x",not account().nativeX and not hasXInteraction() or nil)
     RegisterStateDriver(h,"xcombat","[combat] 1; 0")
+    RegisterStateDriver(h,"xloot","[dead] 1; 0")
     for _,cond in ipairs({"F","H","N"}) do
         for _,f in ipairs(formList) do
             local base="order:"..cond..":"..f
@@ -909,6 +920,7 @@ function P.disable()
     if header then
         UnregisterStateDriver(header,"pad")
         UnregisterStateDriver(header,"xcombat")
+        UnregisterStateDriver(header,"xloot")
         ClearOverrideBindings(header)
     end
     P.applied=nil
