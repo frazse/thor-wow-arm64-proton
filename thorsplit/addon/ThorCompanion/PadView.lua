@@ -753,7 +753,13 @@ local function fill(s,a,combo,key,layer)
         return
     end
     if not a then
-        s.icon:SetTexture(nil); s.icon:SetColorTexture(.12,.14,.17,1)
+        -- An empty slot may have just shown a range- or power-tinted spell.
+        s.grey=nil
+        s.icon:SetDesaturated(false)
+        s.icon:SetTexCoord(0,1,0,1)
+        s.icon:SetColorTexture(.12,.14,.17,1)
+        s.icon:SetVertexColor(1,1,1,1)
+        if s.flash then s.flash:Hide() end
         s.name:SetText(""); if s.text then s.text:SetText("") end
         s.cd:Clear(); setOn(s,false); s.act,s.gslot=nil,nil
         return
