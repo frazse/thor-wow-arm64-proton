@@ -451,6 +451,8 @@ if kind=="wand" then
         macro=self:GetAttribute("native") or self:GetAttribute("native:bare")
     elseif SecureCmdOptionParse(owner:GetAttribute("wand-target-condition"))=="1" then
         macro=self:GetAttribute("wandshoot")
+    elseif SecureCmdOptionParse(owner:GetAttribute("wand-melee-condition"))=="1" then
+        macro="/startattack [@softenemy,exists,harm,nodead]"
     end
     if not macro then return false end
     self:SetAttribute("type","macro")
@@ -525,6 +527,7 @@ local function ensureHeader()
     header:SetAttribute("resolve",RESOLVE)
     header:SetAttribute("wand-soft-condition","[@softinteract,exists,dead][@softinteract,exists,noharm] 1; 0")
     header:SetAttribute("wand-target-condition","[@target,harm,nodead] 1; 0")
+    header:SetAttribute("wand-melee-condition","[@softenemy,exists,harm,nodead] 1; 0")
     header:SetAttribute("_onstate-pad",[[self:SetAttribute("pad-state",newstate) self:RunAttribute("resolve")]])
     header:SetAttribute("_onstate-padform",[[self:SetAttribute("pad-form",newstate) self:RunAttribute("resolve")]])
     header:SetAttribute("settrig",SETTRIG)
@@ -545,6 +548,7 @@ function P.wandXAction()
     end
     if interact then return "interact" end
     if SecureCmdOptionParse(header:GetAttribute("wand-target-condition"))=="1" then return "shoot" end
+    if SecureCmdOptionParse(header:GetAttribute("wand-melee-condition"))=="1" then return "melee" end
     return "idle"
 end
 

@@ -802,7 +802,7 @@ function view:update(force)
         local mine=P.resolve(P.profile(),key,layer,P.condition(P.profile()),P.currentForm())
         local on
         -- (ours blinks like the game's button: on and off every 0.4 s)
-        if key=="X" and wandX then on=wandX=="shoot" and C.autoRepeat(5019) and (now%.8)<.4
+        if key=="X" and wandX then on=(wandX=="shoot" and C.autoRepeat(5019) or wandX=="melee" and attacking) and (now%.8)<.4
         elseif mine then on=hold=="" and attacking and attacks(mine) and (GetTime()%.8)<.4
         else on=hold=="" and fl and fl.IsShown and fl:IsShown() end
         if sl.flash then sl.flash:SetShown(on and true or false) end
@@ -852,7 +852,7 @@ function view:update(force)
                 local icon=interacting and BINDICON.INTERACTTARGET
                     or GetInventoryItemTexture("player",16) or spellTex(6603)
                 a={native=true,art=interacting and mirror(btn) or nil,
-                    icon=icon,name=interacting and "Interact" or ""}
+                    icon=icon,name=interacting and "Interact" or wandX=="melee" and "Attack" or ""}
             end
         elseif (key=="LB" or key=="RB") and l=="bare" then
             -- the game's own targeting art (its shoulder icons)
