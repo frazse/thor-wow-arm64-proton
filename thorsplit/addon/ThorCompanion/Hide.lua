@@ -98,21 +98,22 @@ local owner,gameAlpha,busy,hooked,names={},{},{},{},{}
 local redirectingBooks={}
 -- (window mode, one screen: the game's frames all stay as they are)
 local function oneScreen() return C.windowMode and C.windowMode() end
+local function redirectWindow(group)
+    local dashboard=C.dashboard and C.dashboard()
+    return C.db and C.db.enabled and dashboard and dashboard:IsVisible()
+        and not oneScreen() and settings()[group]
+end
 function C.redirectBooks()
-    local dashboard=C.dashboard and C.dashboard()
-    return C.db and C.db.enabled and dashboard and dashboard:IsVisible()
-        and not oneScreen() and settings().books
+    return redirectWindow("books")
 end
--- Closing the native window ends the crafting session.
+-- Native sessions still supply crafting and flight data.
 local function companionCrafting()
-    return C.professionsOwnNative and C.professionsOwnNative() and not oneScreen() and settings().professions
+    return C.professionsOwnNative and C.professionsOwnNative() and redirectWindow("professions")
 end
--- Flight selection still needs the native taxi session and its route data.
 local function companionFlights()
-    local dashboard=C.dashboard and C.dashboard()
-    return C.db and C.db.enabled and dashboard and dashboard:IsVisible()
-        and not oneScreen() and settings().flights and C.flightsOwnNative and C.flightsOwnNative()
+    return redirectWindow("flights") and C.flightsOwnNative and C.flightsOwnNative()
 end
+local handoffs={}
 local craftingInput,craftingFocus={},{}
 local flightInput,flightFocus={},{}
 local mouseMethods={
@@ -165,8 +166,11 @@ end
 local function wanted(f)
     local g=owner[f]
     if g=="books" then return redirectingBooks[f] and C.redirectBooks() end
-    if g=="professions" then return companionCrafting() end
-    if g=="flights" then return companionFlights() end
+    if g=="professions" or g=="flights" then
+        if handoffs[g] and redirectWindow(g) then return true end
+        if g=="professions" then return companionCrafting() end
+        return companionFlights()
+    end
     -- (the quest tracker is only ever hidden by choice, so there too)
     if oneScreen() and g~="tracker" then return false end
     if not (g and C.db and settings()[g]) then return false end
@@ -203,6 +207,22 @@ function C.setBookRedirect(frame,on)
     redirectingBooks[frame]=on and true or nil
     if owner[frame]~="books" then take(frame,"books",frame:GetName())
     else apply(frame) end
+end
+-- Mute the native window before the deferred lower-screen refresh. A
+-- failed or delayed refresh gives the native window back automatically.
+function C.beginNativeHandoff(group)
+    if not redirectWindow(group) or (InCombatLockdown and InCombatLockdown()) then return end
+    local token={}
+    handoffs[group]=token
+    for _,name in ipairs(GROUPS[group]) do
+        local f=_G[name]
+        if f and f.SetAlpha and f.GetAlpha then take(f,group,name) end
+    end
+    C_Timer.After(.12,function()
+        if handoffs[group]~=token then return end
+        handoffs[group]=nil
+        if C.hideGameFrames then C.hideGameFrames() end
+    end)
 end
 -- The game's chat box keeps its own alpha, so it can be read at once; the
 -- window follows with the next look

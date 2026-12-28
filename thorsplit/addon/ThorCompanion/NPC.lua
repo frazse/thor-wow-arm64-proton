@@ -1017,7 +1017,7 @@ opener("flights",{"TAXIMAP_OPENED"},{"TAXIMAP_CLOSED"},function()
     flights.open=true
     flights.mapFailed=nil
     flights.fresh=true
-    if C.hideGameFrames then C_Timer.After(.05,C.hideGameFrames) end
+    if C.beginNativeHandoff then C.beginNativeHandoff("flights") end
 end,function()
     flights.open,flights.ready=false,false
     if C.hideGameFrames then C_Timer.After(0,C.hideGameFrames) end

@@ -1044,6 +1044,7 @@ local function hookProfessionBook()
     if not (native and native.HookScript) or hookedBook==native then return end
     hookedBook=native
     native:HookScript("OnShow",function()
+        if not prof.native and C.beginNativeHandoff then C.beginNativeHandoff("professions") end
         rememberPage()
         returnPending=false
         C.openLater("professions")
@@ -1077,6 +1078,7 @@ ev:SetScript("OnEvent",function(_,event,arg,castGUID,spellID)
         end
         if not update() then C_Timer.After(.5,update) end
     elseif event=="TRADE_SKILL_SHOW" then
+        if not prof.native and C.beginNativeHandoff then C.beginNativeHandoff("professions") end
         prof.open=true
         prof.native=false
         if prof.refreshingTrainerRecipeList then
