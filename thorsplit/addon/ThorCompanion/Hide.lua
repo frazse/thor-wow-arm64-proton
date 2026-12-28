@@ -110,7 +110,7 @@ end
 local function companionFlights()
     local dashboard=C.dashboard and C.dashboard()
     return C.db and C.db.enabled and dashboard and dashboard:IsVisible()
-        and not oneScreen() and settings().flights and C.currentPage and C.currentPage()=="flights"
+        and not oneScreen() and settings().flights and C.flightsOwnNative and C.flightsOwnNative()
 end
 local craftingInput,craftingFocus={},{}
 local flightInput,flightFocus={},{}

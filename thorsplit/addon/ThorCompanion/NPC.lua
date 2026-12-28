@@ -616,44 +616,51 @@ local function readNodes()
     local nodes,bySlot={},{}
     local count=num(call(NumTaxiNodes)) or 0
     local mapID=num(call(GetTaxiMapID))
-    local cid=mapID and C.continentOf and C.continentOf(mapID) or mapID
+    local cid=mapID and C.continentOf and call(C.continentOf,mapID) or mapID
     -- (a taxi map below the continent: its rectangle on it)
     local x0,x1,y0,y1=0,1,0,1
-    if mapID and cid and mapID~=cid and C_Map.GetMapRectOnMap then
+    if mapID and cid and mapID~=cid and C_Map and C_Map.GetMapRectOnMap then
         local a,b,c,d=call(C_Map.GetMapRectOnMap,mapID,cid)
         if num(a) and num(b) and num(c) and num(d) then x0,x1,y0,y1=a,b,c,d end
     end
-    local list=mapID and C_TaxiMap and C_TaxiMap.GetAllTaxiNodes and call(C_TaxiMap.GetAllTaxiNodes,mapID)
-    if type(list)=="table" and #list>0 then
+    local list=mapID and C_TaxiMap and call(C_TaxiMap.GetAllTaxiNodes,mapID)
+    if C.readable(list) and type(list)=="table" then
         for _,n in ipairs(list) do
             local slot=num(n.slotIndex)
+            local pos=n.position
             local x,y
-            if n.position then
-                if n.position.GetXY then x,y=n.position:GetXY() else x,y=n.position.x,n.position.y end
-            end
+            if pos then x,y=call(pos.GetXY,pos) end
             x,y=num(x),num(y)
+            local state=Enum and Enum.FlightPathState
+            local kind=state and num(n.state)
+            local e={slot=slot,name=txt(n.name,"?"),
+                kind=kind and (kind==state.Current and "CURRENT" or kind==state.Reachable and "REACHABLE" or "NONE")}
             if x and y then
-                local e={slot=slot,x=(x0+x*(x1-x0))*100,y=(y0+y*(y1-y0))*100,name=txt(n.name,"?")}
+                e.x,e.y=(x0+x*(x1-x0))*100,(y0+y*(y1-y0))*100
                 nodes[#nodes+1]=e
-                if slot and slot>=1 and slot<=count then bySlot[slot]=e end
             end
+            if slot and slot>=1 then bySlot[slot]=e end
         end
-    else
-        -- (no C_TaxiMap: the old per-slot calls, taken as continent places)
-        for i=1,count do
-            local x,y=call(TaxiNodePosition,i)
+    end
+    for slot=1,count do
+        if not bySlot[slot] then
+            local x,y=call(TaxiNodePosition,slot)
             x,y=num(x),num(y)
+            local e={slot=slot}
+            bySlot[slot]=e
             if x and y then
-                local e={slot=i,x=x*100,y=y*100,name=txt(call(TaxiNodeName,i),"?")}
-                nodes[#nodes+1]=e; bySlot[i]=e
+                e.x,e.y=x*100,y*100
+                nodes[#nodes+1]=e
             end
         end
-        cid=cid or (C.continentOf and C_Map.GetBestMapForUnit and C.continentOf(C_Map.GetBestMapForUnit("player")))
+    end
+    if not cid and C.continentOf and C_Map then
+        cid=C.continentOf(call(C_Map.GetBestMapForUnit,"player"))
     end
     for slot,e in pairs(bySlot) do
-        e.kind=txt(call(TaxiNodeGetType,slot))
+        e.kind=txt(call(TaxiNodeGetType,slot),e.kind or "NONE")
         e.cost=num(call(TaxiNodeCost,slot)) or 0
-        e.name=txt(call(TaxiNodeName,slot),e.name)
+        e.name=txt(call(TaxiNodeName,slot),e.name or "?")
     end
     for _,e in ipairs(nodes) do e.kind=e.kind or "NONE" end
     return nodes,bySlot,cid
@@ -748,7 +755,7 @@ function flights:fit(snap)
     if not w then return end
     local x0,x1,y0,y1
     for _,e in pairs(flights.bySlot) do
-        if e.kind=="REACHABLE" or e.kind=="CURRENT" then
+        if e.x and e.y and (e.kind=="REACHABLE" or e.kind=="CURRENT") then
             x0,x1=math.min(x0 or e.x,e.x),math.max(x1 or e.x,e.x)
             y0,y1=math.min(y0 or e.y,e.y),math.max(y1 or e.y,e.y)
         end
@@ -765,7 +772,7 @@ end
 -- bring a point into view (the zoom as it is)
 function flights:focus(slot)
     local w,e=self.world,flights.bySlot[slot]
-    if not (w and e) then return end
+    if not (w and e and e.x and e.y) then return end
     local l,t,sx,sy=w:bounds()
     if e.x<l+sx*.1 or e.x>l+sx*.9 or e.y<t+sy*.1 or e.y>t+sy*.9 then
         w.target={x=e.x,y=e.y,z=w.z}
@@ -852,7 +859,11 @@ function flights:place()
     end
     for k=n+1,#self.lines do self.lines[k]:Hide() end
 end
+function C.flightsOwnNative()
+    return flights.open and flights.ready and flights.frame and flights.frame:IsVisible()
+end
 function flights:refresh()
+    self.ready=false
     local nodes,bySlot,cid=readNodes()
     flights.nodes,flights.bySlot=nodes,bySlot
     flights.here=nil
@@ -861,11 +872,19 @@ function flights:refresh()
     if flights.mark and not (bySlot[flights.mark] and bySlot[flights.mark].kind=="REACHABLE") then flights.mark=nil end
     if self.sel and not (bySlot[self.sel] and bySlot[self.sel].kind=="REACHABLE") then self.sel=nil end
     if not self.sel and flights.mark then self.sel=flights.mark end
-    if self.world and cid then
-        self.world:setMap(cid)
-        if self.fresh then self.fresh=nil; self:fit(true) end
-        self.world:update()
+    local destinations=sorted()
+    local mapOK=self.world and cid and not self.mapFailed
+    if mapOK then
+        mapOK=pcall(function()
+            self.world:setMap(cid)
+            if self.fresh then self.fresh=nil; self:fit(true) end
+            self.world:update()
+            self:place()
+        end)
+        self.mapFailed=not mapOK
     end
+    self.box:SetShown(not not mapOK)
+    if not mapOK and not self.sel and destinations[1] then self.sel=destinations[1].slot end
     self.here:SetText(flights.here and ("You're at\n|cffffffff"..flights.here.name.."|r") or "")
     local e=self.sel and bySlot[self.sel]
     if e then
@@ -884,21 +903,31 @@ function flights:refresh()
         self.info:SetText(""); self.fly:Hide()
     end
     self.ps:SetShown(flights.mark~=nil and flights.mark~=self.sel)
-    self.status:SetText(self.msg or (#sorted().." destinations  ·  drag the map, wheel or +/- to zoom"))
+    local help=mapOK and "drag the map, wheel or +/- to zoom" or "use < and > to select"
+    self.status:SetText(self.msg or (tostring(#destinations).." destinations  ·  "..help))
     self.msg=nil
-    self:place()
+    self.ready=#destinations>0
 end
 function flights:live(dt)
-    if not self.world then return end
-    self.world:live(dt)
-    self:place()
+    if not (self.world and self.box:IsShown()) then return end
+    local ok=pcall(function()
+        self.world:live(dt)
+        self:place()
+    end)
+    if not ok then
+        self.mapFailed=true
+        C.refresh()
+    end
 end
 C.register("flights","Flights",flights,true)
 opener("flights",{"TAXIMAP_OPENED"},{"TAXIMAP_CLOSED"},function()
     flights.sel=nil
+    flights.open=true
+    flights.mapFailed=nil
     flights.fresh=true
     if C.hideGameFrames then C_Timer.After(.05,C.hideGameFrames) end
 end,function()
+    flights.open,flights.ready=false,false
     if C.hideGameFrames then C_Timer.After(0,C.hideGameFrames) end
 end)
 -- Polestar marks its node a moment after the map opens
