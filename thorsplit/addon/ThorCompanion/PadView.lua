@@ -817,15 +817,21 @@ function view:update(force)
     if not (P and P.applied) then return end
     local p=P.profile()
     local layer,hold=heldLayer(P.applied)
-    -- a trigger or shoulder shows at once; everything else is looked up ten
-    -- times a second
+    -- A single shoulder often arrives just before the second half of a chord.
+    -- Wait briefly before drawing that intermediate layer. Binds stay immediate.
+    if hold~=self.rawHold then self.rawHold,self.rawHoldAt=hold,now end
+    if (hold=="lb|" or hold=="rb|") and now-self.rawHoldAt<.075 then
+        hold=self.lastHold=="lbrb|" and "lbrb|" or ""
+    end
+    -- Triggers and the completed chord show immediately.
     if not force and layer==self.lastLayer and hold==self.lastHold and self.lookAt and now-self.lookAt<.095 then return end
     self.lastLayer,self.lastHold,self.lookAt=layer,hold,now
+    local solo=not (IsInGroup and IsInGroup())
     local cond=P.condition(p)
     local form=P.currentForm()
     local smartX,smartUnit
     if layer=="bare" and hold=="" then smartX,smartUnit=P.smartXAction() end
-    local sig=layer..hold..cond..form..(smartX or "")..(smartUnit or "")
+    local sig=layer..hold..cond..form..(smartX or "")..(smartUnit or "")..(solo and ":solo" or ":group")
     -- the game's own face art changes with what's in front of you
     local bars=P.gameButtons and P.gameButtons()
     for _,k in ipairs({"A","B","X","Y"}) do
@@ -846,7 +852,7 @@ function view:update(force)
         -- (ours blinks like the game's button: on and off every 0.4 s)
         if key=="X" and smartX then on=(smartX=="shoot" and C.autoRepeat(P.applied.rangedSpell) or smartX=="melee" and attacking) and (now%.8)<.4
         elseif mine then on=hold=="" and attacking and attacks(mine) and (GetTime()%.8)<.4
-        else on=hold=="" and fl and fl.IsShown and fl:IsShown() end
+        elseif key~="LB" or not solo then on=hold=="" and fl and fl.IsShown and fl:IsShown() end
         if sl.flash then sl.flash:SetShown(on and true or false) end
     end
     -- range / power tints, the "on" glow and the cooldowns, five times a
@@ -882,6 +888,9 @@ function view:update(force)
             -- holding LB / RB: only that hold set
             local h=P.get(p,P.HOLD[hold],key,l)
             a=h and h.t~="clear" and h or nil
+            if not h and hold=="lb|" and solo and key=="LB" then
+                a={native=true,art={atlas="gamepad-targeting-friendly"},name="Target friend"}
+            end
             fill(s,a or false,nil,key,l)
         elseif key=="X" and smartX then
             if smartX=="shoot" then
@@ -904,7 +913,9 @@ function view:update(force)
             local unit=_G.GamepadMainActionBarFramePageUnit
             local t=unit and unit[key=="LB" and "LeftShoulderIcon" or "RightShoulderIcon"]
             local atlas=t and t.GetAtlas and t:GetAtlas()
-            if not atlas or atlas=="" then atlas=key=="LB" and "gamepad-targeting-friendly" or "gamepad-targeting-hostile" end
+            if not atlas or atlas=="" or (key=="LB" and solo) then
+                atlas=key=="LB" and "gamepad-targeting-friendly" or "gamepad-targeting-hostile"
+            end
             a={native=true,art={atlas=atlas},name=key=="LB" and "Target friend" or "Target enemy"}
         else
             local set
