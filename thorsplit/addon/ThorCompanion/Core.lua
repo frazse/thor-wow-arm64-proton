@@ -247,10 +247,14 @@ local function selectPage(id,automatic)
         if not automatic then say("Leave combat to change to that tab.") end
         return false
     end
+    local dismiss=not automatic and id~=page and C.ownsDismissibleWindow
+        and C.ownsDismissibleWindow(page) and page
     if not automatic then combatReturn=nil end
     if id~=page and C.releaseWorldMap then C.releaseWorldMap() end
     if id~=page then C.leaveKeyboard() end
     page=id
+    -- Close events see the user's new page and cannot send them back.
+    if dismiss then C.dismissNativeWindow(dismiss) end
     if not automatic then db.page=id end
     -- Both bodies have fixed geometry; combat only switches ordinary panels.
     local isHome=id=="home"

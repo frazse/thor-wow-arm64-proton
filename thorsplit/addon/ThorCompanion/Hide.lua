@@ -224,6 +224,26 @@ function C.beginNativeHandoff(group)
         if C.hideGameFrames then C.hideGameFrames() end
     end)
 end
+-- Only these pages own sessions that should close on manual tab changes.
+function C.ownsDismissibleWindow(page)
+    if InCombatLockdown and InCombatLockdown() then return false end
+    if page=="flights" then return companionFlights() end
+    if page=="professions" then return companionCrafting() end
+    return false
+end
+
+function C.dismissNativeWindow(group)
+    handoffs[group]=nil
+    for _,name in ipairs(GROUPS[group]) do
+        local frame=_G[name]
+        if frame and frame:IsShown() then
+            if HideUIPanel then pcall(HideUIPanel,frame) end
+            if frame:IsShown() then pcall(frame.Hide,frame) end
+        end
+    end
+    if C.hideGameFrames then C.hideGameFrames() end
+end
+
 -- The game's chat box keeps its own alpha, so it can be read at once; the
 -- window follows with the next look
 -- (not in the "im" style, where the box is always up).
