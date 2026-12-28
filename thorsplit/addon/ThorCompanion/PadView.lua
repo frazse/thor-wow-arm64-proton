@@ -191,6 +191,8 @@ local lm,rm=owner:GetAttribute("ltmod"),owner:GetAttribute("rtmod")
 if (lm=="SHIFT" and IsShiftKeyDown()) or (lm=="CTRL" and IsControlKeyDown()) or (lm=="ALT" and IsAltKeyDown()) then lt=true end
 if (rm=="SHIFT" and IsShiftKeyDown()) or (rm=="CTRL" and IsControlKeyDown()) or (rm=="ALT" and IsAltKeyDown()) then rt=true end
 local layer=(lt and rt) and "ltrt" or lt and "lt" or rt and "rt" or "bare"
+local li,ri=owner:GetAttribute("lbidx"),owner:GetAttribute("rbidx")
+if layer=="bare" and held and li and ri and held[li] and held[ri] then return false end
 local kind=b:GetAttribute("r:"..layer..":k")
 local val=b:GetAttribute("r:"..layer..":v")
 if kind=="spell" or kind=="item" or kind=="macro" then
@@ -919,7 +921,7 @@ function view:update(force)
     if form~="none" then parts[#parts+1]=form:sub(1,1):upper()..form:sub(2) end
     if CONDNAME[cond]~="" then parts[#parts+1]=CONDNAME[cond] end
     self.state:SetText(table.concat(parts," • "))
-    self.layer:SetText(hold=="lb|" and "Hold LB" or hold=="rb|" and "Hold RB" or hold=="lbrb|" and "LB + RB" or LAYERNAME[layer])
+    self.layer:SetText(hold=="lb|" and "Hold LB" or hold=="rb|" and "Hold RB" or hold=="lbrb|" and "Right stick: Zoom" or LAYERNAME[layer])
 end
 do
     local ev=CreateFrame("Frame")

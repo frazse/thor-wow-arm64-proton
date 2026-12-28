@@ -85,6 +85,14 @@ local function account()
         for _,p in pairs(a.pad.chars) do dropDoubleRun(p) end
         if a.pad.default and a.pad.default.profile then dropDoubleRun(a.pad.default.profile) end
     end
+    if not a.pad.shoulderChordCleaned then
+        local default=a.pad.default and a.pad.default.profile
+        if default and default.sets then default.sets.lbrb=nil end
+        for _,profile in pairs(a.pad.chars) do
+            if profile.sets then profile.sets.lbrb=nil end
+        end
+        a.pad.shoulderChordCleaned=true
+    end
     return a.pad
 end
 function P.newProfile() return {version=1,sets={},hostileMode="target"} end
@@ -281,6 +289,19 @@ if self:GetAttribute("pad-mod")~=held then
     self:RunAttribute("resolve")
 end
 ]]
+local READ_SHOULDERS=[[
+local pad=GetGamePadState and GetGamePadState()
+local b=pad and pad.buttons
+local li,ri=self:GetAttribute("lbidx"),self:GetAttribute("rbidx")
+local lt,rt=self:GetAttribute("ltidx"),self:GetAttribute("rtidx")
+local held=b and li and ri and b[li] and b[ri] and not ((lt and b[lt]) or (rt and b[rt])
+    or IsShiftKeyDown() or IsControlKeyDown() or IsAltKeyDown())
+local want=held and 1 or nil
+if self:GetAttribute("pad-lbrb")~=want then
+    self:SetAttribute("pad-lbrb",want)
+    self:RunAttribute("resolve")
+end
+]]
 local RESOLVE=[[
 -- a game window with its own controller navigation is open (talents,
 -- vendor, quest, popups...): every key is the game's while it's up
@@ -365,6 +386,10 @@ for i=1,(self:GetAttribute("count") or 0) do
             need[plain]=true
         end
     end
+    if self:GetAttribute("pad-lbrb") and not b:GetAttribute("shoulder") then
+        local plain=b:GetAttribute("L:bare")
+        if plain then need[plain]=true end
+    end
     -- A binding key of ours only while it has something to do in the
     -- current state; otherwise the game's own binding is left alone.
     for c=1,(b:GetAttribute("combos") or 0) do
@@ -386,6 +411,7 @@ end
 -- game's own bar has on this key and layer.
 local PRESS=[[
 local own=self:GetAttribute("own")
+if self:GetAttribute("shoulder") then owner:RunAttribute("read-shoulders") end
 if not own and not down then
     -- the jump key (A): the game's button was pressed down with the key
     -- and is let go with it, so Jump is held (swim up, fly up)
@@ -421,6 +447,7 @@ local hold=layer=="bare" and ((lb and rb) and "lbrb" or lb and "holdlb" or rb an
 if hold then
     kind=self:GetAttribute("k:"..hold..":"..layer)
     val=self:GetAttribute("v:"..hold..":"..layer)
+    if hold=="lbrb" and (not kind or kind=="clear") then return false end
     if kind=="clear" then kind,val=nil,nil end
 end
 if not kind then
@@ -555,6 +582,7 @@ local function ensureHeader()
     if header then return header end
     header=CreateFrame("Frame","ThorPadHeader",UIParent,"SecureHandlerStateTemplate")
     header:SetAttribute("resolve",RESOLVE)
+    header:SetAttribute("read-shoulders",READ_SHOULDERS)
     header:SetAttribute("smart-x-soft-condition","[@softinteract,exists,dead][@softinteract,exists,noharm] 1; 0")
     header:SetAttribute("smart-x-target-condition","[@target,harm,nodead] 1; 0")
     header:SetAttribute("smart-x-melee-condition","[@softenemy,exists,harm,nodead] 1; 0")
@@ -872,7 +900,7 @@ function P.apply()
             end
         end
         local smartKey=key=="X"
-        local used=nativeRun or smartKey
+        local used=nativeRun or smartKey or not shoulder
         for _,keys in pairs(bleed) do if keys[key] then used=true end end
         for name in pairs(p.sets) do
             for _,layer in ipairs(P.LAYERS) do
@@ -1108,7 +1136,7 @@ function P.fromCF(c,report)
             or form=="cfheal" and "friendly" or ("form:"..form)
         for face,slot in pairs(faces) do setFrom(p,set,face,"bare",slot,report) end
     end
-    for store,set in pairs({holdLb="holdlb",holdRb="holdrb",lbLayer="lbrb"}) do
+    for store,set in pairs({holdLb="holdlb",holdRb="holdrb"}) do
         for i,slot in pairs(type(c[store])=="table" and c[store] or {}) do
             local key=HOLDKEYS[tonumber(i) or 0]
             if key then setFrom(p,set,key,"bare",slot,report) end
@@ -1270,16 +1298,19 @@ if not b then
 end
 owner:SetAttribute("trig-p",held and 1 or nil)
 owner:RunAttribute("settrig")
+owner:RunAttribute("read-shoulders")
 ]]
 local watched={}
 function P.watchTriggers()
     local h=P.header()
     if not h or combat() then return false end
     local all=true
-    for _,k in ipairs({"PADLTRIGGER","PADRTRIGGER"}) do
+    for _,k in ipairs({"PADLTRIGGER","PADRTRIGGER","PADLSHOULDER","PADRSHOULDER"}) do
         local f=_G["InputFunctionBindingButton_"..k]
         if f and not watched[k] then
-            local ok=pcall(SecureHandlerWrapScript,f,"OnClick",h,TRIGWATCH)
+            local shoulder=k=="PADLSHOULDER" or k=="PADRSHOULDER"
+            local snippet=shoulder and [[owner:RunAttribute("read-shoulders")]] or TRIGWATCH
+            local ok=pcall(SecureHandlerWrapScript,f,"OnClick",h,snippet)
             watched[k]=ok and "wrapped" or "failed"
         end
         if not f then all=false end
@@ -1416,19 +1447,44 @@ rec:SetScript("OnUpdate",function(_,dt) recWait=recWait-dt; if recWait<=0 then r
 -- game doesn't also take it as a tap.
 local swing=CreateFrame("Frame")
 local swingWhich,swingActive,swingBX,swingBY
-swing:SetScript("OnUpdate",function()
+local zoomCapture=CreateFrame("Frame",nil,UIParent)
+zoomCapture:Hide()
+if zoomCapture.EnableGamePadStick then
+    zoomCapture:EnableGamePadStick(true)
+    zoomCapture:SetScript("OnGamePadStick",function(_,stick)
+        return stick~="Camera" and stick~="Right"
+    end)
+end
+swing:SetScript("OnUpdate",function(_,dt)
     local A=P.applied
     local api=C_GamePad
-    if not (A and api and api.GetDeviceMappedState and api.GetActiveDeviceID) then return end
+    if not (A and api and api.GetDeviceMappedState and api.GetActiveDeviceID) then zoomCapture:Hide(); return end
     local ok,st=pcall(api.GetDeviceMappedState,api.GetActiveDeviceID())
     local b=ok and st and st.buttons
-    if not b then return end
+    if not b then zoomCapture:Hide(); return end
     local lb=A.lb and b[A.lb]
     local rb=A.rb and b[A.rb]
     local trig=(A.lt and b[A.lt]) or (A.rt and b[A.rt]) or IsShiftKeyDown() or IsControlKeyDown() or IsAltKeyDown()
     local which=(not trig) and ((lb and not rb) and 1 or (rb and not lb) and 0) or nil
     local stick=st.sticks and st.sticks[2]
     local sx,sy=stick and stick.x or 0,stick and stick.y or 0
+    local h=P.header()
+    local chord=lb and rb and not trig
+    local state=chord and 1 or nil
+    if h and not combat() and h:GetAttribute("pad-lbrb")~=state then
+        h:SetAttribute("pad-lbrb",state)
+        h:Execute([[self:RunAttribute("resolve")]])
+    end
+    local zoom=chord and h and h:GetAttribute("pad-ui")~="1" and math.abs(sy)>.25
+    local move=st.sticks and st.sticks[1]
+    local walking=move and ((move.x or 0)^2+(move.y or 0)^2)>.04
+    -- The stick-capture frame also receives movement input on some clients.
+    -- Release it while walking so the left stick keeps working.
+    zoomCapture:SetShown(zoom and not walking and zoomCapture.EnableGamePadStick~=nil or false)
+    if zoom then
+        local cameraZoom=sy>0 and CameraZoomIn or CameraZoomOut
+        if cameraZoom then cameraZoom((math.abs(sy)-.2)*12*math.min(dt,.05)) end
+    end
     local logic=_G.GamepadTargetLogic
     if which~=swingWhich then
         if swingActive~=nil and type(logic)=="table" then
@@ -1455,7 +1511,7 @@ local tries=0
 local smartPoll=0
 trig:SetScript("OnUpdate",function(_,dt)
     if not P.applied or not C.padHeldLayer or combat() then return end
-    if tries<120 and not (watched.PADLTRIGGER and watched.PADRTRIGGER) then
+    if tries<120 and not (watched.PADLTRIGGER and watched.PADRTRIGGER and watched.PADLSHOULDER and watched.PADRSHOULDER) then
         tries=tries+dt
         P.watchTriggers()
     end
