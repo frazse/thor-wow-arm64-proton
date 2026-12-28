@@ -684,10 +684,18 @@ local function hops(slot)
     end
     return out
 end
-local function sorted()
+local FLIGHT_ROWS=4
+local function sorted(availableOnly)
     local list={}
-    for _,e in pairs(flights.bySlot) do if e.kind=="REACHABLE" then list[#list+1]=e end end
-    table.sort(list,function(a,b) return a.name<b.name end)
+    for _,e in pairs(flights.bySlot) do
+        if e.kind=="REACHABLE" or (not availableOnly and e.kind~="CURRENT") then list[#list+1]=e end
+    end
+    table.sort(list,function(a,b)
+        local ar,br=a.kind=="REACHABLE",b.kind=="REACHABLE"
+        if ar~=br then return ar end
+        if a.name~=b.name then return a.name<b.name end
+        return a.slot<b.slot
+    end)
     return list
 end
 local PIN={CURRENT={.3,.75,1},REACHABLE={.3,.85,.4},NONE={.45,.48,.5},DISTANT={.45,.48,.5}}
@@ -722,9 +730,29 @@ function flights:build(frame)
     side:SetPoint("TOPLEFT",SIDEX,0); side:SetSize(SIDEW,MAPH)
     C.fill(side,.07,.1,.125)
     self.hereLabel=C.label(side,12,{.62,.78,.9}); self.hereLabel:SetPoint("TOPLEFT",8,-8); self.hereLabel:SetWidth(SIDEW-16)
-    self.name=C.label(side,16,{.95,.95,.95}); self.name:SetPoint("TOPLEFT",8,-46); self.name:SetWidth(SIDEW-16)
-    if self.name.SetMaxLines then self.name:SetMaxLines(2) end
-    self.info=C.label(side,12,{.75,.8,.84}); self.info:SetPoint("TOPLEFT",8,-90); self.info:SetWidth(SIDEW-16)
+    self.rows={}
+    for i=1,FLIGHT_ROWS do
+        local row,bg=C.button(side,"",SIDEW-16,34,function()
+            local e=self.entries[(self.listOffset or 0)+i]
+            if e and e.kind=="REACHABLE" then
+                self.sel=e.slot
+                self:focus(e.slot)
+                C.refresh()
+            end
+        end)
+        row:SetPoint("TOPLEFT",8,-40-(i-1)*38)
+        row.name=C.label(row,12)
+        row.name:SetPoint("TOPLEFT",5,-3)
+        row.name:SetWidth(SIDEW-26)
+        row.name:SetWordWrap(false)
+        row.detail=C.label(row,10)
+        row.detail:SetPoint("BOTTOMLEFT",5,3)
+        row.bg=bg
+        self.rows[i]=row
+    end
+    self.info=C.label(side,12,{.75,.8,.84})
+    self.info:SetPoint("TOPLEFT",8,-220)
+    self.info:SetWidth(SIDEW-16)
     local fly,flyBg,flyL=C.button(side,"Fly here",SIDEW-16,40,function()
         local e=self.sel and flights.bySlot[self.sel]
         if not (e and e.kind=="REACHABLE") then return end
@@ -733,27 +761,18 @@ function flights:build(frame)
     end)
     fly:SetPoint("BOTTOMLEFT",8,8); flyBg:SetColorTexture(.16,.36,.2,1); flyL:SetFont(STANDARD_TEXT_FONT,15,"")
     self.fly,self.flyL=fly,flyL
-    local ps,_,psL=C.button(side,"Polestar's flight",SIDEW-16,30,function()
-        if flights.mark then self.sel=flights.mark; self:focus(flights.mark) end
+    self.prevList=C.button(side,"<",38,24,function()
+        self.listOffset=math.max(0,(self.listOffset or 0)-FLIGHT_ROWS)
         C.refresh()
     end)
-    ps:SetPoint("BOTTOMLEFT",8,56); psL:SetFont(STANDARD_TEXT_FONT,12,""); psL:SetTextColor(1,.85,.35)
-    self.ps=ps
-    -- step through the destinations (A to Z)
-    local function stepSel(d)
-        local list=sorted()
-        if #list==0 then return end
-        local at=0
-        for i,e in ipairs(list) do if e.slot==self.sel then at=i end end
-        at=(at-1+d)%#list+1
-        self.sel=list[at].slot
-        self:focus(self.sel)
+    self.prevList:SetPoint("TOPLEFT",8,-194)
+    self.nextList=C.button(side,">",38,24,function()
+        self.listOffset=(self.listOffset or 0)+FLIGHT_ROWS
         C.refresh()
-    end
-    local pv,_,pl=C.button(side,"<",(SIDEW-20)/2,30,function() stepSel(-1) end)
-    pv:SetPoint("BOTTOMLEFT",8,92); pl:SetFont(STANDARD_TEXT_FONT,15,"")
-    local nx,_,nl=C.button(side,">",(SIDEW-20)/2,30,function() stepSel(1) end)
-    nx:SetPoint("BOTTOMRIGHT",-8,92); nl:SetFont(STANDARD_TEXT_FONT,15,"")
+    end)
+    self.nextList:SetPoint("TOPRIGHT",-8,-194)
+    self.listRange=C.label(side,11)
+    self.listRange:SetPoint("TOP",0,-200)
     self.status=C.label(frame,12,{.75,.8,.84}); self.status:SetPoint("TOPLEFT",0,-MAPH-8); self.status:SetWidth(576)
 end
 -- the view: every point that matters (here, reachable, Polestar's)
@@ -869,6 +888,37 @@ end
 function C.flightsOwnNative()
     return flights.open and flights.ready and flights.frame and flights.frame:IsVisible()
 end
+function flights:refreshList()
+    local entries=sorted(false)
+    self.entries=entries
+    if self.lastListedSelection~=self.sel then
+        for i,e in ipairs(entries) do
+            if e.slot==self.sel then self.listOffset=math.floor((i-1)/FLIGHT_ROWS)*FLIGHT_ROWS; break end
+        end
+        self.lastListedSelection=self.sel
+    end
+    local maxOffset=math.floor(math.max(0,#entries-1)/FLIGHT_ROWS)*FLIGHT_ROWS
+    local offset=math.min(self.listOffset or 0,maxOffset)
+    self.listOffset=offset
+    for i,row in ipairs(self.rows) do
+        local e=entries[offset+i]
+        row:SetShown(e~=nil)
+        if e then
+            local marked=e.slot==self.mark
+            local reachable=e.kind=="REACHABLE"
+            row.name:SetText(e.name)
+            row.name:SetTextColor(marked and 1 or reachable and .92 or .59,
+                marked and .82 or reachable and .95 or .64,marked and .35 or reachable and .98 or .69)
+            local state=reachable and money(e.cost) or "Unavailable"
+            row.detail:SetText(marked and ("|cffffd659Polestar|r  ·  "..state) or state)
+            C.chrome(row.bg,e.slot==self.sel and "active" or "button")
+        end
+    end
+    self.prevList:SetShown(offset>0)
+    self.nextList:SetShown(offset<maxOffset)
+    self.listRange:SetText(#entries>0 and ("%d–%d / %d"):format(offset+1,math.min(offset+FLIGHT_ROWS,#entries),#entries) or "")
+end
+
 function flights:refresh()
     self.ready=false
     local ok,nodes,bySlot,cid=pcall(readNodes)
@@ -884,7 +934,7 @@ function flights:refresh()
     if flights.mark and not (bySlot[flights.mark] and bySlot[flights.mark].kind=="REACHABLE") then flights.mark=nil end
     if self.sel and not (bySlot[self.sel] and bySlot[self.sel].kind=="REACHABLE") then self.sel=nil end
     if not self.sel and flights.mark then self.sel=flights.mark end
-    local destinations=sorted()
+    local destinations=sorted(true)
     local mapOK=self.world and cid and not self.mapFailed
     if mapOK then
         mapOK=pcall(function()
@@ -900,23 +950,20 @@ function flights:refresh()
     self.hereLabel:SetText(flights.here and ("You're at\n|cffffffff"..flights.here.name.."|r") or "")
     local e=self.sel and bySlot[self.sel]
     if e then
-        local town,zone=e.name:match("^(.-),%s*(.+)$")
-        self.name:SetText(town or e.name)
         local poor=(num(GetMoney()) or 0)<e.cost
         local route=hops(e.slot)
-        self.info:SetText((zone and (zone.."\n") or "").."\nCost: "..money(e.cost)
-            ..(poor and "\n|cffe06050More than you have.|r" or "")
-            ..(route and #route>1 and ("\n"..#route.." hops") or "")
-            ..(e.slot==flights.mark and "\n\n|cffffd060Polestar's guide goes here.|r" or ""))
+        self.info:SetText((e.slot==self.mark and "|cffffd659Polestar’s route|r\n" or "")
+            ..(route and #route>1 and (#route.." hops") or "")
+            ..(poor and "\n|cffe06050Not enough money.|r" or ""))
         self.flyL:SetText("Fly here  ·  "..money(e.cost))
         self.fly:Show()
     else
-        self.name:SetText(#nodes>0 and "Tap a green point" or "No flights from here")
-        self.info:SetText(""); self.fly:Hide()
+        self.info:SetText(#destinations>0 and "Select a destination" or "No reachable flights")
+        self.fly:Hide()
     end
-    self.ps:SetShown(flights.mark~=nil and flights.mark~=self.sel)
-    local help=mapOK and "drag the map, wheel or +/- to zoom" or "use < and > to select"
-    self.status:SetText(self.msg or (tostring(#destinations).." destinations  ·  "..help))
+    self:refreshList()
+    local help=mapOK and "drag the map or tap a pin" or "choose a destination from the list"
+    self.status:SetText(self.msg or (tostring(#destinations).." reachable  ·  "..help))
     self.msg=nil
     self.ready=#destinations>0
 end
@@ -934,6 +981,7 @@ end
 C.register("flights","Flights",flights,true)
 opener("flights",{"TAXIMAP_OPENED"},{"TAXIMAP_CLOSED"},function()
     flights.sel=nil
+    flights.listOffset,flights.lastListedSelection=0,nil
     flights.open=true
     flights.mapFailed=nil
     flights.fresh=true
