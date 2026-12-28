@@ -612,11 +612,32 @@ local function polestarSlot()
     if dest then return num(call(F.FindNode,dest)) end
 end
 -- every flight point of this map, at continent percent
-local function readNodes()
+local function readLegacyTaxiNodes()
     local nodes,bySlot={},{}
     local count=num(call(NumTaxiNodes)) or 0
+    for slot=1,count do
+        local x,y=call(TaxiNodePosition,slot)
+        x,y=num(x),num(y)
+        local e={slot=slot,name=txt(call(TaxiNodeName,slot),"?"),
+            kind=txt(call(TaxiNodeGetType,slot),"NONE"),cost=num(call(TaxiNodeCost,slot)) or 0}
+        bySlot[slot]=e
+        if x and y then
+            e.x,e.y=x*100,y*100
+            nodes[#nodes+1]=e
+        end
+    end
+    return nodes,bySlot
+end
+local function readNodes()
+    local nodes,bySlot=readLegacyTaxiNodes()
     local mapID=num(call(GetTaxiMapID))
     local cid=mapID and C.continentOf and call(C.continentOf,mapID) or mapID
+    if not cid and C.continentOf and C_Map then
+        cid=call(C.continentOf,call(C_Map.GetBestMapForUnit,"player"))
+    end
+    if _G.TaxiFrame and _G.TaxiFrame:IsShown() and next(bySlot) then
+        return nodes,bySlot,cid
+    end
     -- (a taxi map below the continent: its rectangle on it)
     local x0,x1,y0,y1=0,1,0,1
     if mapID and cid and mapID~=cid and C_Map and C_Map.GetMapRectOnMap then
@@ -624,7 +645,8 @@ local function readNodes()
         if num(a) and num(b) and num(c) and num(d) then x0,x1,y0,y1=a,b,c,d end
     end
     local list=mapID and C_TaxiMap and call(C_TaxiMap.GetAllTaxiNodes,mapID)
-    if C.readable(list) and type(list)=="table" then
+    if C.readable(list) and type(list)=="table" and #list>0 then
+        nodes={}
         for _,n in ipairs(list) do
             local slot=num(n.slotIndex)
             local pos=n.position
@@ -642,24 +664,9 @@ local function readNodes()
             if slot and slot>=1 then bySlot[slot]=e end
         end
     end
-    for slot=1,count do
-        if not bySlot[slot] then
-            local x,y=call(TaxiNodePosition,slot)
-            x,y=num(x),num(y)
-            local e={slot=slot}
-            bySlot[slot]=e
-            if x and y then
-                e.x,e.y=x*100,y*100
-                nodes[#nodes+1]=e
-            end
-        end
-    end
-    if not cid and C.continentOf and C_Map then
-        cid=C.continentOf(call(C_Map.GetBestMapForUnit,"player"))
-    end
     for slot,e in pairs(bySlot) do
         e.kind=txt(call(TaxiNodeGetType,slot),e.kind or "NONE")
-        e.cost=num(call(TaxiNodeCost,slot)) or 0
+        e.cost=num(call(TaxiNodeCost,slot)) or e.cost or 0
         e.name=txt(call(TaxiNodeName,slot),e.name or "?")
     end
     for _,e in ipairs(nodes) do e.kind=e.kind or "NONE" end
@@ -864,11 +871,16 @@ function C.flightsOwnNative()
 end
 function flights:refresh()
     self.ready=false
-    local nodes,bySlot,cid=readNodes()
+    local ok,nodes,bySlot,cid=pcall(readNodes)
+    if not ok then
+        self.mapFailed=true
+        nodes,bySlot=readLegacyTaxiNodes()
+        cid=nil
+    end
     flights.nodes,flights.bySlot=nodes,bySlot
     flights.here=nil
     for _,e in pairs(bySlot) do if e.kind=="CURRENT" then flights.here=e end end
-    flights.mark=polestarSlot()
+    flights.mark=num(call(polestarSlot))
     if flights.mark and not (bySlot[flights.mark] and bySlot[flights.mark].kind=="REACHABLE") then flights.mark=nil end
     if self.sel and not (bySlot[self.sel] and bySlot[self.sel].kind=="REACHABLE") then self.sel=nil end
     if not self.sel and flights.mark then self.sel=flights.mark end
