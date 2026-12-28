@@ -38,6 +38,30 @@ local function follow(page,openEvent,closeEvent,onOpen)
     end)
 end
 local closingBooks,pendingBooks={},{}
+local bookTooltips={}
+local function hideRedirectedBookTooltip(tip)
+    if combat() or not (C.redirectBooks and C.redirectBooks()) or not next(pendingBooks) then return end
+    local owner=tip:GetOwner()
+    while owner do
+        if pendingBooks[owner] then
+            tip:Hide()
+            return
+        end
+        owner=owner.GetParent and owner:GetParent()
+    end
+end
+local function syncBookTooltips()
+    for _,name in ipairs({"GameTooltip","GamepadTooltip"}) do
+        local tip=_G[name]
+        if tip and tip.GetOwner and tip.HookScript then
+            if not bookTooltips[tip] then
+                bookTooltips[tip]=true
+                tip:HookScript("OnShow",hideRedirectedBookTooltip)
+            end
+            if tip:IsShown() then hideRedirectedBookTooltip(tip) end
+        end
+    end
+end
 local function closeBookWindow(root)
     if combat() or not (C.redirectBooks and C.redirectBooks()) or not root:IsShown() then return end
     closingBooks[root]=true
@@ -56,13 +80,16 @@ local function followFrame(page,names,onOpen)
             if f and not hooked[f] and f.HookScript then
                 hooked[f]=true
                 f:HookScript("OnShow",function()
+                    pendingBooks[root]=page
                     local redirectNow=not combat() and C.redirectBooks and C.redirectBooks()
-                    if redirectNow and C.setBookRedirect then C.setBookRedirect(root,true) end
+                    if redirectNow then
+                        if C.setBookRedirect then C.setBookRedirect(root,true) end
+                        syncBookTooltips()
+                    end
                     local cur=C.currentPage and C.currentPage()
                     if cur~=page then back[page]=cur end
                     if onOpen then pcall(onOpen) end
                     if C.selectPage then C.selectPage(page,true) end
-                    pendingBooks[root]=page
                     C_Timer.After(0,function()
                         if pendingBooks[root]~=page then return end
                         if combat() then
@@ -1135,6 +1162,7 @@ function talents:build(frame)
     end
     self:buildTimeline(frame)
     self.tip=CreateFrame("GameTooltip","ThorCompanionTalentTip",UIParent,"GameTooltipTemplate")
+    self.tip:SetAlpha(0)
     local ev=CreateFrame("Frame",nil,frame)
     for _,e in ipairs({"TRAIT_CONFIG_UPDATED","TRAIT_NODE_CHANGED","TRAIT_TREE_CURRENCY_INFO_UPDATED","PLAYER_TALENT_UPDATE","CHARACTER_POINTS_CHANGED"}) do
         pcall(ev.RegisterEvent,ev,e)
