@@ -848,8 +848,11 @@ function view:update(force)
             else
                 local i=P.keyIndex().X
                 local btn=bars and bars.bare and i and bars.bare[i]
-                a={native=true,art=wandX=="interact" and mirror(btn) or nil,
-                    icon=BINDICON.INTERACTTARGET,name="Interact"}
+                local interacting=wandX=="interact"
+                local icon=interacting and BINDICON.INTERACTTARGET
+                    or GetInventoryItemTexture("player",16) or spellTex(6603)
+                a={native=true,art=interacting and mirror(btn) or nil,
+                    icon=icon,name=interacting and "Interact" or ""}
             end
         elseif (key=="LB" or key=="RB") and l=="bare" then
             -- the game's own targeting art (its shoulder icons)
