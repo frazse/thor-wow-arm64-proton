@@ -1146,7 +1146,7 @@ P.reclaim=reclaim
 -- The game's windows that the gamepad UI navigates with the D-pad and
 -- A / B / X / Y: while one is open our binds stand aside (checked out of
 -- combat; a window opened in combat waits for its end).
-local UIWINDOWS={"GamepadRadial","SocialUIFrame","MerchantFrame","GossipFrame","QuestFrame","TaxiFrame","ClassTrainerFrame",
+local UIWINDOWS={"GamepadRadial","SocialUIFrame","MerchantFrame","GossipFrame","QuestFrame","TaxiFrame","FlightMapFrame","ClassTrainerFrame",
     "PlayerTalentFrame","ClassTalentFrame","TalentFrame","PlayerSpellsFrame","SpellBookFrame",
     "CharacterFrame","FriendsFrame","GuildFrame","CommunitiesFrame","PVEFrame","LootFrame",
     "GameMenuFrame","SettingsPanel","BankFrame","MailFrame","OpenMailFrame","AuctionHouseFrame",

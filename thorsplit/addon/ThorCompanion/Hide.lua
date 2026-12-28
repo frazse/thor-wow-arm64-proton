@@ -106,51 +106,58 @@ end
 local function companionCrafting()
     return C.professionsOwnNative and C.professionsOwnNative() and not oneScreen() and settings().professions
 end
+-- Flight selection still needs the native taxi session and its route data.
+local function companionFlights()
+    local dashboard=C.dashboard and C.dashboard()
+    return C.db and C.db.enabled and dashboard and dashboard:IsVisible()
+        and not oneScreen() and settings().flights and C.currentPage and C.currentPage()=="flights"
+end
 local craftingInput,craftingFocus={},{}
+local flightInput,flightFocus={},{}
 local mouseMethods={
     {"IsMouseClickEnabled","SetMouseClickEnabled"},
     {"IsMouseMotionEnabled","SetMouseMotionEnabled"},
     {"IsMouseWheelEnabled","EnableMouseWheel"},
 }
-local function muteCraftingMouse(frame)
+local function muteWindowMouse(frame,input)
     if (frame.IsForbidden and frame:IsForbidden()) or not frame:IsVisible() then return end
     for _,methods in ipairs(mouseMethods) do
         local get,set=frame[methods[1]],frame[methods[2]]
         if get and set then
             local ok,enabled=pcall(get,frame)
             if ok and enabled and pcall(set,frame,false) then
-                local restore=craftingInput[frame] or {}
+                local restore=input[frame] or {}
                 restore[set]=true
-                craftingInput[frame]=restore
+                input[frame]=restore
             end
         end
     end
     if frame.GetChildren then
-        for _,child in ipairs({frame:GetChildren()}) do muteCraftingMouse(child) end
+        for _,child in ipairs({frame:GetChildren()}) do muteWindowMouse(child,input) end
     end
 end
-local function syncCraftingInput()
+local function syncWindowInput(group,active,input,focus)
     if InCombatLockdown and InCombatLockdown() then return end
-    if companionCrafting() then
+    if active then
         local manager=GamepadMode and GamepadMode.FrameControlsManager
-        for _,name in ipairs(GROUPS.professions) do
+        for _,name in ipairs(GROUPS[group]) do
             local f=_G[name]
             if f and f:IsVisible() then
-                muteCraftingMouse(f)
-                if manager and manager.FrameHidden then
+                muteWindowMouse(f,input)
+                if manager and manager.FrameHidden and not focus[f] then
                     local ok,removed=pcall(manager.FrameHidden,manager,f)
-                    if ok and removed then craftingFocus[f]=manager end
+                    if ok and removed then focus[f]=manager end
                 end
             end
         end
     else
-        for frame,methods in pairs(craftingInput) do
+        for frame,methods in pairs(input) do
             for set in pairs(methods) do pcall(set,frame,true) end
-            craftingInput[frame]=nil
+            input[frame]=nil
         end
-        for frame,manager in pairs(craftingFocus) do
+        for frame,manager in pairs(focus) do
             if frame:IsVisible() and manager.FrameShown then pcall(manager.FrameShown,manager,frame,false,false) end
-            craftingFocus[frame]=nil
+            focus[frame]=nil
         end
     end
 end
@@ -158,6 +165,7 @@ local function wanted(f)
     local g=owner[f]
     if g=="books" then return false end
     if g=="professions" then return companionCrafting() end
+    if g=="flights" then return companionFlights() end
     -- (the quest tracker is only ever hidden by choice, so there too)
     if oneScreen() and g~="tracker" then return false end
     if not (g and C.db and settings()[g]) then return false end
@@ -214,7 +222,8 @@ local function scan()
             if type(f)=="table" and f.SetAlpha and f.GetAlpha then take(f,group,name) end
         end
     end
-    syncCraftingInput()
+    syncWindowInput("professions",companionCrafting(),craftingInput,craftingFocus)
+    syncWindowInput("flights",companionFlights(),flightInput,flightFocus)
 end
 -- frames that load later (the controller bar, the status bars) are taken
 -- up when they appear

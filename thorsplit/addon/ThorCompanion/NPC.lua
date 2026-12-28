@@ -894,7 +894,13 @@ function flights:live(dt)
     self:place()
 end
 C.register("flights","Flights",flights,true)
-opener("flights",{"TAXIMAP_OPENED"},{"TAXIMAP_CLOSED"},function() flights.sel=nil; flights.fresh=true end)
+opener("flights",{"TAXIMAP_OPENED"},{"TAXIMAP_CLOSED"},function()
+    flights.sel=nil
+    flights.fresh=true
+    if C.hideGameFrames then C_Timer.After(.05,C.hideGameFrames) end
+end,function()
+    if C.hideGameFrames then C_Timer.After(0,C.hideGameFrames) end
+end)
 -- Polestar marks its node a moment after the map opens
 do
     local hooked
