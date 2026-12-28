@@ -195,6 +195,9 @@ local kind=b:GetAttribute("r:"..layer..":k")
 local val=b:GetAttribute("r:"..layer..":v")
 if kind=="spell" or kind=="item" or kind=="macro" then
     self:SetAttribute("type",kind)
+    if kind=="macro" and val=="/click ThorRadar_quest" then
+        val="/click ThorRadar_quest RightButton"
+    end
     self:SetAttribute(kind=="macro" and "macrotext" or kind,val)
     return
 end

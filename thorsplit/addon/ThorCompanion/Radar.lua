@@ -5,7 +5,7 @@
 --   Dispel:   removes a debuff you can remove from the next player who has
 --             one, with the right spell for its kind.
 --   Quest:    uses the quest item of Polestar's current step, else the
---             first quest item in your bags that has a use.
+--             sole usable quest item, or opens a picker when ambiguous.
 -- Out of a fight our code picks the player (or item) a few times a second
 -- and aims a secure button at them. In a fight nothing may be re-aimed from
 -- here, so the button's own secure code picks at the press: the first dead
@@ -130,22 +130,133 @@ local function polestarItem()
     local icon=(C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(id)) or nil
     return id,icon
 end
-local function questItem()
-    local pid,picon=polestarItem()
-    if pid then return pid,picon end
-    if not (C_Container and C_Container.GetContainerNumSlots) then return end
-    for bag=0,4 do
-        for slot=1,C_Container.GetContainerNumSlots(bag) do
-            local info=C_Container.GetContainerItemInfo(bag,slot)
-            local id=info and info.itemID
-            if id then
-                local q=C_Container.GetContainerItemQuestInfo and C_Container.GetContainerItemQuestInfo(bag,slot)
-                local isQuest=q and (q.isQuestItem or q.questID)
-                local use=(C_Item and C_Item.GetItemSpell and C_Item.GetItemSpell(id)) or (GetItemSpell and GetItemSpell(id))
-                if isQuest and use then return id,info.iconFileID end
+local questItems,selectedItem={},nil
+local function itemName(id)
+    return (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)) or ("Item "..id)
+end
+
+local function scanQuestItems()
+    local items,seen,titles,questTitles={},{},{},{}
+    local log=C_QuestLog
+    if log and log.GetNumQuestLogEntries and log.GetInfo then
+        for index=1,log.GetNumQuestLogEntries() or 0 do
+            local q=log.GetInfo(index)
+            if q and not q.isHeader then
+                local title=C.text(q.title)
+                local questID=C.number(q.questID)
+                if questID then questTitles[questID]=title end
+                local link=GetQuestLogSpecialItemInfo and GetQuestLogSpecialItemInfo(index)
+                local id=tonumber(C.text(link):match("item:(%d+)"))
+                if id then titles[id]=title end
             end
         end
     end
+    local function add(id,icon,questID)
+        if seen[id] then return end
+        seen[id]=true
+        items[#items+1]={id=id,icon=icon,name=itemName(id),quest=titles[id] or questTitles[questID]}
+    end
+    local guideID,guideIcon=polestarItem()
+    if guideID then add(guideID,guideIcon) end
+    local bags=C_Container
+    if bags and bags.GetContainerNumSlots then
+        for bag=0,(NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS or 4) do
+            for slot=1,bags.GetContainerNumSlots(bag) do
+                local info=bags.GetContainerItemInfo(bag,slot)
+                local id=info and C.number(info.itemID)
+                if id and not seen[id] then
+                    local q=bags.GetContainerItemQuestInfo and bags.GetContainerItemQuestInfo(bag,slot)
+                    local questID=q and C.number(q.questID)
+                    if titles[id] or questID or (q and C.readable(q.isQuestItem) and q.isQuestItem) then
+                        local use=(C_Item and C_Item.GetItemSpell and C_Item.GetItemSpell(id)) or (GetItemSpell and GetItemSpell(id))
+                        if use or titles[id] then add(id,info.iconFileID,questID) end
+                    end
+                end
+            end
+        end
+    end
+    if selectedItem and not seen[selectedItem] then selectedItem=nil end
+    return items,selectedItem or guideID or (#items==1 and items[1].id or nil)
+end
+
+local picker
+local updateQuest
+local PAGE_SIZE=5
+local function drawPicker()
+    local last=math.max(1,math.ceil(#questItems/PAGE_SIZE))
+    picker.page=math.min(picker.page,last)
+    picker.prev:SetShown(picker.page>1)
+    picker.next:SetShown(picker.page<last)
+    picker.title:SetText(#questItems>0 and "Choose a quest item" or "No usable quest items")
+    C.chrome(picker.autoBg,selectedItem and "button" or "active")
+    for i,row in ipairs(picker.rows) do
+        local item=questItems[(picker.page-1)*PAGE_SIZE+i]
+        row.button:SetShown(item~=nil)
+        row.id=item and item.id
+        if item then
+            row.icon:SetTexture(item.icon or "Interface/Icons/INV_Misc_Bag_08")
+            row.name:SetText(item.name)
+            row.quest:SetText(item.quest or "")
+            C.chrome(row.bg,item.id==selectedItem and "active" or "button")
+        end
+    end
+    picker:SetHeight(76+math.min(PAGE_SIZE,math.max(1,#questItems-(picker.page-1)*PAGE_SIZE))*38)
+end
+
+function R.openQuestPicker()
+    local parent=C.questPickerParent
+    if combat() or not (parent and parent:IsVisible()) then return end
+    if picker and picker:IsShown() then picker:Hide(); return end
+    if not picker then
+        picker=CreateFrame("Frame",nil,parent)
+        picker:SetWidth(390)
+        picker:SetPoint("CENTER",parent,"CENTER",0,20)
+        picker:SetFrameStrata("DIALOG")
+        picker:EnableMouse(true)
+        C.fill(picker,.06,.09,.13,.98)
+        picker.title=C.label(picker,17)
+        picker.title:SetPoint("TOPLEFT",12,-12)
+        local close=C.button(picker,"Close",62,26,function() picker:Hide() end)
+        close:SetPoint("TOPRIGHT",-8,-7)
+        local auto,bg=C.button(picker,"Auto",72,26,function()
+            if combat() then return end
+            selectedItem=nil
+            picker:Hide()
+            updateQuest()
+            C.refresh()
+        end)
+        auto:SetPoint("BOTTOMLEFT",8,8)
+        picker.autoBg=bg
+        picker.prev=C.button(picker,"Prev",60,26,function() picker.page=picker.page-1; drawPicker() end)
+        picker.prev:SetPoint("BOTTOMRIGHT",-74,8)
+        picker.next=C.button(picker,"Next",60,26,function() picker.page=picker.page+1; drawPicker() end)
+        picker.next:SetPoint("BOTTOMRIGHT",-8,8)
+        picker.rows={}
+        for i=1,PAGE_SIZE do
+            local row={}
+            local b,background=C.button(picker,"",374,34,function()
+                if combat() or not row.id then return end
+                selectedItem=row.id
+                picker:Hide()
+                updateQuest()
+                C.refresh()
+            end)
+            b:SetPoint("TOPLEFT",8,-38-(i-1)*38)
+            local icon=b:CreateTexture(nil,"ARTWORK")
+            icon:SetSize(26,26)
+            icon:SetPoint("LEFT",6,0)
+            local name=C.label(b,13)
+            name:SetPoint("TOPLEFT",38,-4)
+            local quest=C.label(b,11,{.73,.79,.86})
+            quest:SetPoint("BOTTOMLEFT",38,4)
+            row.button,row.bg,row.icon,row.name,row.quest=b,background,icon,name,quest
+            picker.rows[i]=row
+        end
+    end
+    picker.page=1
+    updateQuest()
+    drawPicker()
+    picker:Show()
 end
 
 ---------------------------------------------------------------------------
@@ -174,11 +285,16 @@ local function button(name,label)
     -- release: the button acts on that
     b:RegisterForClicks("AnyDown","AnyUp")
     b:SetAttribute("useOnKeyDown",false)
+    if name=="quest" then b:SetAttribute("type2","none") end
     -- the picture shown for this button on Home
     b.icon=b:CreateTexture(nil,"ARTWORK")
     b.label=label
     SecureHandlerWrapScript(b,"OnClick",b,FIGHT)
-    b:HookScript("OnClick",function(self)
+    b:HookScript("OnClick",function(self,mouseButton,down)
+        if name=="quest" and not down and not combat()
+            and (mouseButton=="RightButton" or self:GetAttribute("type")==nil) then
+            R.openQuestPicker()
+        end
         local u=self:GetAttribute("unit")
         local g=u and UnitGUID(u)
         if g and self:GetAttribute("type")=="spell" then recent[g]=GetTime() end
@@ -196,6 +312,21 @@ local function aim(b,kind,value,unit,icon)
     b:SetAttribute("unit",unit)
     b.icon:SetTexture(icon)
     b.target=unit and UnitName(unit) or nil
+end
+
+updateQuest=function()
+    local id
+    questItems,id=scanQuestItems()
+    local qb=button("quest","Quest Item")
+    for _,item in ipairs(questItems) do
+        if item.id==id then
+            aim(qb,"item","item:"..id,nil,item.icon or (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(id)))
+            qb.target=item.name
+            return
+        end
+    end
+    aim(qb,nil,nil,nil,"Interface/Icons/INV_Misc_Bag_08")
+    qb.target=#questItems>1 and "Choose item" or nil
 end
 
 function R.update()
@@ -232,12 +363,8 @@ function R.update()
     else
         db:SetAttribute("fightcond",nil); db:SetAttribute("fightspell",nil)
     end
-    -- quest item
-    local qb=button("quest","Quest Item")
-    local id,icon=questItem()
-    if id then aim(qb,"item","item:"..id,nil,icon or (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(id)))
-    else aim(qb,nil,nil,nil,"Interface/Icons/INV_Misc_Bag_08") end
-    qb.target=id and ((C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)) or ("item "..id)) or nil
+    updateQuest()
+    if picker and picker:IsShown() then drawPicker() end
 end
 
 -- What a radar would do now, for Home: picture and who / what.
@@ -248,6 +375,8 @@ function R.info(name)
 end
 
 local tick=CreateFrame("Frame")
+tick:RegisterEvent("PLAYER_REGEN_DISABLED")
+tick:SetScript("OnEvent",function() if picker then picker:Hide() end end)
 local wait=0
 tick:SetScript("OnUpdate",function(_,dt)
     wait=wait-dt

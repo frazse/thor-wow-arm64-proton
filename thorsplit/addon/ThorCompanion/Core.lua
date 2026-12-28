@@ -471,6 +471,7 @@ local function build()
         p:build(p.frame)
         p.frame:Hide()
     end
+    C.questPickerParent=root
     C.currentPage=function() return page end
     local function step(delta)
         local p=modules[page]
