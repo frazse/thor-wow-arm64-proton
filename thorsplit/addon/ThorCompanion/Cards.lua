@@ -723,8 +723,9 @@ local function strip(parent,height,level,r,g,b)
 end
 
 function C.healthExtras(hp,player)
-    local shield=strip(hp,player and 4 or 3,2,.75,.80,1)
-    shield:SetPoint("TOPLEFT"); shield:SetPoint("TOPRIGHT")
+    local shield=strip(hp,hp:GetHeight(),2,.75,.80,1)
+    shield:SetStatusBarColor(.75,.80,1,.65)
+    shield:SetAllPoints(hp)
     local hot=hp:CreateTexture(nil,"OVERLAY")
     hot:SetPoint("BOTTOMLEFT",hp,"BOTTOMLEFT",0,player and 0 or 5)
     hot:SetPoint("BOTTOMRIGHT",hp,"BOTTOMRIGHT",0,player and 0 or 5)
