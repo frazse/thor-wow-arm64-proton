@@ -708,6 +708,12 @@ function flights:build(frame)
         self.world=C.newWorldCanvas(box,MAPW,MAPH)
         self.world.noName=false
     end
+    local classic=CreateFrame("Frame",nil,box)
+    classic:SetAllPoints(box)
+    classic.texture=classic:CreateTexture(nil,"BACKGROUND")
+    classic.texture:SetAllPoints(classic)
+    classic:Hide()
+    self.classicArt=classic
     local art=self.world and self.world.art or box
     -- (pins and lines over the map's art, clipped with it)
     local over=CreateFrame("Frame",nil,art)
@@ -718,9 +724,11 @@ function flights:build(frame)
     self.markName=C.label(over,13,{1,.85,.35}); self.markName:SetFont(STANDARD_TEXT_FONT,13,"OUTLINE")
     self.selName=C.label(over,13,{1,1,1}); self.selName:SetFont(STANDARD_TEXT_FONT,13,"OUTLINE")
     -- zoom and "fit" buttons in the map's corner
+    self.zoomButtons={}
     local function zb(t,x,fn)
         local b,_,l=C.button(over,t,30,26,fn); b:SetPoint("BOTTOMRIGHT",x,4); l:SetFont(STANDARD_TEXT_FONT,15,"")
         b:SetFrameLevel(over:GetFrameLevel()+4)
+        self.zoomButtons[#self.zoomButtons+1]=b
     end
     zb("+",-4,function() if self.world then self.world:zoomBy(1.4) end self:place() end)
     zb("-",-38,function() if self.world then self.world:zoomBy(1/1.4) end self:place() end)
@@ -798,7 +806,7 @@ end
 -- bring a point into view (the zoom as it is)
 function flights:focus(slot)
     local w,e=self.world,flights.bySlot[slot]
-    if not (w and e and e.x and e.y) then return end
+    if self.classic or not (w and e and e.x and e.y) then return end
     local l,t,sx,sy=w:bounds()
     if e.x<l+sx*.1 or e.x>l+sx*.9 or e.y<t+sy*.1 or e.y>t+sy*.9 then
         w.target={x=e.x,y=e.y,z=w.z}
@@ -827,9 +835,11 @@ end
 -- pins, names and the route at the view as it is now
 function flights:place()
     local w=self.world
-    if not w then return end
-    local W,H=w.w,w.h
+    if not w and not self.classic then return end
+    local W,H=MAPW,MAPH
     local function at(e)
+        if self.classic and e.x and e.y then return e.x/100*W,e.y/100*H end
+        if not w then return end
         local nx,ny=w:normalized(e.x,e.y)
         if not nx then return end
         return nx/100*W,ny/100*H
@@ -919,6 +929,26 @@ function flights:refreshList()
     self.listRange:SetText(#entries>0 and ("%d–%d / %d"):format(offset+1,math.min(offset+FLIGHT_ROWS,#entries),#entries) or "")
 end
 
+function flights:syncTaxiArt()
+    local taxi=_G.TaxiFrame
+    local art=taxi and taxi:IsShown() and taxi.InsetBg
+    local texture=art and call(art.GetTexture,art)
+    self.classic=not not (texture and C.readable(texture))
+    if self.classic then
+        self.classicArt.texture:SetTexture(texture)
+        self.classicArt.texture:SetTexCoord(art:GetTexCoord())
+    end
+    self.classicArt:SetShown(self.classic)
+    local overParent=self.classic and self.classicArt or (self.world and self.world.art) or self.box
+    if self.over:GetParent()~=overParent then
+        self.over:SetParent(overParent)
+        self.over:ClearAllPoints()
+        self.over:SetAllPoints(overParent)
+        self.over:SetFrameLevel(overParent:GetFrameLevel()+5)
+    end
+    for _,button in ipairs(self.zoomButtons) do button:SetShown(not self.classic) end
+end
+
 function flights:refresh()
     self.ready=false
     local ok,nodes,bySlot,cid=pcall(readNodes)
@@ -935,15 +965,21 @@ function flights:refresh()
     if self.sel and not (bySlot[self.sel] and bySlot[self.sel].kind=="REACHABLE") then self.sel=nil end
     if not self.sel and flights.mark then self.sel=flights.mark end
     local destinations=sorted(true)
-    local mapOK=self.world and cid and not self.mapFailed
-    if mapOK then
-        mapOK=pcall(function()
-            self.world:setMap(cid)
-            if self.fresh then self.fresh=nil; self:fit(true) end
-            self.world:update()
+    local mapOK=false
+    if not self.mapFailed then
+        local okMap,shown=pcall(function()
+            self:syncTaxiArt()
+            if not self.classic then
+                if not (self.world and cid) then return false end
+                self.world:setMap(cid)
+                if self.fresh then self.fresh=nil; self:fit(true) end
+                self.world:update()
+            end
             self:place()
+            return true
         end)
-        self.mapFailed=not mapOK
+        mapOK=okMap and shown
+        self.mapFailed=not okMap
     end
     self.box:SetShown(not not mapOK)
     if not mapOK and not self.sel and destinations[1] then self.sel=destinations[1].slot end
@@ -962,13 +998,13 @@ function flights:refresh()
         self.fly:Hide()
     end
     self:refreshList()
-    local help=mapOK and "drag the map or tap a pin" or "choose a destination from the list"
+    local help=mapOK and (self.classic and "tap a pin or choose from the list" or "drag the map or tap a pin") or "choose a destination from the list"
     self.status:SetText(self.msg or (tostring(#destinations).." reachable  ·  "..help))
     self.msg=nil
     self.ready=#destinations>0
 end
 function flights:live(dt)
-    if not (self.world and self.box:IsShown()) then return end
+    if self.classic or not (self.world and self.box:IsShown()) then return end
     local ok=pcall(function()
         self.world:live(dt)
         self:place()
