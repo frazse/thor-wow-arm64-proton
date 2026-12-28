@@ -12,7 +12,8 @@ local SHOULDERS={"L3","LB","SE","ST","RB","R3"}
 local LABEL={A="A",B="B",X="X",Y="Y",Up="Up",Down="Down",Left="Left",Right="Right",LB="LB",RB="RB",L3="L3",R3="R3",SE="Select",ST="Start"}
 local BINDICON={TOGGLEAUTORUN="Interface/Icons/Ability_Rogue_Sprint",JUMP="Interface/Icons/Ability_Rogue_Sprint",
     INTERACTTARGET="Interface/Icons/INV_Misc_Bag_08",INTERACTMOUSEOVER="Interface/Icons/INV_Misc_Bag_08",
-    TARGETNEARESTENEMY="Interface/Icons/Ability_Hunter_MarkedForDeath",TARGETNEARESTFRIEND="Interface/Icons/Spell_Holy_PrayerOfHealing"}
+    TARGETNEARESTENEMY="Interface/Icons/Ability_Hunter_MarkedForDeath",TARGETNEARESTFRIEND="Interface/Icons/Spell_Holy_PrayerOfHealing",
+    TOGGLEPINGLISTENER="Interface/Minimap/Ping/ping5",PING="Interface/Minimap/Ping/ping5"}
 -- Macros without a picture of their own: one by what they do.
 local MACROICON={
     {"^/targetenemy","Interface/Icons/Ability_Hunter_MarkedForDeath"},
@@ -364,13 +365,13 @@ function smartIcon()
         local n=(C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)) or (GetSpellInfo and (GetSpellInfo(id)))
         return (type(n)=="string" and n~="" and n) or en
     end
-    if wand then return spellTex(5019) or GetInventoryItemTexture("player",18),nameOf(5019,"Shoot") end
+    if wand then return spellTex(5019) or GetInventoryItemTexture("player",18),nameOf(5019,"Shoot"),5019 end
     if ranged and UnitExists("target") and UnitCanAttack("player","target") and not UnitIsDead("target") and not inMelee() then
         local id=(ranged~=16 and known(75)) and 75 or RANGEDSPELL[ranged]
         local EN={[75]="Auto Shot",[2480]="Shoot Bow",[7918]="Shoot Gun",[7919]="Shoot Crossbow",[2764]="Throw"}
-        return spellTex(id) or GetInventoryItemTexture("player",18),nameOf(id,EN[id])
+        return spellTex(id) or GetInventoryItemTexture("player",18),nameOf(id,EN[id]),id
     end
-    return (GetInventoryItemTexture and GetInventoryItemTexture("player",16)) or spellTex(6603) or "Interface\\Icons\\Ability_SteelMelee",nameOf(6603,"Attack")
+    return (GetInventoryItemTexture and GetInventoryItemTexture("player",16)) or spellTex(6603) or "Interface\\Icons\\Ability_SteelMelee",nameOf(6603,"Attack"),6603
 end
 local function iconOf(a)
     if a.t=="spell" then
@@ -434,27 +435,24 @@ end
 -- safely: in combat some answers may come back unreadable, and then the
 -- icon is left as it is.
 local function plain(v) if C.readable(v) then return v end end
-local function rawRange(id)
+local function rawRange(id,unit)
     local S=C_Spell
-    local r=S and S.IsSpellInRange and S.IsSpellInRange(id,"target")
-    if r==nil and IsSpellInRange and S and S.GetSpellName then
-        local nm=S.GetSpellName(id)
-        if nm then r=IsSpellInRange(nm,"target") end
+    local target=unit or "target"
+    local r=S and S.IsSpellInRange and S.IsSpellInRange(id,target)
+    if r==nil and IsSpellInRange then
+        local nm=(S and S.GetSpellName and S.GetSpellName(id)) or (type(id)=="string" and id)
+        if nm then r=IsSpellInRange(nm,target) end
     end
     return r
 end
-local function spellState(v)
+local function spellState(v,unit)
     local id=tonumber(v) or v
     local range,usable,noPower,raw
     local S=C_Spell
-    pcall(function() raw=rawRange(id) end)
     pcall(function()
-        local r=S and S.IsSpellInRange and S.IsSpellInRange(id,"target")
-        if r==nil and IsSpellInRange then
-            local nm=S and S.GetSpellName and S.GetSpellName(id)
-            r=nm and IsSpellInRange(nm,"target")
-            if r==1 then r=true elseif r==0 then r=false end
-        end
+        raw=rawRange(id,unit)
+        local r=raw
+        if r==1 then r=true elseif r==0 then r=false end
         range=plain(r)
     end)
     pcall(function()
@@ -485,13 +483,19 @@ local function grey(s,on)
 end
 local function tint(s)
     local range,usable,noPower,raw
+    local unit=s.spellUnit or "target"
     if s.gslot then range,usable,noPower,raw=slotState(s.gslot)
+    elseif s.spell then range,usable,noPower,raw=spellState(s.spell,unit)
     elseif s.act and s.act.t=="spell" then range,usable,noPower,raw=spellState(s.act.v)
+    elseif s.act and s.act.t=="macro" then
+        local sp=(s.act.smart or s.act.name=="Smart attack") and select(3,smartIcon()) or macroSpell(s.act)
+        if sp then range,usable,noPower,raw=spellState(sp)
+        else s.grey=nil; s.icon:SetVertexColor(1,1,1) return end
     else s.grey=nil; s.icon:SetVertexColor(1,1,1) return end
     local unusable=usable==false and not noPower
     grey(s,unusable)
     if unusable then s.icon:SetVertexColor(.45,.45,.45) return end
-    local hasTarget=UnitExists("target")
+    local hasTarget=UnitExists(unit)
     -- (an answer the addon can't read: the game paints it itself)
     if hasTarget and range==nil and raw~=nil and not noPower and s.icon.SetVertexColorFromBoolean and CreateColor then
         WHITE=WHITE or CreateColor(1,1,1,1); RED=RED or CreateColor(.95,.25,.25,1)
@@ -593,10 +597,25 @@ local function cooldown(s,a)
     end
     setCooldown(s,start,dur)
 end
+local PING_ICON="Interface/Minimap/Ping/ping5"
+local PING_ATLASES={"Ping_Marker_Icon_NonThreat","Ping_Wheel_Icon_OnMyWay","Ping_Marker_Icon_Assist","Ping_Chat_Assist"}
+local function pingVisual()
+    if C_Texture and C_Texture.GetAtlasInfo then
+        for _,atlas in ipairs(PING_ATLASES) do
+            local ok,info=pcall(C_Texture.GetAtlasInfo,atlas)
+            if ok and info and (not info.width or info.width>0) then return {native=true,art={atlas=atlas},icon=PING_ICON,name="Ping"} end
+        end
+    end
+    return {native=true,icon=PING_ICON,name="Ping"}
+end
+local P_mirror
 -- What the game's own binding on a key does (for keys we leave alone).
 local function native(combo,key,layer)
     if not (combo and GetBindingAction) then return end
     local action=GetBindingAction(combo,true)
+    if (not action or action=="") and key=="R3" and layer=="bare" then
+        return pingVisual()
+    end
     if not action or action=="" then return end
     if layer~="bare" and C.pad.isStick(key) and action=="TOGGLEAUTORUN" then return end
     local slot=tonumber(action:match("^ACTIONBUTTON(%d+)$"))
@@ -617,7 +636,15 @@ local function native(combo,key,layer)
             or kind=="macro" and GetActionText and GetActionText(slot) or ""
         return {native=true,icon=tex,name=title,slot=slot}
     end
-    if name then return end
+    if name then
+        local art=f and P_mirror and P_mirror(f)
+        if art and (art.atlas or (art.file and art.file~=0)) then
+            return {native=true,art=art,name=(key=="R3" and layer=="bare") and "Ping" or ""}
+        end
+        if key=="R3" and layer=="bare" then return pingVisual() end
+        return
+    end
+    if action=="TOGGLEPINGLISTENER" or action=="PING" then return pingVisual() end
     local text=_G["BINDING_NAME_"..action] or (GetBindingText and GetBindingText(action,"BINDING_NAME_")) or action
     return {native=true,icon=BINDICON[action] or "Interface/Icons/INV_Misc_Gear_01",name=text}
 end
@@ -626,7 +653,7 @@ end
 -- What the game's own button draws right now (the native controller UI's
 -- art): its SpecialActionIcon for Jump / Back / Inspect and Interact's
 -- context picture (attack, wand, loot...), else its spell icon.
-local function P_mirror(btn)
+P_mirror=function(btn)
     if not btn then return end
     for _,t in ipairs({btn.SpecialActionIcon,btn.icon or btn.Icon}) do
         if type(t)=="table" and t.IsShown and t:IsShown() then
@@ -679,6 +706,7 @@ local function gameAction(key,layer)
         if art then return {native=true,art=art,name=layer=="bare" and FACENAME[key] or ""} end
         local g=GAMEKEY[key]
         if g and layer=="bare" and not btn then return {native=true,icon=g[2],name=g[1]} end
+        if key=="R3" and layer=="bare" and not btn then return native(P and P.KEYS and P.KEYS.R3 or "PADRSTICK",key,layer) end
         return
     end
     return slotAction(slot)
@@ -694,6 +722,7 @@ end
 local function fill(s,a,combo,key,layer)
     s.hp:Hide()
     s.f:SetAlpha(1)
+    s.spell,s.spellUnit=nil,nil
     if a==false then a=nil elseif not a then a=gameAction(key,layer) or native(combo,key,layer) end
     if a and a.native then
         s.icon:SetDesaturated(s.grey or false)
@@ -714,7 +743,7 @@ local function fill(s,a,combo,key,layer)
         if a.slot then C.slotCooldown(s.cd,a.slot)
         else s.cd:Clear() end
         setOn(s,a.slot and IsCurrentAction and IsCurrentAction(a.slot))
-        s.act,s.gslot=nil,a.slot
+        s.act,s.gslot,s.spell,s.spellUnit=nil,a.slot,a.spell,a.spellUnit
         return
     end
     if not a then
@@ -782,8 +811,9 @@ function view:update(force)
     self.lastLayer,self.lastHold,self.lookAt=layer,hold,now
     local cond=P.condition(p)
     local form=P.currentForm()
-    local smartX=layer=="bare" and hold=="" and P.smartXAction()
-    local sig=layer..hold..cond..form..(smartX or "")
+    local smartX,smartUnit
+    if layer=="bare" and hold=="" then smartX,smartUnit=P.smartXAction() end
+    local sig=layer..hold..cond..form..(smartX or "")..(smartUnit or "")
     -- the game's own face art changes with what's in front of you
     local bars=P.gameButtons and P.gameButtons()
     for _,k in ipairs({"A","B","X","Y"}) do
@@ -845,7 +875,7 @@ function view:update(force)
                 local id=P.applied.rangedSpell
                 local label=(C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id))
                     or (GetSpellInfo and GetSpellInfo(id)) or "Shoot"
-                a={native=true,icon=GetInventoryItemTexture("player",18) or spellTex(id) or QUESTION,name=label}
+                a={native=true,icon=GetInventoryItemTexture("player",18) or spellTex(id) or QUESTION,name=label,spell=id,spellUnit=smartUnit}
             else
                 local i=P.keyIndex().X
                 local btn=bars and bars.bare and i and bars.bare[i]
@@ -853,7 +883,8 @@ function view:update(force)
                 local icon=interacting and BINDICON.INTERACTTARGET
                     or GetInventoryItemTexture("player",16) or spellTex(6603)
                 a={native=true,art=interacting and mirror(btn) or nil,
-                    icon=icon,name=interacting and "Interact" or smartX=="melee" and "Attack" or ""}
+                    icon=icon,name=interacting and "Interact" or smartX=="melee" and "Attack" or "",
+                    spell=smartX=="melee" and 6603 or nil,spellUnit=smartX=="melee" and smartUnit or nil}
             end
         elseif (key=="LB" or key=="RB") and l=="bare" then
             -- the game's own targeting art (its shoulder icons)
@@ -874,7 +905,10 @@ function view:update(force)
             a={native=true,icon=GetActionTexture(slot),slot=slot,
                 name=kind=="spell" and ((C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)) or (GetSpellInfo and GetSpellInfo(id))) or (GetActionText and GetActionText(slot)) or ""}
         end
-        if hold=="" then fill(s,a,P.combo(key,l,P.applied.mods) or P.KEYS[key],key,l) end
+        if hold=="" then
+            fill(s,a,P.combo(key,l,P.applied.mods) or P.KEYS[key],key,l)
+            if s.icon then tint(s) end
+        end
     end
     local parts={}
     if form~="none" then parts[#parts+1]=form:sub(1,1):upper()..form:sub(2) end

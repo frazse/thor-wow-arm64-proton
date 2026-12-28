@@ -280,6 +280,43 @@ local function better(o,cur)
     if up~=nil then return up end
     return not cur or o.ilvl>cur.ilvl
 end
+local SLOTNAME={}
+for _,s in ipairs(SLOTS) do SLOTNAME[s[1]]=s[2] end
+local function canDualWield()
+    return (IsDualWielding and IsDualWielding())
+        or (IsPlayerSpell and IsPlayerSpell(674))
+        or (IsSpellKnown and IsSpellKnown(674))
+        or false
+end
+function C.inspectBagUpgrade(bag,slot)
+    local api=C_Container
+    local info=api and api.GetContainerItemInfo and api.GetContainerItemInfo(bag,slot)
+    if type(info)~="table" or not info.hyperlink or info.isLocked then return nil end
+    local o=itemInfo(info.hyperlink)
+    local fits=o and FITS[o.equipLoc or ""]
+    if not fits or fits[1]==4 or fits[1]==19 then return nil end
+    local heavy=heaviestArmour()
+    local can=C.bagItemUsable(bag,slot)
+    if can==nil then
+        can=o.minLevel<=(UnitLevel("player") or 1)
+            and not (o.classID==4 and (o.subclassID or 0)>heavy and o.subclassID<=4 and heavy>0)
+    end
+    if not can then return nil end
+    local slots=(o.equipLoc=="INVTYPE_WEAPON" and not canDualWield()) and {16} or fits
+    local bestSlot,bestCur,bestIlvl
+    for _,s in ipairs(slots) do
+        local cur=equipped(s)
+        if not cur then bestSlot,bestCur=s,nil; break end
+        if not bestIlvl or cur.ilvl<bestIlvl then bestSlot,bestCur,bestIlvl=s,cur,cur.ilvl end
+    end
+    if not (bestSlot and better(o,bestCur)) then return nil end
+    upCache=nil
+    return {
+        bag=bag,slot=slot,targetSlot=bestSlot,slotName=SLOTNAME[bestSlot] or "Gear",
+        itemID=info.itemID,link=o.link,name=o.name,quality=o.quality,icon=o.icon,ilvl=o.ilvl,
+        curLink=bestCur and bestCur.link or nil,curIlvl=bestCur and bestCur.ilvl or 0,
+    }
+end
 function C.gearUpgrades()
     local now=GetTime()
     if upCache and now-(upTime or 0)<2 then return upCache end

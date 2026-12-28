@@ -593,6 +593,8 @@ function inv:slot(i)
     -- better than what you wear (Character tab)
     local up=C.label(b,15,{.2,1,.3}); up:SetPoint("TOPLEFT",2,0); up:SetText("+"); up:Hide()
     up:SetFont(STANDARD_TEXT_FONT,15,"OUTLINE")
+    local unusable=C.label(b,14,{1,.22,.22}); unusable:SetPoint("TOPLEFT",3,0); unusable:SetText("x"); unusable:Hide()
+    unusable:SetFont(STANDARD_TEXT_FONT,14,"OUTLINE")
     self:bindDrag(b)
     b:SetScript("OnClick",function()
         if self.drag then self:endDrag() end
@@ -600,7 +602,7 @@ function inv:slot(i)
         if not b.suppressTap and (not b.downSlot or b.downSlot==key) then self:tap(b.slotData) end
         b.downSlot=nil
     end)
-    r={button=b,bg=bg,icon=icon,count=count,selected=selected,questMark=questMark,up=up}
+    r={button=b,bg=bg,icon=icon,count=count,selected=selected,questMark=questMark,up=up,unusable=unusable}
     self.slots[i]=r
     return r
 end
@@ -1043,6 +1045,29 @@ local function getTooltip(o)
     return (o.kind or "").." "..(o.sub or "").."\nStack: "..o.count.."\nBag "..o.bag.." • Slot "..o.slot
 end
 inv.describe=getTooltip
+local unusableCache,unusableLevel={},nil
+function C.clearInventoryUsableCache() unusableCache={} end
+local function itemUnusable(o,cat)
+    if not (o and o.occupied) then return false end
+    if cat~=2 and cat~=3 and o.class~=9 then return false end
+    local lvl=UnitLevel and C.number(UnitLevel("player")) or 1
+    if unusableLevel~=lvl then unusableCache={}; unusableLevel=lvl end
+    local key=o.id
+    if key and unusableCache[key]~=nil then return unusableCache[key] end
+    local cant=false
+    if C.bagItemUsable then
+        local can=C.bagItemUsable(o.bag,o.slot,o.sub)
+        if can==false then cant=true end
+    else
+        local full=(C_Item and C_Item.GetItemInfo) or GetItemInfo
+        if full then
+            local ok,_,_,_,_,minLevel=pcall(full,o.link~="" and o.link or o.id)
+            if ok and (C.number(minLevel) or 0)>lvl then cant=true end
+        end
+    end
+    if key then unusableCache[key]=cant end
+    return cant
+end
 function inv:refresh()
     local items,byKey,total,used={}, {},0,0
     local totals={0,0,0,0,0,0,0,0}
@@ -1062,6 +1087,7 @@ function inv:refresh()
             o.up=upgrades[o.key]==true
             byKey[o.key]=o
             local cat=category(o)
+            o.unusable=not o.up and itemUnusable(o,cat)
             if cat==6 then junkValue=junkValue+sellPrice(o) end
             local matches=self.query=="" or (o.name and o.name:lower():find(self.query,1,true))
             if matches then
@@ -1141,6 +1167,7 @@ function inv:refresh()
         end
         r.questMark:SetShown(not painted and o.needed==true)
         r.up:SetShown(o.up==true)
+        r.unusable:SetShown(o.unusable==true)
         r.count:SetText(o.occupied and o.count>1 and tostring(o.count) or "")
         r.selected:SetShown(self.selected~=nil and self.selected.key==o.key)
         col=col+1
@@ -1331,3 +1358,504 @@ opener:SetScript("OnEvent",function()
         if C.selectPage then pcall(C.selectPage,"bags",true) end
     end)
 end)
+
+---------------------------------------------------------------------------
+-- Auto-open lootable containers & loot notifications
+---------------------------------------------------------------------------
+do
+    local STEP,RETRY=0.4,{20,120,600}
+    local WINDOWS={"MerchantFrame","MailFrame","BankFrame","GuildBankFrame","AuctionHouseFrame",
+        "AuctionFrame","TradeFrame","GossipFrame","QuestFrame","ClassTrainerFrame"}
+    local BUSY_OPEN={MERCHANT_SHOW="vendor",MAIL_SHOW="mail",BANKFRAME_OPENED="bank",
+        GUILDBANKFRAME_OPENED="guildbank",AUCTION_HOUSE_SHOW="auction",TRADE_SHOW="trade",
+        GOSSIP_SHOW="gossip",QUEST_DETAIL="quest",QUEST_GREETING="quest",
+        QUEST_PROGRESS="quest",QUEST_COMPLETE="quest"}
+    local BUSY_CLOSE={MERCHANT_CLOSED="vendor",MAIL_CLOSED="mail",BANKFRAME_CLOSED="bank",
+        GUILDBANKFRAME_CLOSED="guildbank",AUCTION_HOUSE_CLOSED="auction",TRADE_CLOSED="trade",
+        GOSSIP_CLOSED="gossip",QUEST_FINISHED="quest"}
+    local SELF_LOOT_GLOBALS={
+        {"LOOT_ITEM_SELF","^You receive loot: (.+)$"},
+        {"LOOT_ITEM_SELF_MULTIPLE","^You receive loot: (.+)[x×]%d+%.?$"},
+        {"LOOT_ITEM_PUSHED_SELF","^You receive item: (.+)$"},
+        {"LOOT_ITEM_PUSHED_SELF_MULTIPLE","^You receive item: (.+)[x×]%d+%.?$"},
+        {"LOOT_ITEM_CREATED_SELF","^You create: (.+)$"},
+        {"LOOT_ITEM_CREATED_SELF_MULTIPLE","^You create: (.+)[x×]%d+%.?$"},
+        {"LOOT_ITEM_BONUS_ROLL_SELF","^You receive bonus loot: (.+)$"},
+        {"LOOT_ITEM_BONUS_ROLL_SELF_MULTIPLE","^You receive bonus loot: (.+)[x×]%d+%.?$"},
+        {"LOOT_ROLL_YOU_WON","^You won: (.+)$"},
+    }
+    local SELF_MONEY_GLOBALS={
+        {"YOU_LOOT_MONEY","^You loot (.+)$"},
+        {"LOOT_MONEY_SPLIT","^Your share of the loot is (.+)$"},
+    }
+    local busy,lootOpen,blocked={},false,false
+    local skip,rounds,tipOpen,dead={},{},{},{}
+    local queued,using,lastKey,tries,lastUse=false,false,nil,0,nil
+    local pendingOpens,pendingGear,upgradeQueue,promptedLinks,activeUpgrade={},{},{},{},nil
+    local schedule,selfLootPats,selfMoneyPats,pumpUpgradePrompt,scanLootedGear
+    local function clear(t) for k in pairs(t) do t[k]=nil end end
+    local function alertsMode()
+        local m=C.db and C.db.lootAlerts
+        if m=="off" or m=="open" then return m end
+        return "all"
+    end
+    local function fmtPattern(fmt)
+        if type(fmt)~="string" then return nil end
+        local out=fmt:gsub("%%%d?%$?s","\1"):gsub("%%%d?%$?d","\2")
+        out=out:gsub("[%(%)%.%+%-%*%?%[%]%^%$%%]","%%%0")
+        out=out:gsub("\1","(.+)"):gsub("\2","(%%d+)")
+        return "^"..out.."$"
+    end
+    local function isSelfLootMsg(msg)
+        if not selfLootPats then
+            selfLootPats={}
+            for _,pair in ipairs(SELF_LOOT_GLOBALS) do
+                selfLootPats[#selfLootPats+1]=fmtPattern(_G[pair[1]]) or pair[2]
+            end
+        end
+        for _,pat in ipairs(selfLootPats) do if msg:match(pat) then return true end end
+        return false
+    end
+    local function matchSelfMoney(msg)
+        if not selfMoneyPats then
+            selfMoneyPats={}
+            for _,pair in ipairs(SELF_MONEY_GLOBALS) do
+                selfMoneyPats[#selfMoneyPats+1]=fmtPattern(_G[pair[1]]) or pair[2]
+            end
+        end
+        for _,pat in ipairs(selfMoneyPats) do
+            local coin=msg:match(pat)
+            if coin and coin~="" then return coin:gsub("%.$","") end
+        end
+    end
+    local function extractLinkAndQty(msg)
+        local link=msg:match("(|c%x+|Hitem:[^|]+|h%[.-%]|h|r)")
+            or msg:match("(|cn[^:]+:|Hitem:[^|]+|h%[.-%]|h|r)")
+            or msg:match("(|Hitem:[^|]+|h%[.-%]|h)")
+        if not link then return end
+        local qty=tonumber(msg:match("|h|r%s*[x×](%d+)")) or tonumber(msg:match("%]%s*[x×](%d+)")) or 1
+        return link,qty
+    end
+    local function itemVisual(linkOrId,fallbackQuality)
+        local icon=(C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(linkOrId))
+            or (GetItemIcon and GetItemIcon(linkOrId))
+        if not icon and C_Item and C_Item.GetItemInfoInstant then
+            local ok,_,_,_,_,tex=pcall(C_Item.GetItemInfoInstant,linkOrId)
+            if ok and tex then icon=tex end
+        end
+        local q=fallbackQuality
+        if not q and C_Item and C_Item.GetItemInfo then
+            local ok,_,_,quality=pcall(C_Item.GetItemInfo,linkOrId)
+            if ok then q=C.number(quality) end
+        elseif not q and GetItemInfo then
+            local ok,_,_,quality=pcall(GetItemInfo,linkOrId)
+            if ok then q=C.number(quality) end
+        end
+        if not q and type(linkOrId)=="string" then
+            q=tonumber(linkOrId:match("^|cnIQ(%d+):"))
+            local hr,hg,hb=linkOrId:match("^|c%x%x(%x%x)(%x%x)(%x%x)")
+            if not q and hr then return icon,tonumber(hr,16)/255,tonumber(hg,16)/255,tonumber(hb,16)/255 end
+        end
+        local c=q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
+        if c and C.number(c.r) then return icon,c.r,c.g,c.b end
+        return icon
+    end
+    local function addLoot(cur,label,qty,dedupeKey)
+        if not cur or not label or label=="" then return end
+        local k=dedupeKey or label
+        if cur.seen[k] then return end
+        cur.seen[k]=true
+        cur.items[#cur.items+1]=(qty and qty>1) and (label.." x"..qty) or label
+    end
+    local function activeOpen()
+        local now=GetTime()
+        for i=#pendingOpens,1,-1 do
+            local cur=pendingOpens[i]
+            if now-cur.at>3 and cur.flushed then table.remove(pendingOpens,i) end
+        end
+        for i=#pendingOpens,1,-1 do
+            local cur=pendingOpens[i]
+            if not cur.flushed and cur.confirmed and now-cur.at<2.5 then return cur end
+        end
+        for i=#pendingOpens,1,-1 do
+            local cur=pendingOpens[i]
+            if not cur.flushed and now-cur.at<2.5 then return cur end
+        end
+    end
+    local function collectLootSlots()
+        local cur=activeOpen()
+        if not cur or not GetNumLootItems then return end
+        for i=1,(C.number(GetNumLootItems()) or 0) do
+            local _,name,qty=GetLootSlotInfo(i)
+            local link=GetLootSlotLink and GetLootSlotLink(i)
+            local label=C.text(link)
+            if label=="" then label=C.text(name) end
+            if label~="" then addLoot(cur,label,C.number(qty),link and link:match("item:(%d+)") or label) end
+        end
+    end
+    local function flushOpen(cur)
+        if not cur or cur.flushed then return end
+        if not cur.confirmed and #cur.items==0 then return end
+        cur.flushed=true
+        local msg="Opened "..(cur.link or cur.name or "container")
+            ..(#cur.items>0 and (" -> "..table.concat(cur.items,", ")) or "")
+        if DEFAULT_CHAT_FRAME then
+            DEFAULT_CHAT_FRAME:AddMessage("|cff7fd4f5ThorCompanion|r "..msg)
+        end
+        if alertsMode()~="off" and C.toast then C.toast(msg,cur.icon,.95,.78,.32) end
+        if C.currentPage and C.currentPage()=="bags" then
+            inv.message=msg:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|cn[^:]+:",""):gsub("|H[^|]*|h",""):gsub("|h",""):gsub("|r","")
+            if C.refresh then C.refresh() end
+        end
+    end
+    local function confirmPendingOpens()
+        local api=C_Container
+        if not (api and api.GetContainerItemInfo) then return end
+        local now=GetTime()
+        for _,cur in ipairs(pendingOpens) do
+            if not cur.confirmed and now-cur.at<=3 then
+                local nowInfo=api.GetContainerItemInfo(cur.bag,cur.slot)
+                if not nowInfo or nowInfo.itemID~=cur.id or (nowInfo.stackCount or 1)<cur.count then
+                    cur.confirmed=true
+                    if C_Timer and C_Timer.After then
+                        C_Timer.After(0.45,function() flushOpen(cur) end)
+                    else
+                        flushOpen(cur)
+                    end
+                end
+            end
+        end
+    end
+
+    local function autoOpenOn()
+        return C.db and C.db.autoOpen==true and not blocked
+    end
+    local function windowOpen()
+        for _,name in ipairs(WINDOWS) do
+            local w=_G[name]
+            if type(w)=="table" and w.IsShown then
+                local ok,shown=pcall(w.IsShown,w)
+                if ok and shown then return true end
+            end
+        end
+        return false
+    end
+    local function freeBagSlots()
+        local api=C_Container
+        if not (api and api.GetContainerNumFreeSlots) then return 1 end
+        local free=0
+        for bag=0,(NUM_BAG_SLOTS or 4) do
+            local n=C.number(api.GetContainerNumFreeSlots(bag)) or 0
+            free=free+n
+        end
+        return free
+    end
+    local function canOpenNow()
+        if not autoOpenOn() then return false end
+        if InCombatLockdown and InCombatLockdown() then return false end
+        if UnitAffectingCombat and UnitAffectingCombat("player") then return false end
+        if UnitIsDeadOrGhost and UnitIsDeadOrGhost("player") then return false end
+        if (UnitCastingInfo and UnitCastingInfo("player")) or (UnitChannelInfo and UnitChannelInfo("player")) then return false end
+        if lootOpen or next(busy) or windowOpen() then return false end
+        if (CursorHasItem and CursorHasItem()) or (SpellIsTargeting and SpellIsTargeting()) then return false end
+        return freeBagSlots()>=1
+    end
+    local function tipHas(bag,slot,needle)
+        if type(needle)~="string" or needle=="" or not (C_TooltipInfo and C_TooltipInfo.GetBagItem) then return false end
+        local ok,found=pcall(function()
+            local data=C_TooltipInfo.GetBagItem(bag,slot)
+            for _,line in ipairs(data and data.lines or {}) do
+                if line.leftText==needle then return true end
+            end
+            return false
+        end)
+        return ok and found or false
+    end
+    local function isOpenable(bag,slot)
+        local api=C_Container
+        local info=api and api.GetContainerItemInfo and api.GetContainerItemInfo(bag,slot)
+        if type(info)~="table" or not info.itemID or info.isLocked then return nil end
+        local id=info.itemID
+        if dead[id] or (info.quality or 0)>=4 then return nil end
+        local inst=C_Item and C_Item.GetItemInfoInstant
+        if inst then
+            local ok,_,_,_,_,_,classID=pcall(inst,id)
+            if ok and classID==12 then return nil end -- quest item
+        end
+        if type(LOCKED)=="string" and LOCKED~="" and tipHas(bag,slot,LOCKED) then return nil end
+        if type(ITEM_OPENABLE)=="string" and ITEM_OPENABLE~="" and C_TooltipInfo and C_TooltipInfo.GetBagItem then
+            if tipOpen[id]==false then return nil end
+            if tipHas(bag,slot,ITEM_OPENABLE) then
+                tipOpen[id]=true
+                return info
+            end
+            local cached=not (C_Item and C_Item.IsItemDataCachedByID) or C_Item.IsItemDataCachedByID(id)
+            if cached then tipOpen[id]=false end
+            return nil
+        end
+        return info.hasLoot and info or nil
+    end
+    local function keyFor(bag,slot,info)
+        return bag..":"..slot..":"..tostring(info.itemID)..":"..tostring(info.stackCount)
+    end
+    local function coolingDown(key)
+        local s=skip[key]
+        return s~=nil and GetTime()-s.at<s.wait
+    end
+    local function findNext()
+        local api=C_Container
+        if not (api and api.GetContainerNumSlots) then return end
+        for bag=0,(NUM_BAG_SLOTS or 4) do
+            for slot=1,(C.number(api.GetContainerNumSlots(bag)) or 0) do
+                local ok,info=pcall(isOpenable,bag,slot)
+                if ok and info and not coolingDown(keyFor(bag,slot,info)) then return bag,slot,info end
+            end
+        end
+    end
+    local function step()
+        queued=false
+        if not canOpenNow() then return end
+        if lastUse then
+            local prev=C_Container.GetContainerItemInfo(lastUse.bag,lastUse.slot)
+            if not prev or prev.itemID~=lastUse.id or (prev.stackCount or 1)<lastUse.count then
+                lastKey,tries=nil,0
+            end
+            lastUse=nil
+        end
+        local bag,slot,info=findNext()
+        if not bag then return end
+        local key=keyFor(bag,slot,info)
+        if key==lastKey then
+            tries=tries+1
+            if tries>=2 then
+                local n=(rounds[key] or 0)+1
+                rounds[key]=n
+                local wait=RETRY[n] or RETRY[#RETRY]
+                skip[key]={at=GetTime(),wait=wait}
+                lastKey,tries=nil,0
+                if C_Timer and C_Timer.After then C_Timer.After(wait+0.5,schedule) end
+                schedule()
+                return
+            end
+        else
+            lastKey,tries=key,0
+        end
+        local use=(C_Container and C_Container.UseContainerItem) or UseContainerItem
+        if not use then return end
+        local name=C.text(info.hyperlink):match("|h%[(.-)%]|h") or C.text(info.itemName) or ("Item "..info.itemID)
+        local entry={bag=bag,slot=slot,id=info.itemID,count=info.stackCount or 1,
+            link=C.text(info.hyperlink)~="" and info.hyperlink or nil,name=name,icon=info.iconFileID,
+            at=GetTime(),items={},seen={},confirmed=false,flushed=false}
+        pendingOpens[#pendingOpens+1]=entry
+        while #pendingOpens>8 do table.remove(pendingOpens,1) end
+        lastUse={bag=bag,slot=slot,id=info.itemID,count=info.stackCount or 1}
+        using=true
+        local ok=pcall(use,bag,slot)
+        using=false
+        if not ok then
+            table.remove(pendingOpens)
+        elseif C_Timer and C_Timer.After then
+            C_Timer.After(0.9,function() flushOpen(entry) end)
+        end
+        if not blocked and C_Timer and C_Timer.After then C_Timer.After(STEP,schedule) end
+    end
+    schedule=function()
+        if queued or not autoOpenOn() then return end
+        queued=true
+        if C_Timer and C_Timer.After then C_Timer.After(STEP,step) else step() end
+    end
+    local function equipPromptOn()
+        return not (C.db and C.db.equipPrompt==false)
+    end
+    local function summarizeUpgrade(up)
+        if not up.curLink then return ("Empty %s slot"):format(up.slotName or "gear") end
+        if C.compareLines then
+            local text=C.compareLines(up.link,up.curLink,2)
+            if text and text~="" then
+                local parts={}
+                for line in text:gmatch("[^\n]+") do
+                    if not line:find("Scored by",1,true) then parts[#parts+1]=line end
+                end
+                return table.concat(parts,"  ·  ")
+            end
+        end
+        return ("vs %s (ilvl %d)"):format(up.curLink:match("|h%[(.-)%]|h") or "worn",up.curIlvl or 0)
+    end
+    local function dismissUpgrade()
+        activeUpgrade=nil
+        if C.hideUpgradePrompt then C.hideUpgradePrompt() end
+        pumpUpgradePrompt()
+    end
+    local function stillValidUpgrade(up)
+        if not up then return false end
+        local cur=GetInventoryItemLink and GetInventoryItemLink("player",up.targetSlot)
+        if cur and cur==up.link then return false end
+        local info=C_Container and C_Container.GetContainerItemInfo and C_Container.GetContainerItemInfo(up.bag,up.slot)
+        return type(info)=="table" and info.itemID==up.itemID and not info.isLocked
+    end
+    pumpUpgradePrompt=function()
+        if not equipPromptOn() then
+            clear(upgradeQueue); activeUpgrade=nil
+            if C.hideUpgradePrompt then C.hideUpgradePrompt() end
+            return
+        end
+        if InCombatLockdown and InCombatLockdown() then return end
+        if activeUpgrade and not stillValidUpgrade(activeUpgrade) then
+            activeUpgrade=nil
+            if C.hideUpgradePrompt then C.hideUpgradePrompt() end
+        end
+        while not activeUpgrade and #upgradeQueue>0 do
+            local cand=table.remove(upgradeQueue,1)
+            local fresh=C.inspectBagUpgrade and C.inspectBagUpgrade(cand.bag,cand.slot)
+            if fresh then
+                fresh.summary=summarizeUpgrade(fresh)
+                if C.showUpgradePrompt and C.showUpgradePrompt(fresh,function()
+                    if C_Timer and C_Timer.After then
+                        C_Timer.After(0.2,function() pumpUpgradePrompt() end)
+                    end
+                end,dismissUpgrade) then
+                    activeUpgrade=fresh
+                end
+            end
+        end
+        if not activeUpgrade and C.hideUpgradePrompt then C.hideUpgradePrompt() end
+    end
+    local function queueGearCheck(link)
+        if not equipPromptOn() or not link then return end
+        local id=tonumber(link:match("item:(%d+)"))
+        if not id then return end
+        local inst=(C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+        if inst then
+            local ok,_,_,_,_,_,classID=pcall(inst,id)
+            if ok and classID and classID~=2 and classID~=4 then return end
+        end
+        pendingGear[id]={at=GetTime(),link=link}
+    end
+    scanLootedGear=function()
+        if not (equipPromptOn() and C.inspectBagUpgrade and C_Container and C_Container.GetContainerNumSlots) then
+            clear(pendingGear); return
+        end
+        local now=GetTime()
+        for id,p in pairs(pendingGear) do if now-p.at>8 then pendingGear[id]=nil end end
+        if not next(pendingGear) then pumpUpgradePrompt(); return end
+        local full=(C_Item and C_Item.GetItemInfo) or GetItemInfo
+        for bag=0,(NUM_BAG_SLOTS or 4) do
+            for slot=1,(C.number(C_Container.GetContainerNumSlots(bag)) or 0) do
+                local info=C_Container.GetContainerItemInfo(bag,slot)
+                local p=type(info)=="table" and info.itemID and pendingGear[info.itemID]
+                if p and info.hyperlink then
+                    if not full or full(info.hyperlink) then
+                        pendingGear[info.itemID]=nil
+                        if not promptedLinks[info.hyperlink] or now-promptedLinks[info.hyperlink]>30 then
+                            local up=C.inspectBagUpgrade(bag,slot)
+                            if up then
+                                promptedLinks[info.hyperlink]=now
+                                upgradeQueue[#upgradeQueue+1]=up
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        pumpUpgradePrompt()
+    end
+    C.syncEquipPrompt=pumpUpgradePrompt
+
+    function C.syncAutoOpen()
+        clear(skip); clear(rounds); lastKey,tries,lastUse=nil,0,nil
+        if C.db and C.db.autoOpen then blocked=false; schedule() end
+    end
+    function C.autoOpenCommand(mode)
+        if not C.db then return end
+        if mode=="on" then C.db.autoOpen=true elseif mode=="off" then C.db.autoOpen=false
+        else C.db.autoOpen=not C.db.autoOpen end
+        C.syncAutoOpen()
+        if DEFAULT_CHAT_FRAME then
+            DEFAULT_CHAT_FRAME:AddMessage("|cff7fd4f5ThorCompanion|r Auto-open containers: "..(C.db.autoOpen and "on" or "off"))
+        end
+    end
+    local f=CreateFrame("Frame")
+    for _,e in ipairs({"BAG_UPDATE_DELAYED","LOOT_READY","LOOT_OPENED","LOOT_CLOSED","CHAT_MSG_LOOT",
+        "CHAT_MSG_MONEY","PLAYER_REGEN_ENABLED","PLAYER_EQUIPMENT_CHANGED","GET_ITEM_INFO_RECEIVED",
+        "PLAYER_ENTERING_WORLD","PLAYER_LEVEL_UP","SPELLS_CHANGED","SKILL_LINES_CHANGED",
+        "UNIT_SPELLCAST_STOP","UPDATE_SHAPESHIFT_FORM",
+        "ADDON_ACTION_BLOCKED","ADDON_ACTION_FORBIDDEN"}) do
+        pcall(f.RegisterEvent,f,e)
+    end
+    for e in pairs(BUSY_OPEN) do pcall(f.RegisterEvent,f,e) end
+    for e in pairs(BUSY_CLOSE) do pcall(f.RegisterEvent,f,e) end
+    f:SetScript("OnEvent",function(_,event,arg1)
+        if (event=="ADDON_ACTION_BLOCKED" or event=="ADDON_ACTION_FORBIDDEN") and using then
+            blocked=true; using=false
+            if #pendingOpens>0 then table.remove(pendingOpens) end
+            if DEFAULT_CHAT_FRAME then
+                DEFAULT_CHAT_FRAME:AddMessage("|cff7fd4f5ThorCompanion|r Auto-open containers was blocked by the client.")
+            end
+            return
+        elseif event=="PLAYER_LEVEL_UP" or event=="SPELLS_CHANGED" or event=="SKILL_LINES_CHANGED" then
+            if C.clearInventoryUsableCache then C.clearInventoryUsableCache() end
+            return
+        elseif BUSY_OPEN[event] then busy[BUSY_OPEN[event]]=true; return
+        elseif BUSY_CLOSE[event] then busy[BUSY_CLOSE[event]]=nil
+        elseif event=="BAG_UPDATE_DELAYED" or event=="GET_ITEM_INFO_RECEIVED" then
+            if event=="BAG_UPDATE_DELAYED" then confirmPendingOpens() end
+            scanLootedGear()
+        elseif event=="PLAYER_EQUIPMENT_CHANGED" then
+            pumpUpgradePrompt()
+            return
+        elseif event=="LOOT_READY" or event=="LOOT_OPENED" then
+            if event=="LOOT_OPENED" then lootOpen=true end
+            local cur=activeOpen()
+            if cur and not cur.flushed and GetTime()-cur.at<2.5 then
+                cur.confirmed=true
+                collectLootSlots()
+            end
+            if event=="LOOT_OPENED" then return end
+        elseif event=="LOOT_CLOSED" then
+            lootOpen=false
+            local cur=activeOpen()
+            if cur and not cur.flushed and GetTime()-cur.at<2.5 then
+                if C_Timer and C_Timer.After then
+                    C_Timer.After(0.3,function() flushOpen(cur) end)
+                else
+                    flushOpen(cur)
+                end
+            end
+        elseif event=="CHAT_MSG_LOOT" then
+            local msg=C.text(arg1)
+            if msg=="" or not isSelfLootMsg(msg) then return end
+            local link,qty=extractLinkAndQty(msg)
+            if not link then return end
+            queueGearCheck(link)
+            local cur=activeOpen()
+            if cur and not cur.flushed and GetTime()-cur.at<2.5 then
+                cur.confirmed=true
+                addLoot(cur,link,qty,link:match("item:(%d+)") or link)
+                return
+            end
+            if alertsMode()=="all" and C.toast then
+                local icon,r,g,b=itemVisual(link)
+                C.toast("Looted "..link..(qty>1 and (" x"..qty) or ""),icon,r,g,b)
+            end
+            return
+        elseif event=="CHAT_MSG_MONEY" then
+            local msg=C.text(arg1)
+            local coin=msg~="" and matchSelfMoney(msg)
+            if not coin then return end
+            local cur=activeOpen()
+            if cur and not cur.flushed and GetTime()-cur.at<2.5 then
+                cur.confirmed=true
+                addLoot(cur,coin,1,"money:"..coin)
+                return
+            end
+            if alertsMode()=="all" and C.toast then
+                C.toast("Looted "..coin,"Interface/Icons/INV_Misc_Coin_01",.95,.82,.25)
+            end
+            return
+        elseif event=="PLAYER_ENTERING_WORLD" then clear(busy); lootOpen=false; clear(pendingOpens); clear(pendingGear); clear(upgradeQueue); activeUpgrade=nil
+        elseif event=="PLAYER_REGEN_ENABLED" then clear(skip); clear(rounds); scanLootedGear()
+        elseif event=="UPDATE_SHAPESHIFT_FORM" then clear(skip); clear(rounds)
+        elseif event=="UNIT_SPELLCAST_STOP" and arg1~="player" then return end
+        schedule()
+    end)
+end

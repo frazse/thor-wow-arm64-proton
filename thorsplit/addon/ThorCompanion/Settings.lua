@@ -3,7 +3,8 @@
 -- and which cast bar to use. (Binds keep their own tab for now.)
 local _,C=...
 local settings={}
-local LABELW,PILLW,ROWH=104,66,24
+local LABELW,ROWH=112,28
+local COLW,DROPW=278,156
 
 local function combat() return InCombatLockdown and InCombatLockdown() end
 local SIDE={{"none","None"},{"pet","Pet"},{"party","Party"},{"target","Target"},{"cooldowns","Cooldowns"},
@@ -27,20 +28,32 @@ local ROWS={
         get=function() return C.pad.smartRangedEnabled() and "auto" or "manual" end,
         set=function(v) C.pad.setSmartRangedEnabled(v=="auto") end,
         combatAllowed=true},
+    {label="Auto-open",choices={{"off","Off"},{"on","On"}},
+        get=function() return C.db.autoOpen and "on" or "off" end,
+        set=function(v) C.db.autoOpen=v=="on"; if C.syncAutoOpen then C.syncAutoOpen() end end,
+        combatAllowed=true},
+    {label="Loot alerts",choices={{"all","All"},{"open","Containers"},{"off","Off"}},
+        get=function() return C.db.lootAlerts or "all" end,
+        set=function(v) C.db.lootAlerts=v end,
+        combatAllowed=true},
+    {label="Equip upgrades",choices={{"ask","Ask"},{"off","Off"}},
+        get=function() return C.db.equipPrompt==false and "off" or "ask" end,
+        set=function(v) C.db.equipPrompt=v=="ask"; if C.syncEquipPrompt then C.syncEquipPrompt() end end,
+        combatAllowed=true},
+    {label="Touch keyboard",choices={{"auto","Auto"},{"on","On"},{"off","Off"}},
+        get=function() local k=C.db.keyboard if k==nil then return "auto" end return k and "on" or "off" end,
+        set=function(v) if v=="auto" then C.db.keyboard=nil else C.db.keyboard=v=="on" end end},
     {head="Cards on the pad panel"},
     {label="Left",choices=CARDS,get=function() return cardsDb().left or "none" end,set=function(v) cardsDb().left=v end},
     {label="Left in a group",choices=GROUPCARDS,get=function() return cardsDb().leftGroup or "same" end,set=function(v) cardsDb().leftGroup=v~="same" and v or nil end},
     {label="Right",choices=CARDS,get=function() return cardsDb().right or "none" end,set=function(v) cardsDb().right=v end},
     {label="Right in a group",choices=GROUPCARDS,get=function() return cardsDb().rightGroup or "same" end,set=function(v) cardsDb().rightGroup=v~="same" and v or nil end},
     {label="Middle",choices=MIDDLE,get=function() return cardsDb().center or "none" end,set=function(v) cardsDb().center=v end},
-    {label="Loot rolls",choices={{"right","Right"},{"left","Left"},{"off","Off"}},get=function() return cardsDb().rolls or "right" end,set=function(v) cardsDb().rolls=v end},
-    {label="Group requests",choices={{"right","Right"},{"left","Left"},{"off","Off"}},get=function() return cardsDb().group or "right" end,set=function(v) cardsDb().group=v end},
     {label="Chat",choices={{"right","Right"},{"left","Left"},{"middle","Middle"},{"off","Off"}},
         get=function() local c=cardsDb().chat return c and c.side or "right" end,
         set=function(v) local d=cardsDb(); d.chat=d.chat or {side="right",whisper=true,party=true,raid=true,guild=false}; d.chat.side=v end},
-    {label="Touch keyboard",choices={{"auto","Auto"},{"on","On"},{"off","Off"}},
-        get=function() local k=C.db.keyboard if k==nil then return "auto" end return k and "on" or "off" end,
-        set=function(v) if v=="auto" then C.db.keyboard=nil else C.db.keyboard=v=="on" end end},
+    {label="Loot rolls",choices={{"right","Right"},{"left","Left"},{"off","Off"}},get=function() return cardsDb().rolls or "right" end,set=function(v) cardsDb().rolls=v end},
+    {label="Group requests",choices={{"right","Right"},{"left","Left"},{"off","Off"}},get=function() return cardsDb().group or "right" end,set=function(v) cardsDb().group=v end},
     {label="Chat shows",toggles={{"whisper","Whispers"},{"party","Party"},{"raid","Raid"},{"guild","Guild"}},
         get=function(k) local c=cardsDb().chat if not c then return k~="guild" end return c[k] and true or false end,
         set=function(k) local d=cardsDb(); d.chat=d.chat or {side="right",whisper=true,party=true,raid=true,guild=false}; d.chat[k]=not d.chat[k] end},
@@ -63,12 +76,82 @@ local SCREENROWS={
         set=function(v) C.db.gameCastbar=v=="game" and "show" or nil; if C.syncGameCastbar then C.syncGameCastbar() end end},
 }
 
+function settings:closeDropdown()
+    self.openRow=nil
+    if self.dropCatch then self.dropCatch:Hide() end
+    if self.dropMenu then self.dropMenu:Hide() end
+end
+function settings:openDropdown(row,anchor,anchorX,anchorY)
+    if self.openRow==row then self:closeDropdown(); self:refresh(); return end
+    self.openRow=row
+    local catch=self.dropCatch
+    if not catch then
+        catch=CreateFrame("Button",nil,self.general)
+        catch:SetAllPoints(self.general)
+        catch:SetFrameStrata("HIGH")
+        catch:SetScript("OnClick",function() self:closeDropdown(); self:refresh() end)
+        self.dropCatch=catch
+    end
+    local menu=self.dropMenu
+    if not menu then
+        menu=CreateFrame("Frame",nil,self.general)
+        menu:SetFrameStrata("DIALOG")
+        C.chromeFill(menu,"panel")
+        for _,e in ipairs({{"TOPLEFT","TOPRIGHT",true},{"BOTTOMLEFT","BOTTOMRIGHT",true},
+            {"TOPLEFT","BOTTOMLEFT",false},{"TOPRIGHT","BOTTOMRIGHT",false}}) do
+            local t=menu:CreateTexture(nil,"BORDER")
+            t:SetPoint(e[1]); t:SetPoint(e[2])
+            if e[3] then t:SetHeight(1) else t:SetWidth(1) end
+            t:SetColorTexture(.35,.48,.60,.95)
+        end
+        menu.items={}
+        self.dropMenu=menu
+    end
+    local items=row.choices or {}
+    local cols=#items>6 and 2 or 1
+    local iw,ih,pad,gap=cols==2 and 118 or DROPW,22,4,3
+    local rowsN=math.ceil(#items/cols)
+    local mw,mh=cols*iw+(cols-1)*gap+pad*2,rowsN*ih+(rowsN-1)*gap+pad*2
+    menu:SetSize(mw,mh)
+    menu:ClearAllPoints()
+    local rightCol=(anchorX or 0)>200
+    local openUp=(anchorY or 0)+mh>370
+    local vMenu=openUp and "BOTTOM" or "TOP"
+    local vAnchor=openUp and "TOP" or "BOTTOM"
+    local hSide=rightCol and "RIGHT" or "LEFT"
+    menu:SetPoint(vMenu..hSide,anchor,vAnchor..hSide,0,openUp and 2 or -2)
+    local cur=row.get()
+    for i,c in ipairs(items) do
+        local it=menu.items[i]
+        if not it then
+            local b,bg,lab=C.button(menu,"",iw,ih)
+            lab:SetFont(STANDARD_TEXT_FONT,12,"")
+            it={b=b,bg=bg,lab=lab}
+            menu.items[i]=it
+        end
+        local col,rIdx=(i-1)%cols,math.floor((i-1)/cols)
+        it.b:SetSize(iw,ih)
+        it.b:ClearAllPoints()
+        it.b:SetPoint("TOPLEFT",menu,"TOPLEFT",pad+col*(iw+gap),-pad-rIdx*(ih+gap))
+        it.lab:SetText(c[2])
+        C.chrome(it.bg,c[1]==cur and "active" or "button")
+        it.b:SetScript("OnClick",function()
+            self:closeDropdown()
+            if combat() and not row.combatAllowed then self.msg="Leave combat to move cards."; C.refresh(); return end
+            row.set(c[1]); self.msg=nil; C.refresh()
+        end)
+        it.b:Show()
+    end
+    for i=#items+1,#menu.items do menu.items[i].b:Hide() end
+    catch:Show(); menu:Show()
+    self:refresh()
+end
 function settings:build(frame)
     -- General | Binds
     self.view="general"
     self.tabs={}
     for i,v in ipairs({{"general","General"},{"screen","Main screen"},{"binds","Binds"}}) do
-        local b,bg,lab=C.button(frame,v[2],100,26,function() self.view=v[1]; C.refresh() end)
+        local b,bg,lab=C.button(frame,v[2],100,26,function() self:closeDropdown(); self.view=v[1]; C.refresh() end)
         -- (up in the page's header, left of Hide)
         -- (left of Polestar's logo in the corner)
         b:SetPoint("BOTTOMRIGHT",frame,"TOPRIGHT",-(3-i)*104-50,14)
@@ -78,46 +161,65 @@ function settings:build(frame)
     -- (both views also use the strip below the page: no Prev / Next here)
     self.general=CreateFrame("Frame",nil,frame)
     self.general:SetPoint("TOPLEFT"); self.general:SetPoint("BOTTOMRIGHT",0,-36)
+    self.general:SetScript("OnHide",function() self:closeDropdown() end)
     self.bindsFrame=CreateFrame("Frame",nil,frame)
     self.bindsFrame:SetPoint("TOPLEFT",0,0); self.bindsFrame:SetPoint("BOTTOMRIGHT",0,-36)
     if C.bindsPanel then C.bindsPanel.frame=self.bindsFrame; C.bindsPanel:build(self.bindsFrame) end
     self.screen=CreateFrame("Frame",nil,frame)
     self.screen:SetPoint("TOPLEFT"); self.screen:SetPoint("BOTTOMRIGHT",0,-36)
     self.rows={}
-    self:rowsIn(self.general,ROWS)
-    self:rowsIn(self.screen,SCREENROWS)
+    self:rowsIn(self.general,ROWS,true)
+    self:rowsIn(self.screen,SCREENROWS,false)
     self.status=C.label(self.general,12,{.9,.75,.45})
-    self.status:SetPoint("TOPLEFT",246,-4)
-    self.status:SetWidth(324)
+    self.status:SetPoint("BOTTOMLEFT",4,4)
+    self.status:SetWidth(568)
 end
-function settings:rowsIn(frame,list)
-    local y=0
+function settings:rowsIn(frame,list,useDrops)
+    local y,col=0,0
     for _,r in ipairs(list) do
         if r.head then
+            if col==1 then y=y+ROWH; col=0 end
             local t=C.label(frame,14,{.85,.71,.35})
             t:SetPoint("TOPLEFT",2,-y-6)
             t:SetText(r.head)
-            y=y+22
+            y=y+24
+        elseif useDrops and r.choices then
+            local x=col==1 and 292 or 0
+            local t=C.label(frame,12,{.78,.83,.88})
+            t:SetPoint("TOPLEFT",x+4,-y-7); t:SetWidth(LABELW-6); t:SetJustifyH("LEFT")
+            if t.SetMaxLines then t:SetMaxLines(1) end
+            t:SetText(r.label)
+            local b,bg,lab=C.button(frame,"",DROPW,ROWH-6)
+            b:SetPoint("TOPLEFT",x+LABELW,-y-2)
+            lab:ClearAllPoints(); lab:SetPoint("LEFT",8,0); lab:SetPoint("RIGHT",-18,0); lab:SetJustifyH("LEFT")
+            lab:SetFont(STANDARD_TEXT_FONT,12,"")
+            local arrow=C.label(b,11,{.72,.80,.88}); arrow:SetPoint("RIGHT",-6,0); arrow:SetText("v")
+            local rowY=y
+            b:SetScript("OnClick",function() self:openDropdown(r,b,x+LABELW,rowY+ROWH) end)
+            r.drop={b=b,bg=bg,lab=lab}
+            self.rows[#self.rows+1]=r
+            if col==1 then y=y+ROWH; col=0 else col=1 end
         else
+            if col==1 then y=y+ROWH; col=0 end
             local t=C.label(frame,13,{.78,.83,.88})
             t:SetPoint("TOPLEFT",4,-y-8); t:SetWidth(LABELW-8); t:SetJustifyH("LEFT")
             t:SetText(r.label)
             local items=r.choices or r.toggles
-            local w=r.toggles and 108 or PILLW
+            local w=r.toggles and 108 or 66
             -- (as many pills as fit on a line; the rest on the next)
             local perLine=math.max(1,math.floor((576-LABELW)/w))
             r.pills={}
             for i,c in ipairs(items) do
-                local b,bg,lab=C.button(frame,c[2],w-4,ROWH-6,function()
+                local b,bg,lab=C.button(frame,c[2],w-4,20,function()
                     if combat() and r.choices and list==ROWS and not r.combatAllowed then self.msg="Leave combat to move cards." C.refresh() return end
                     r.set(c[1]); self.msg=nil; C.refresh()
                 end)
                 local line=math.floor((i-1)/perLine)
-                b:SetPoint("TOPLEFT",LABELW+((i-1)%perLine)*w,-y-2-line*(ROWH-2))
+                b:SetPoint("TOPLEFT",LABELW+((i-1)%perLine)*w,-y-2-line*22)
                 lab:SetFont(STANDARD_TEXT_FONT,11,"")
                 r.pills[i]={bg=bg,key=c[1]}
             end
-            y=y+(ROWH-2)*math.ceil(#items/perLine)+4
+            y=y+22*math.ceil(#items/perLine)+2
             self.rows[#self.rows+1]=r
         end
     end
@@ -133,10 +235,18 @@ function settings:refresh()
         return
     end
     for _,r in ipairs(self.rows) do
-        for _,p in ipairs(r.pills) do
-            local on
-            if r.toggles then on=r.get(p.key) else on=r.get()==p.key end
-            if on then C.chrome(p.bg,"active") else C.chrome(p.bg,"button") end
+        if r.drop then
+            local cur=r.get()
+            local label=tostring(cur or "")
+            for _,c in ipairs(r.choices) do if c[1]==cur then label=c[2]; break end end
+            r.drop.lab:SetText(label)
+            C.chrome(r.drop.bg,self.openRow==r and "active" or "button")
+        else
+            for _,p in ipairs(r.pills) do
+                local on
+                if r.toggles then on=r.get(p.key) else on=r.get()==p.key end
+                if on then C.chrome(p.bg,"active") else C.chrome(p.bg,"button") end
+            end
         end
     end
     self.status:SetText(self.msg or "")

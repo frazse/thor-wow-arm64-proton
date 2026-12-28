@@ -463,7 +463,7 @@ if kind=="smart-x" then
     end
     local macro
     if interact then
-        macro=self:GetAttribute("native") or self:GetAttribute("native:bare")
+        macro=self:GetAttribute("native:bare") or self:GetAttribute("native")
     elseif SecureCmdOptionParse(owner:GetAttribute("smart-x-target-condition"))=="1" then
         local shoot=self:GetAttribute("smart-x-shoot")
         if not shoot or (not fighting and owner:GetAttribute("smart-x-out-of-range")) then
@@ -474,12 +474,20 @@ if kind=="smart-x" then
             macro=shoot
         end
     elseif SecureCmdOptionParse(owner:GetAttribute("smart-x-melee-condition"))=="1" then
-        macro="/startattack [@softenemy,exists,harm,nodead]"
+        local softShoot=self:GetAttribute("smart-x-soft-shoot")
+        if not softShoot or (not fighting and owner:GetAttribute("smart-x-soft-out-of-range")) then
+            macro="/startattack [@softenemy,exists,harm,nodead]"
+        elseif fighting then
+            macro=self:GetAttribute("smart-x-soft-combat")
+        else
+            macro=softShoot
+        end
     end
-    if not macro then return false end
-    self:SetAttribute("type","macro")
-    self:SetAttribute("macrotext",macro)
-    return
+    if macro then
+        self:SetAttribute("type","macro")
+        self:SetAttribute("macrotext",macro)
+        return
+    end
 end
 if kind=="clear" then return false end
 if kind=="spell" or kind=="item" or kind=="macro" then
@@ -558,6 +566,21 @@ local function ensureHeader()
 end
 P.header=function() return header end
 
+local function targetInMelee(unit)
+    unit=unit or "target"
+    local ok,r=pcall(function()
+        if C_Spell and C_Spell.IsSpellInRange then
+            local v=C_Spell.IsSpellInRange(6603,unit)
+            if C.readable(v) and v~=nil then return v==true or v==1 end
+        end
+        if CheckInteractDistance then
+            local v=CheckInteractDistance(unit,3)
+            if C.readable(v) and v~=nil then return v==true or v==1 end
+        end
+    end)
+    return ok and r==true
+end
+
 function P.smartXAction()
     local b=buttons.ThorPad_X
     if not (P.applied and b and b:GetAttribute("smart-x-enabled") and header:GetAttribute("pad-ui")~="1"
@@ -569,12 +592,14 @@ function P.smartXAction()
         interact=header:GetAttribute("smart-x-interact")
     end
     if interact then return "interact" end
-    if SecureCmdOptionParse(header:GetAttribute("smart-x-target-condition"))=="1" then
+    local targetMatch=SecureCmdOptionParse(header:GetAttribute("smart-x-target-condition"))=="1"
+    local softMatch=not targetMatch and SecureCmdOptionParse(header:GetAttribute("smart-x-melee-condition"))=="1"
+    if targetMatch or softMatch then
+        local unit=targetMatch and "target" or "softenemy"
         local id=P.applied.rangedSpell
-        if id and not P.rangedOutOfRange(id) then return "shoot" end
-        return "melee"
+        if id and (id==5019 or not (P.rangedOutOfRange(id,unit) and targetInMelee(unit))) then return "shoot",unit end
+        return "melee",unit
     end
-    if SecureCmdOptionParse(header:GetAttribute("smart-x-melee-condition"))=="1" then return "melee" end
     return "idle"
 end
 
@@ -777,11 +802,11 @@ local function equippedRangedAttack()
     if spellKnown(attack) then return attack end
 end
 
-function P.rangedOutOfRange(id)
+function P.rangedOutOfRange(id,unit)
     if not id or id==5019 then return false end
     local check=C_Spell and C_Spell.IsSpellInRange
     if not check then return false end
-    local ok,inRange=pcall(check,id,"target")
+    local ok,inRange=pcall(check,id,unit or "target")
     return ok and C.readable(inRange) and (inRange==false or inRange==0)
 end
 
@@ -799,8 +824,10 @@ local function updateSmartX(h,rangedSpell)
         or canInteract(UnitIsInteractable,"target")) or nil
     picked=picked or nil
     if h:GetAttribute("smart-x-interact")~=picked then h:SetAttribute("smart-x-interact",picked) end
-    local outOfRange=P.rangedOutOfRange(rangedSpell) or nil
+    local outOfRange=(P.rangedOutOfRange(rangedSpell,"target") and targetInMelee("target")) or nil
     if h:GetAttribute("smart-x-out-of-range")~=outOfRange then h:SetAttribute("smart-x-out-of-range",outOfRange) end
+    local softOutOfRange=(P.rangedOutOfRange(rangedSpell,"softenemy") and targetInMelee("softenemy")) or nil
+    if h:GetAttribute("smart-x-soft-out-of-range")~=softOutOfRange then h:SetAttribute("smart-x-soft-out-of-range",softOutOfRange) end
 end
 
 function P.apply()
@@ -900,11 +927,13 @@ function P.apply()
             b:SetAttribute("native",nat)
             b:SetAttribute("smart-x-enabled",smartKey or nil)
             b:SetAttribute("smart-x-shoot",smartKey and rangedMacro or nil)
+            b:SetAttribute("smart-x-soft-shoot",smartKey and rangedMacro and rangedMacro:gsub("@target","@softenemy,exists") or nil)
             -- Range cannot be used to select secure actions during combat.
             -- Start melee and let the client accept the ranged cast when in range.
             local combatMacro=rangedMacro and (rangedSpell==5019 and rangedMacro
                 or "/startattack [@target,harm,nodead]\n"..rangedMacro)
             b:SetAttribute("smart-x-combat",smartKey and combatMacro or nil)
+            b:SetAttribute("smart-x-soft-combat",smartKey and combatMacro and combatMacro:gsub("@target","@softenemy,exists") or nil)
             -- (the press split in two, for the jump key's hold)
             local nb=natFrame and P.natives[key] and nat:match("^/click (%S+ %S+) 1")
             b:SetAttribute("nativedn",nb and ("/click "..nb.." 1") or nil)

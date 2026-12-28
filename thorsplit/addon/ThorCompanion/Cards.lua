@@ -201,13 +201,14 @@ local TRACKING={}
 for _,id in ipairs({2383,2580,2481,1494,5225,19878,19879,19880,19882,19883,19884,19885,5500,5502,43308,
     -- forms (on yourself they're the form you're in, shown on the pads)
     768,5487,9634,783,1066,24858,33891,2645}) do TRACKING[id]=true end
--- your buffs on a friendly target, with their time (numbers shown)
-local function targetBuffs(o,w)
+-- Your buffs on a friendly target or your debuffs on an enemy target in
+-- combat, with their time (numbers shown), drawn by the game's aura
+-- container so it keeps working when combat hides aura APIs.
+local function targetAuraContainer(o,w,groupKey,filter,candidateFilters)
     local c=auraContainer(o.frame)
     if not c then return end
     local n=#o.auras
-    local ok=pcall(c.AddAuraGroup,c,"tcTargetBuffs","HELPFUL|PLAYER",{maxFrameCount=n,sortMethod=sortMethod("Expiration"),
-        candidateFilters={excludeSpellIDs=TRACKING},
+    local opts={maxFrameCount=n,sortMethod=sortMethod("Expiration"),
         layout={elementSpacing=4,groupSpacing=4,elementWidth=28,elementHeight=28,layoutIndex=1},
         initializeFrame=function(slot)
             -- (the layout's element size doesn't reach the slot: 0 wide)
@@ -222,15 +223,16 @@ local function targetBuffs(o,w)
                 pcall(cd.SetHideCountdownNumbers,cd,false)
                 pcall(slot.SetDurationCooldown,slot,cd)
             end
-        end})
+        end}
+    if candidateFilters then opts.candidateFilters=candidateFilters end
+    local ok=pcall(c.AddAuraGroup,c,groupKey,filter,opts)
     if not ok then pcall(c.Hide,c) return end
     c:ClearAllPoints(); c:SetPoint("TOPLEFT",o.frame,"TOPLEFT",6,-68)
     pcall(c.SetSize,c,w-12,28)
     pcall(c.SetFrameLevel,c,o.frame:GetFrameLevel()+5)
     pcall(c.SetUnit,c,"target")
     c:SetAlpha(0); c:Show()
-    o.buffs=c
-    C.targetBuffContainer=c
+    return c
 end
 -- (the same unit token again may be taken as no change: off, then target)
 local function retarget(c)
@@ -300,10 +302,23 @@ local function lasts(id)
     return d or nil
 end
 local targetCasts,targetEffects={},{}
-local lastTarget
 local function targetIdentity()
     local guid=UnitGUID("target")
-    if C.readable(guid) then return guid end
+    if C.readable(guid) and guid then return guid end
+    return "current"
+end
+local function targetAttackable()
+    local ok,attack=pcall(UnitCanAttack,"player","target")
+    return ok and C.readable(attack) and attack==true
+end
+local function isHarmfulSpell(id)
+    if not id or (C.padToggle and C.padToggle[id]) then return false end
+    local harmFn=(C_Spell and C_Spell.IsSpellHarmful) or IsHarmfulSpell
+    if harmFn then
+        local ok,harm=pcall(harmFn,id)
+        if ok and C.readable(harm) and harm==false then return false end
+    end
+    return true
 end
 do
     local f=CreateFrame("Frame")
@@ -312,16 +327,16 @@ do
     f:RegisterEvent("PLAYER_TARGET_CHANGED")
     f:SetScript("OnEvent",function(_,event,_,a,b)
         if event=="PLAYER_TARGET_CHANGED" then
-            targetCasts={}
-            lastTarget=nil
+            targetEffects.current=nil
             return
         end
         if event=="UNIT_SPELLCAST_SENT" then
-            if not (C.readable(a) and type(a)=="string" and C.readable(b) and type(b)=="string") then return end
-            local ok,attack=pcall(UnitCanAttack,"player","target")
-            if not (ok and C.readable(attack) and attack) then return end
-            local name=C.text(UnitName("target"))
-            if name=="" or a~=name then return end
+            -- In combat targetName or UnitName("target") may be secret; only
+            -- drop the cast if both are readable and name a different unit.
+            if not (C.readable(b) and type(b)=="string") then return end
+            if not targetAttackable() then return end
+            local tName=C.text(UnitName("target"))
+            if C.readable(a) and type(a)=="string" and a~="" and tName~="" and a~=tName then return end
             local now=GetTime()
             for cast,pending in pairs(targetCasts) do
                 if now-pending.at>60 then targetCasts[cast]=nil end
@@ -329,25 +344,24 @@ do
             targetCasts[b]={guid=targetIdentity(),at=now}
             return
         end
-        if not (C.readable(a) and type(a)=="string") then return end
-        local pending=targetCasts[a]
-        targetCasts[a]=nil
+        local pending=C.readable(a) and type(a)=="string" and targetCasts[a] or nil
+        if C.readable(a) and type(a)=="string" then targetCasts[a]=nil end
+        if not pending and not targetAttackable() then return end
         local id=C.number(b)
-        local duration=pending and id and lasts(id)
+        local duration=id and isHarmfulSpell(id) and lasts(id)
         if not duration then return end
-        local guid=pending.guid or targetIdentity()
-        local effects=guid and targetEffects[guid] or lastTarget or {}
+        local guid=(pending and pending.guid) or targetIdentity()
+        local effects=targetEffects[guid] or {}
         local texture=C_Spell and C_Spell.GetSpellTexture or GetSpellTexture
         local icon=texture and texture(id)
         if not icon then return end
         effects[id]={estimated=true,icon=icon,start=GetTime(),duration=duration}
-        if guid then targetEffects[guid]=effects end
-        lastTarget=effects
+        targetEffects[guid]=effects
     end)
 end
 local function estimatedDebuffs(max)
     local guid=targetIdentity()
-    local effects=guid and targetEffects[guid] or lastTarget
+    local effects=targetEffects[guid]
     local now,out=GetTime(),{}
     for key,auras in pairs(targetEffects) do
         for id,a in pairs(auras) do
@@ -499,11 +513,14 @@ register("target",{title="Target",
         o.tot=text(f,11,{.8,.84,.88}); o.tot:SetPoint("TOPLEFT",6,-130); o.tot:SetWidth(w-12)
         if o.tot.SetWordWrap then o.tot:SetWordWrap(false) end
         o.totHp=statusBar(f,.75,.27,.22); o.totHp:SetPoint("TOPLEFT",6,-143); o.totHp:SetSize(w-12,3)
-        targetBuffs(o,w)
-        -- (a new target: the container told again, in case it keeps the old one)
+        o.buffs=targetAuraContainer(o,w,"tcTargetBuffs","HELPFUL|PLAYER",{excludeSpellIDs=TRACKING})
+        o.debuffs=targetAuraContainer(o,w,"tcTargetDebuffs","HARMFUL|PLAYER")
+        C.targetBuffContainer=o.buffs
+        C.targetDebuffContainer=o.debuffs
+        -- (a new target: the containers told again, in case they keep the old one)
         local ev=CreateFrame("Frame",nil,f)
         ev:RegisterEvent("PLAYER_TARGET_CHANGED")
-        ev:SetScript("OnEvent",function() retarget(o.buffs) end)
+        ev:SetScript("OnEvent",function() retarget(o.buffs); retarget(o.debuffs) end)
         return o
     end,
     update=function(o)
@@ -520,7 +537,13 @@ register("target",{title="Target",
             -- (a friend newly shown: the container told once more)
             if friend and not o.wasFriend then retarget(o.buffs) end
         end
+        local combatDebuffs=not friend and o.debuffs and (InCombatLockdown and InCombatLockdown()) and true or false
+        if o.debuffs then
+            o.debuffs:SetAlpha(combatDebuffs and 1 or 0)
+            if combatDebuffs and not o.wasCombatDebuffs then retarget(o.debuffs) end
+        end
         o.wasFriend=friend
+        o.wasCombatDebuffs=combatDebuffs
         -- its cast (or channel)
         local name,_,_,start,finish=UnitCastingInfo("target")
         if not name then name,_,_,start,finish=UnitChannelInfo("target") end
@@ -529,8 +552,9 @@ register("target",{title="Target",
             o.castText:SetText(C.text(name)); o.cast:Show()
             pcall(clockStep,o.cast); C.animate(o.cast,clockStep)
         else o.cast:Hide(); o.castText:SetText("") end
-        -- your debuffs on it (a friend: your buffs, above, instead)
-        local list=(friend and o.buffs) and {} or C.targetDebuffs(#o.auras)
+        -- your debuffs on it (a friend: your buffs above; in combat: the
+        -- game's debuff container when available)
+        local list=((friend and o.buffs) or combatDebuffs) and {} or C.targetDebuffs(#o.auras)
         local shown=#list
         for i,a in ipairs(list) do
             local f=o.auras[i]
@@ -611,21 +635,33 @@ local CLASSCOL=RAID_CLASS_COLORS or {}
 --     HARMFUL|RAID filter); in combat what the game's own party / raid
 --     frames mark (their dispel icons and overlay, drawn by its own code).
 local DISPELCOL={Magic={.2,.6,1},Curse={.64,.2,.93},Disease={.6,.4,0},Poison={0,.6,.1}}
-local function isHot(id)
+local hotCastByName,hotScanned={},false
+local isHot,myHots
+isHot=function(id)
     if not id then return false end
     local d=lasts(id)
     if not d then return false end
     local ok,yes=pcall(function()
         local t=(C_Spell and C_Spell.GetSpellDescription and C_Spell.GetSpellDescription(id)) or (GetSpellDescription and GetSpellDescription(id))
-        return C.readable(t) and type(t)=="string" and t:lower():find("heal",1,true) and t:lower():find("over",1,true) and true or false
+        if not (C.readable(t) and type(t)=="string") then return false end
+        local low=t:lower()
+        return low:find("heal",1,true) and (low:find("over",1,true) or low:find("every",1,true)) and true or false
     end)
     return ok and yes
 end
 -- your buffs per member (GUID -> spell ID -> {start,dur,icon}): read out
 -- of combat, carried into it and added to by your casts there
-local yours,sentTo={},{}
+local yours,sentTo,playerGUID={},{}
+local function unitKey(u)
+    local ok,g=pcall(UnitGUID,u)
+    if ok and C.readable(g) and g then
+        if u=="player" then playerGUID=g end
+        return g
+    end
+    if u=="player" then return playerGUID or "player" end
+end
 local function unitByName(name)
-    if not name then return end
+    if not name or name=="" then return end
     local short=name:match("^([^%-]+)") or name
     local units={"player","party1","party2","party3","party4"}
     if IsInRaid and IsInRaid() then for i=1,40 do units[#units+1]="raid"..i end end
@@ -633,6 +669,14 @@ local function unitByName(name)
         local ok,n=pcall(UnitName,u)
         if ok and C.readable(n) and (n==name or n==short) then return u end
     end
+end
+local function assistTargetNamed(name)
+    local okA,friend=pcall(UnitCanAssist,"player","target")
+    if not (okA and C.readable(friend) and friend==true) then return false end
+    local tn=C.text(UnitName("target"))
+    if tn=="" then return true end
+    local short=name:match("^([^%-]+)") or name
+    return tn==name or tn==short
 end
 do
     local f=CreateFrame("Frame")
@@ -648,20 +692,32 @@ do
         local guid,sid=a2,C.number(a3)
         local name=C.readable(guid) and guid and sentTo[guid]
         if C.readable(guid) and guid then sentTo[guid]=nil end
-        if not (sid and lasts(sid)) then return end
-        local u=unitByName(name) or (not name and "player") or nil
+        local sName=sid and C.text((C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(sid)) or (GetSpellInfo and GetSpellInfo(sid))) or ""
+        local effId=(sid and lasts(sid)) and sid or (sName~="" and hotCastByName[sName]) or nil
+        if not (effId and lasts(effId)) then return end
+        local hot=isHot(effId) or (sName~="" and hotCastByName[sName]~=nil)
+        if hot and sName~="" then hotCastByName[sName]=effId end
+        local u=unitByName(name) or ((not name or name=="") and "player")
+            or (hot and not assistTargetNamed(name) and "player") or nil
         if not u then return end
-        local okA,friend=pcall(UnitCanAssist,"player",u)
-        local ok,g=pcall(UnitGUID,u)
-        if not (okA and friend==true and ok and C.readable(g) and g) then return end
+        if u~="player" then
+            local okA,friend=pcall(UnitCanAssist,"player",u)
+            if not (okA and friend==true) then return end
+        end
+        local g=unitKey(u)
+        if not g then return end
         yours[g]=yours[g] or {}
-        yours[g][sid]={start=GetTime(),dur=lasts(sid),icon=(C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(sid)) or nil}
+        if sName~="" then
+            for existingId,row in pairs(yours[g]) do
+                if row.name==sName and existingId~=effId then yours[g][existingId]=nil end
+            end
+        end
+        yours[g][effId]={name=sName,hot=hot,start=GetTime(),dur=lasts(effId),icon=(C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(effId)) or nil}
     end)
 end
 local function unitBuffs(u,max,onlyHots)
     local out={}
-    local okG,g=pcall(UnitGUID,u)
-    if not (okG and C.readable(g)) then g=nil end
+    local g=unitKey(u)
     if not (InCombatLockdown and InCombatLockdown()) then
         local now={}
         for i=1,40 do
@@ -669,9 +725,10 @@ local function unitBuffs(u,max,onlyHots)
             if not a then break end
             local ok,row,id=pcall(function()
                 if (a.duration or 0)<=0 then return end
-                local own,hot=mine(a),isHot(a.spellId)
+                local nm=C.text(a.name)
+                local own,hot=mine(a),isHot(a.spellId) or (nm~="" and (hotCastByName[nm]~=nil or isHot(nm)))
                 if own or hot then
-                    return {icon=a.icon,start=a.expirationTime-a.duration,dur=a.duration,own=own,hot=hot},a.spellId
+                    return {id=a.spellId,name=nm~="" and nm or nil,icon=a.icon,start=a.expirationTime-a.duration,dur=a.duration,own=own,hot=hot},a.spellId
                 end
             end)
             if ok and row then
@@ -685,7 +742,7 @@ local function unitBuffs(u,max,onlyHots)
         local t0=GetTime()
         for id,t in pairs(list or {}) do
             if t0>=t.start+t.dur then list[id]=nil
-            elseif not onlyHots or t.hot or isHot(id) then out[#out+1]={icon=t.icon,start=t.start,dur=t.dur,own=true} end
+            elseif not onlyHots or t.hot or isHot(id) then out[#out+1]={id=id,name=t.name,icon=t.icon,start=t.start,dur=t.dur,own=true} end
         end
     end
     -- yours first, then the soonest to end
@@ -696,21 +753,84 @@ local function unitBuffs(u,max,onlyHots)
     while #out>max do table.remove(out) end
     return out
 end
--- Absorbs are quantitative. HoTs get a separate activity indicator
--- because the client does not supply their remaining tick amounts.
+-- Absorbs and direct incoming heals come from WoW; HoT totals are
+-- estimated from each spell's description because the client omits HoTs
+-- from UnitGetIncomingHeals.
+local hotTotals={}
+local function hotTotal(id,durHint)
+    if not id then return nil end
+    if hotTotals[id]~=nil then return hotTotals[id] or nil end
+    local text
+    pcall(function()
+        local t=(C_Spell and C_Spell.GetSpellDescription and C_Spell.GetSpellDescription(id)) or (GetSpellDescription and GetSpellDescription(id))
+        if C.readable(t) and type(t)=="string" and t~="" then text=t end
+    end)
+    if not text then return nil end
+    local s=text:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|cn[^:]+:",""):gsub("|r",""):gsub("|n"," ")
+    s=s:gsub("(%d)\194\160(%d%d%d)%f[%D]","%1%2"):gsub("(%d)\226\128\175(%d%d%d)%f[%D]","%1%2")
+    s=s:gsub("(%d)[,%. ](%d%d%d)%f[%D]","%1%2"):gsub(",",""):lower()
+    local amount=false
+    local tick,iv,dur=s:match("(%d+%.?%d*)[^%d]+every%s+(%d+%.?%d*)%s+sec[^%d]+for%s+(%d+%.?%d*)%s+sec")
+    if not tick then
+        tick,iv,dur=s:match("(%d+%.?%d*)[^%d]+every%s+(%d+%.?%d*)%s+sec[^%d]+over%s+(%d+%.?%d*)%s+sec")
+    end
+    if tick and tonumber(iv) and tonumber(iv)>0 then
+        amount=tonumber(tick)*(tonumber(dur)/tonumber(iv))
+    else
+        local over=s:match("another%s+(%d+%.?%d*)[^%d]+over%s+%d")
+            or s:match("over%s+%d+%.?%d*%s+sec[^%d]+for%s+(%d+%.?%d*)")
+            or s:match("(%d+%.?%d*)%s*%b()%s+over%s+%d")
+            or s:match("(%d+%.?%d*)%s+damage%s+over%s+%d")
+            or s:match("(%d+%.?%d*)%s+health%s+over%s+%d")
+            or s:match("for%s+(%d+%.?%d*)%s+over%s+%d")
+            or s:match("(%d+%.?%d*)%s+over%s+%d")
+        if over then
+            amount=tonumber(over)
+        else
+            local durVal=durHint or lasts(id)
+            local picked
+            for digits,tail in s:gmatch("(%d+%.?%d*)([^%d]?[^%d]?)") do
+                local v=tonumber(digits)
+                if v and v>0 and v~=durVal and v~=3 and not tail:find("%%",1,true) then picked=v end
+            end
+            if picked then amount=picked end
+        end
+    end
+    hotTotals[id]=amount
+    return amount or nil
+end
+local function estimatedHotHeal(unit)
+    if not hotScanned and myHots then hotScanned=true; myHots() end
+    local list=unitBuffs(unit,8,true)
+    local now,sum=GetTime(),0
+    for _,h in ipairs(list) do
+        local total=h.dur and h.dur>0 and (hotTotal(h.id,h.dur)
+            or (h.name and hotTotal(hotCastByName[h.name] or h.name,h.dur)))
+        if total and total>0 then
+            local left=math.max(0,math.min(h.dur,(h.start+h.dur)-now))
+            sum=sum+total*(left/h.dur)
+        end
+    end
+    return sum
+end
 local function unitValue(fn,...)
     if not fn then return end
     local ok,value,token=pcall(fn,...)
     if ok then return value,token end
 end
-local function paintAmount(bar,value,max)
+local function paintAmount(bar,value,max,keepShown)
     local plainValue,plainMax=C.readable(value),C.readable(max)
     local shown=(not plainValue or (C.number(value) or 0)>0)
         and (not plainMax or (C.number(max) or 0)>0)
     if shown then
         shown=pcall(bar.SetMinMaxValues,bar,0,max) and pcall(bar.SetValue,bar,value)
     end
-    bar:SetShown(shown)
+    if keepShown then
+        bar:Show()
+        if not shown then pcall(bar.SetMinMaxValues,bar,0,1); pcall(bar.SetValue,bar,0) end
+    else
+        bar:SetShown(shown)
+    end
 end
 local function strip(parent,height,level,r,g,b)
     local bar=CreateFrame("StatusBar",nil,parent)
@@ -722,42 +842,95 @@ local function strip(parent,height,level,r,g,b)
     return bar
 end
 
-function C.healthExtras(hp,player)
+function C.healthExtras(hp,player,healBar)
     local shield=strip(hp,hp:GetHeight(),2,.75,.80,1)
     shield:SetStatusBarColor(.75,.80,1,.65)
     shield:SetAllPoints(hp)
-    local hot=hp:CreateTexture(nil,"OVERLAY")
-    hot:SetPoint("BOTTOMLEFT",hp,"BOTTOMLEFT",0,player and 0 or 5)
-    hot:SetPoint("BOTTOMRIGHT",hp,"BOTTOMRIGHT",0,player and 0 or 5)
-    hot:SetHeight(2)
-    hot:SetColorTexture(.38,.93,.5,.9)
-    hot:Hide()
-    local heal
-    if player then
+    local fill=hp:GetStatusBarTexture()
+    local parent=healBar and healBar:GetParent()
+    local ownHeal=false
+    if player and not healBar then
         local clip=CreateFrame("Frame",nil,hp)
         clip:SetAllPoints(hp)
         clip:SetClipsChildren(true)
-        heal=strip(clip,hp:GetHeight(),1,.45,1,.55)
-        heal:SetStatusBarColor(.45,1,.55,.45)
-        local fill=hp:GetStatusBarTexture()
-        heal:SetPoint("TOPLEFT",fill,"TOPRIGHT")
-        heal:SetPoint("BOTTOMLEFT",fill,"BOTTOMRIGHT")
-        heal:SetWidth(hp:GetWidth())
+        parent=clip
+        healBar=strip(clip,hp:GetHeight(),1,.45,1,.55)
+        healBar:SetStatusBarColor(.45,1,.55,.45)
+        if fill then
+            healBar:SetPoint("TOPLEFT",fill,"TOPRIGHT")
+            healBar:SetPoint("BOTTOMLEFT",fill,"BOTTOMRIGHT")
+        end
+        healBar:SetWidth(hp:GetWidth())
+        healBar:Show()
+        ownHeal=true
     end
-    return {shield=shield,hot=hot,heal=heal}
+    local hotHeal
+    if parent then
+        hotHeal=strip(parent,hp:GetHeight(),1,.38,.95,.52)
+        hotHeal:SetStatusBarColor(.38,.95,.52,.55)
+        if fill then
+            hotHeal:SetPoint("TOPLEFT",fill,"TOPRIGHT")
+            hotHeal:SetPoint("BOTTOMLEFT",fill,"BOTTOMRIGHT")
+        end
+        hotHeal:SetWidth(hp:GetWidth())
+    end
+    return {hp=hp,fill=fill,hotAnchor=fill,shield=shield,heal=healBar,ownHeal=ownHeal,hotHeal=hotHeal}
 end
 
 function C.paintHealthExtras(extra,unit,max)
+    if C.readable(max) and (C.number(max) or 0)>0 then extra.plainMax=max end
     paintAmount(extra.shield,unitValue(UnitGetTotalAbsorbs,unit),max)
-    if extra.heal then
-        extra.heal:SetWidth(extra.heal:GetParent():GetWidth())
+    if extra.ownHeal and extra.heal then
+        extra.heal:SetWidth(extra.hp:GetWidth())
         paintAmount(extra.heal,unitValue(UnitGetIncomingHeals,unit),max)
     end
-    local now=GetTime()
-    if extra.unit~=unit or not extra.nextHot or now>=extra.nextHot then
-        extra.unit,extra.nextHot=unit,now+.3
-        extra.hot:SetShown(#unitBuffs(unit,1,true)>0)
+    if extra.hotHeal then
+        local now=GetTime()
+        if extra.unit~=unit or not extra.nextHot or now>=extra.nextHot then
+            extra.unit,extra.nextHot=unit,now+.1
+            extra.hotAmount=estimatedHotHeal(unit)
+        end
+        local anchor=extra.fill
+        if extra.heal and extra.heal:IsShown() then
+            local htex=extra.heal:GetStatusBarTexture()
+            local okW,hw=pcall(function() return htex and htex:GetWidth() end)
+            if okW and C.readable(hw) and hw>0.5 then anchor=htex end
+        end
+        if anchor and anchor~=extra.hotAnchor then
+            extra.hotAnchor=anchor
+            extra.hotHeal:ClearAllPoints()
+            extra.hotHeal:SetPoint("TOPLEFT",anchor,"TOPRIGHT")
+            extra.hotHeal:SetPoint("BOTTOMLEFT",anchor,"BOTTOMRIGHT")
+        end
+        extra.hotHeal:SetWidth(extra.hp:GetWidth())
+        local hotMax=(C.readable(max) and (C.number(max) or 0)>0) and max or extra.plainMax or max
+        paintAmount(extra.hotHeal,extra.hotAmount or 0,hotMax)
     end
+end
+function C.hotsLog()
+    ThorCompanionAccountDB=ThorCompanionAccountDB or {}
+    local log={}; ThorCompanionAccountDB.log=log
+    local function say(t)
+        log[#log+1]=t
+        if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff7fd4f5ThorCompanion|r "..t) end
+    end
+    local h,m=unitValue(UnitHealth,"player"),unitValue(UnitHealthMax,"player")
+    local inc=unitValue(UnitGetIncomingHeals,"player")
+    local key=unitKey("player")
+    local tracked=0
+    for _ in pairs((key and yours[key]) or {}) do tracked=tracked+1 end
+    say(("hots hp=%s/%s maxRead=%s inc=%s combat=%s tracked=%d"):format(
+        tostring(C.number(h)),tostring(C.number(m)),tostring(C.readable(m)),
+        tostring(C.number(inc)),tostring(InCombatLockdown()),tracked))
+    local list=unitBuffs("player",8,true)
+    say("unitBuffs(player,8,true)="..#list)
+    for i,b in ipairs(list) do
+        local tot=hotTotal(b.id,b.dur) or (b.name and hotTotal(hotCastByName[b.name] or b.name,b.dur))
+        local desc
+        pcall(function() desc=C_Spell and C_Spell.GetSpellDescription and C_Spell.GetSpellDescription(b.id) end)
+        say(("  #%d id=%s name=%s dur=%s total=%s desc=%s"):format(i,tostring(b.id),tostring(b.name),tostring(b.dur),tostring(tot),tostring(C.text(desc))))
+    end
+    say("estimatedHotHeal="..tostring(estimatedHotHeal("player")))
 end
 
 local POWER={MANA={.2,.53,1},RAGE={.9,.26,.23},ENERGY={.95,.74,.24},FOCUS={.86,.52,.21},RUNIC_POWER={.24,.72,.90}}
@@ -827,7 +1000,7 @@ end
 -- Your heals over time, from your spellbook: name -> every spell ID with
 -- that name (its ranks), in spellbook order. Each gets an orb colour.
 local ORBCOL={{.3,1,.4},{.25,.85,1},{1,.85,.3},{1,.5,1},{1,.6,.25}}
-local function myHots()
+myHots=function()
     local byName,order={},{}
     local SB=C_SpellBook
     if not (SB and SB.GetNumSpellBookSkillLines and SB.GetSpellBookItemInfo) then return order end
@@ -841,6 +1014,7 @@ local function myHots()
                 local id=ok and type(info)=="table" and not info.isPassive and C.number(info.spellID)
                 if id and isHot(id) then
                     local nm=C.text((C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)) or "",tostring(id))
+                    hotCastByName[nm]=id
                     if not byName[nm] then byName[nm]={name=nm,ids={}}; order[#order+1]=byName[nm] end
                     local list=byName[nm].ids
                     list[#list+1]=id
@@ -1019,7 +1193,7 @@ local function unitButton(parent,name,unit,w,h,small)
     b.heal:SetWidth(w-2)
     b.heal:SetMinMaxValues(0,1); b.heal:SetValue(0)
     if not small then
-        b.healthExtras=C.healthExtras(b.hp,false)
+        b.healthExtras=C.healthExtras(b.hp,false,b.heal)
         b.resource=strip(b.hp,3,2,.2,.53,1)
         b.resource:SetPoint("BOTTOMLEFT"); b.resource:SetPoint("BOTTOMRIGHT")
         b.formMana=strip(b.hp,2,2,.2,.53,1)
@@ -1074,14 +1248,14 @@ local function paintUnit(b,short)
     if c then b.hp:SetStatusBarColor(c.r*.75,c.g*.75,c.b*.75,.9) end
     local maxHealth=UnitHealthMax(u)
     unitBar(b.hp,UnitHealth(u),maxHealth)
-    if b.healthExtras then
-        C.paintHealthExtras(b.healthExtras,u,maxHealth)
-        paintPower(b,u,class)
-    end
     -- (straight from the game to the bar: secret in combat)
     local inc=unitValue(UnitGetIncomingHeals,u)
     b.heal:SetWidth(b.hp:GetWidth())
     paintAmount(b.heal,inc,maxHealth)
+    if b.healthExtras then
+        C.paintHealthExtras(b.healthExtras,u,maxHealth)
+        paintPower(b,u,class)
+    end
     local kind=not b.auras and unitDispel(u)
     local dc=kind and (DISPELCOL[kind] or {1,.85,.2})
     for _,t in ipairs(b.disp) do

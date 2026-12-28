@@ -480,6 +480,137 @@ local function build()
     waitingPage=nil
     if waiting then selectPage(waiting,true) end
 end
+local toastRows,toastFeed,toastDriver={},{}
+local upgradeBox,upgradePendingHide
+local MAX_TOASTS,TOAST_H,TOAST_GAP=4,26,4
+local PROMPT_H=56
+local function upgradeOffset()
+    return (upgradeBox and upgradeBox:IsShown() and not upgradePendingHide) and (PROMPT_H+4) or 0
+end
+local function layoutToasts()
+    local now=GetTime()
+    local kept=false
+    for i=#toastFeed,1,-1 do
+        if toastFeed[i].untilAt<=now then table.remove(toastFeed,i) else kept=true end
+    end
+    local baseY=76+upgradeOffset()
+    for i=1,MAX_TOASTS do
+        local row=toastRows[i]
+        local item=toastFeed[i]
+        if row and item then
+            row:ClearAllPoints()
+            row:SetPoint("BOTTOM",root,"BOTTOM",0,baseY+(i-1)*(TOAST_H+TOAST_GAP))
+            row.accent:SetColorTexture(item.r,item.g,item.b,1)
+            row.icon:SetShown(item.icon~=nil)
+            if item.icon then row.icon:SetTexture(item.icon) end
+            row.text:ClearAllPoints()
+            row.text:SetPoint("LEFT",item.icon and row.icon or row,item.icon and "RIGHT" or "LEFT",item.icon and 6 or 10,0)
+            row.text:SetPoint("RIGHT",-8,0)
+            row.text:SetText(item.msg)
+            row:Show()
+        elseif row then
+            row:Hide()
+        end
+    end
+    if toastDriver and not kept then toastDriver:Hide() end
+end
+function C.hideUpgradePrompt()
+    if not upgradeBox then return end
+    if InCombatLockdown and InCombatLockdown() then
+        upgradePendingHide=true
+        upgradeBox:SetAlpha(0)
+        layoutToasts()
+        return
+    end
+    upgradePendingHide=false
+    upgradeBox:SetAlpha(1)
+    upgradeBox:Hide()
+    layoutToasts()
+end
+function C.showUpgradePrompt(up,onEquip,onSkip)
+    if not root or not up or (InCombatLockdown and InCombatLockdown()) then return false end
+    if not upgradeBox then
+        local f=CreateFrame("Frame",nil,root)
+        f:SetFrameStrata("DIALOG")
+        f:SetSize(520,PROMPT_H)
+        f:SetPoint("BOTTOM",root,"BOTTOM",0,76)
+        C.fill(f,.06,.09,.13,.96)
+        for _,e in ipairs({{"TOPLEFT","TOPRIGHT",true},{"BOTTOMLEFT","BOTTOMRIGHT",true},{"TOPRIGHT","BOTTOMRIGHT",false}}) do
+            local t=f:CreateTexture(nil,"BORDER")
+            t:SetPoint(e[1]); t:SetPoint(e[2])
+            if e[3] then t:SetHeight(1) else t:SetWidth(1) end
+            t:SetColorTexture(.28,.40,.52,.95)
+        end
+        local accent=f:CreateTexture(nil,"ARTWORK"); accent:SetPoint("TOPLEFT"); accent:SetPoint("BOTTOMLEFT"); accent:SetWidth(3)
+        local ic=f:CreateTexture(nil,"ARTWORK"); ic:SetSize(34,34); ic:SetPoint("LEFT",10,0); ic:SetTexCoord(.08,.92,.08,.92)
+        local title=C.label(f,13,{.94,.97,1})
+        title:SetPoint("TOPLEFT",ic,"TOPRIGHT",8,-8); title:SetPoint("RIGHT",-148,0); title:SetJustifyH("LEFT")
+        if title.SetMaxLines then title:SetMaxLines(1) end
+        local sub=C.label(f,11,{.75,.82,.88})
+        sub:SetPoint("TOPLEFT",title,"BOTTOMLEFT",0,-4); sub:SetPoint("RIGHT",-148,0); sub:SetJustifyH("LEFT")
+        if sub.SetMaxLines then sub:SetMaxLines(1) end
+        local equip=CreateFrame("Button","ThorCompanionUpgradeEquip",f,"SecureActionButtonTemplate")
+        equip:SetSize(72,28); equip:SetPoint("RIGHT",-68,0)
+        equip:RegisterForClicks("AnyUp"); equip:SetAttribute("useOnKeyDown",false)
+        equip:SetAttribute("type","macro")
+        local ebg=C.fill(equip,.14,.34,.22)
+        local el=C.label(equip,13,{.84,.98,.88}); el:SetPoint("CENTER"); el:SetText("Equip")
+        equip:SetScript("OnEnter",function() ebg:SetColorTexture(.20,.45,.29,1) end)
+        equip:SetScript("OnLeave",function() ebg:SetColorTexture(.14,.34,.22,1) end)
+        equip:HookScript("OnClick",function() if f.onEquip then f.onEquip() end end)
+        local skip=button(f,"Skip",54,28,function() if f.onSkip then f.onSkip() end end)
+        skip:SetPoint("RIGHT",-8,0)
+        f:Hide()
+        f.accent,f.icon,f.title,f.sub,f.equip=accent,ic,title,sub,equip
+        upgradeBox=f
+    end
+    local qc=up.quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[up.quality]
+    if qc and C.number(qc.r) then upgradeBox.accent:SetColorTexture(qc.r,qc.g,qc.b,1) else upgradeBox.accent:SetColorTexture(.25,.85,.45,1) end
+    upgradeBox.icon:SetShown(up.icon~=nil)
+    if up.icon then upgradeBox.icon:SetTexture(up.icon) end
+    upgradeBox.title:SetText(("Equip %s upgrade?  %s (ilvl %d)"):format(up.slotName or "gear",up.link or up.name or "?",up.ilvl or 0))
+    upgradeBox.sub:SetText(up.summary or "")
+    local suffix=type(up.link)=="string" and up.link:match("item:%d+:[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:([^:]+)")
+    local target=(suffix and suffix~="" and suffix~="0" and up.name) or ("item:"..tostring(up.itemID))
+    upgradeBox.equip:SetAttribute("macrotext","/equipslot "..tostring(up.targetSlot).." "..tostring(target))
+    upgradeBox.onEquip,upgradeBox.onSkip=onEquip,onSkip
+    upgradePendingHide=false
+    upgradeBox:SetAlpha(1)
+    upgradeBox:Show()
+    layoutToasts()
+    return true
+end
+local function makeToastRow()
+    local f=CreateFrame("Frame",nil,root)
+    f:SetFrameStrata("DIALOG")
+    f:SetSize(520,TOAST_H)
+    if f.EnableMouse then pcall(f.EnableMouse,f,false) end
+    C.fill(f,.06,.09,.13,.95)
+    local bTop=f:CreateTexture(nil,"BORDER"); bTop:SetPoint("TOPLEFT"); bTop:SetPoint("TOPRIGHT"); bTop:SetHeight(1); bTop:SetColorTexture(.25,.35,.45,.9)
+    local bBot=f:CreateTexture(nil,"BORDER"); bBot:SetPoint("BOTTOMLEFT"); bBot:SetPoint("BOTTOMRIGHT"); bBot:SetHeight(1); bBot:SetColorTexture(.25,.35,.45,.9)
+    local bRight=f:CreateTexture(nil,"BORDER"); bRight:SetPoint("TOPRIGHT"); bRight:SetPoint("BOTTOMRIGHT"); bRight:SetWidth(1); bRight:SetColorTexture(.25,.35,.45,.9)
+    local accent=f:CreateTexture(nil,"ARTWORK"); accent:SetPoint("TOPLEFT"); accent:SetPoint("BOTTOMLEFT"); accent:SetWidth(3)
+    local ic=f:CreateTexture(nil,"ARTWORK"); ic:SetSize(18,18); ic:SetPoint("LEFT",9,0); ic:SetTexCoord(.08,.92,.08,.92)
+    local t=C.label(f,12,{.92,.95,.99})
+    t:SetJustifyV("MIDDLE"); t:SetHeight(TOAST_H)
+    if t.SetMaxLines then t:SetMaxLines(1) end
+    f:Hide()
+    f.accent,f.icon,f.text=accent,ic,t
+    return f
+end
+function C.toast(msg,icon,r,g,b)
+    if not root or not msg or msg=="" then return end
+    if not toastDriver then
+        toastDriver=CreateFrame("Frame",nil,root)
+        toastDriver:SetScript("OnUpdate",layoutToasts)
+        toastDriver:Hide()
+    end
+    while #toastRows<MAX_TOASTS do toastRows[#toastRows+1]=makeToastRow() end
+    table.insert(toastFeed,1,{msg=msg,icon=icon,r=r or .49,g=g or .84,b=b or .96,untilAt=GetTime()+4})
+    while #toastFeed>MAX_TOASTS do table.remove(toastFeed) end
+    toastDriver:Show()
+    layoutToasts()
+end
 -- Window mode: no second screen (ThorSplit not loaded, or chosen with
 -- /thorcompanion window on), so the dashboard is a window of its own on
 -- the main screen, dragged by its title strip. The game's own frames are
@@ -821,6 +952,10 @@ SlashCmdList.THORCOMPANION=function(arg)
         C.procsCommand((arg or ""):match("^%s*%S+%s*(.-)%s*$"))
     elseif cmd=="targetauras" and C.targetAurasLog then
         C.targetAurasLog()
+    elseif cmd=="hots" and C.hotsLog then
+        C.hotsLog()
+    elseif cmd=="open" and C.autoOpenCommand then
+        C.autoOpenCommand((arg or ""):lower():match("^%s*%S+%s+(%S+)"))
     elseif cmd=="smart" and C.smartLog then
         C.smartLog()
     elseif cmd=="bagcheck" and C.bagCheck then

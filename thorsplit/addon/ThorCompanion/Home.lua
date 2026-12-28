@@ -245,7 +245,7 @@ function home:build(frame)
     self.castTime:SetPoint("RIGHT",cb,"RIGHT",-8,0); self.castTime:SetJustifyH("RIGHT")
     self.castDelay=C.label(top,15)
     self.castDelay:SetFont(STANDARD_TEXT_FONT,15,"OUTLINE")
-    self.castDelay:SetPoint("RIGHT",cb,"RIGHT",-62,0)
+    self.castDelay:SetPoint("RIGHT",cb,"RIGHT",-62,0); self.castDelay:SetJustifyH("RIGHT")
     self.castDelay:SetTextColor(1,.35,.3)
     -- swing timers: in the cast row when nothing is being cast (main hand
     -- / off hand, or ranged), and a thin main-hand strip under a cast
@@ -411,6 +411,31 @@ local function wandStep(b)
     b:SetMinMaxValues(0,w.dur); b:SetValue(math.min(w.dur,GetTime()-w.at))
 end
 local function setText(f,s) if f.was~=s then f.was=s; f:SetText(s) end end
+local castEpoch,castGuid=0,nil
+do
+    local f=CreateFrame("Frame")
+    for _,e in ipairs({"UNIT_SPELLCAST_START","UNIT_SPELLCAST_STOP","UNIT_SPELLCAST_FAILED",
+        "UNIT_SPELLCAST_INTERRUPTED","UNIT_SPELLCAST_DELAYED","UNIT_SPELLCAST_CHANNEL_START",
+        "UNIT_SPELLCAST_CHANNEL_UPDATE","UNIT_SPELLCAST_CHANNEL_STOP"}) do
+        pcall(f.RegisterUnitEvent,f,e,"player")
+    end
+    f:SetScript("OnEvent",function(_,event,_,guid)
+        if event=="UNIT_SPELLCAST_START" or event=="UNIT_SPELLCAST_CHANNEL_START" then
+            castEpoch=castEpoch+1
+            castGuid=(event=="UNIT_SPELLCAST_START" and C.readable(guid) and type(guid)=="string") and guid or nil
+        elseif event=="UNIT_SPELLCAST_STOP" or event=="UNIT_SPELLCAST_FAILED" or event=="UNIT_SPELLCAST_INTERRUPTED" then
+            if castGuid and C.readable(guid) and type(guid)=="string" and guid~=castGuid then return end
+            castEpoch=castEpoch+1
+            castGuid=nil
+        elseif event=="UNIT_SPELLCAST_CHANNEL_STOP" then
+            castEpoch=castEpoch+1
+            castGuid=nil
+        elseif (event=="UNIT_SPELLCAST_DELAYED" or event=="UNIT_SPELLCAST_CHANNEL_UPDATE")
+            and home.frame and home.frame:IsVisible() then
+            pcall(home.live,home,0)
+        end
+    end)
+end
 function home:live(dt)
     if self.padOn then self.padView:update(false) end
     local h,m=call(UnitHealth,"player"),call(UnitHealthMax,"player")
@@ -424,14 +449,16 @@ function home:live(dt)
     name=name:sub(1,1)..name:sub(2):lower()
     updateBar(self.power,call(UnitPower,"player",power),call(UnitPowerMax,"player",power),name,unpack(color))
     updateManaStrip(self.power,C.text(token))
-    local cast,_,texture,startMS,endMS=call(UnitCastingInfo,"player")
+    local cast,_,texture,startMS,endMS,_,castID=call(UnitCastingInfo,"player")
     local channel=false
     if not cast then cast,_,texture,startMS,endMS=call(UnitChannelInfo,"player"); channel=true end
     local start,finish,now=C.number(startMS),C.number(endMS),C.number(call(GetTime))
     if C.text(cast)~="" and start and finish and finish>start and now then
         -- pushback: how far the end has moved since the cast began (later
-        -- for a cast, earlier for a channel)
-        local key=C.text(cast)..":"..start..(channel and ":c" or "")
+        -- for a cast, earlier for a channel); keyed without startMS so
+        -- pushback keeps the cast's original end time instead of resetting it
+        local cid=(not channel and C.readable(castID) and type(castID)=="string") and castID or ""
+        local key=castEpoch..":"..C.text(cast)..(channel and ":c:" or ":")..cid
         local b=self.cast.f
         if self.castKey~=key then
             self.castKey,self.castEnd=key,finish
