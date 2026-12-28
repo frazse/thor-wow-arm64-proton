@@ -190,6 +190,7 @@ end
 C.swingSetup=setupSwing
 function home:build(frame)
     self.health=bar(frame,0,0,285,26)
+    if C.healthExtras then self.health.extras=C.healthExtras(self.health.f,true) end
     -- rested: the game's own "zzz" in the health bar's top-left corner
     -- while you're somewhere that gives rested XP (inn, city)
     local rest=CreateFrame("Frame",nil,self.health.f)
@@ -414,6 +415,7 @@ function home:live(dt)
     if self.padOn then self.padView:update(false) end
     local h,m=call(UnitHealth,"player"),call(UnitHealthMax,"player")
     updateBar(self.health,h,m,"Health",healthColor())
+    if self.health.extras then C.paintHealthExtras(self.health.extras,"player",m) end
     if self.rested then self.rested:SetShown(IsResting and IsResting() and true or false) end
     local power,token=call(UnitPowerType,"player")
     power=C.number(power)

@@ -292,6 +292,7 @@ for i=1,(self:GetAttribute("count") or 0) do
                 break
             end
         end
+        if layer=="bare" and not kind and b:GetAttribute("wandshoot") then kind="wand" end
         -- (blocked: the key is ours and does nothing. Start / Select, the
         -- sticks and LB / RB have no spell of the game's to block)
         if kind=="clear" and (b:GetAttribute("own") or b:GetAttribute("menukey")) then kind,val=nil,nil end
@@ -436,6 +437,25 @@ else
         return
     end
     return false
+end
+if kind=="wand" then
+    local fighting=SecureCmdOptionParse("[combat] 1; 0")=="1"
+    local interact
+    if fighting then
+        interact=SecureCmdOptionParse("[@softinteract,exists,dead][@softinteract,exists,noharm] 1; 0")=="1"
+    else
+        interact=owner:GetAttribute("wand-interact")
+    end
+    local macro
+    if interact then
+        macro=self:GetAttribute("native") or self:GetAttribute("native:bare")
+    elseif SecureCmdOptionParse("[@target,harm,nodead] 1; 0")=="1" then
+        macro=self:GetAttribute("wandshoot")
+    end
+    if not macro then return false end
+    self:SetAttribute("type","macro")
+    self:SetAttribute("macrotext",macro)
+    return
 end
 if kind=="clear" then return false end
 if kind=="spell" or kind=="item" or kind=="macro" then
@@ -692,6 +712,30 @@ end
 local wrapped={}
 local pending
 -- Builds everything from the profile. Out of combat only.
+local function wandEquipped()
+    local id=GetInventoryItemID("player",18)
+    local info=GetItemInfoInstant or (C_Item and C_Item.GetItemInfoInstant)
+    if not id or not info then return false end
+    local _,_,_,_,_,class,subclass=info(id)
+    return class==2 and subclass==19
+end
+
+local function canInteract(fn,unit)
+    if not fn then return false end
+    local ok,value=pcall(fn,unit)
+    return ok and not (issecretvalue and issecretvalue(value)) and value==true
+end
+
+local function updateWandInteract(h,wand)
+    local picked=wand and (
+        ((canInteract(UnitExists,"softinteract") or canInteract(UnitIsGameObject,"softinteract"))
+            and canInteract(UnitIsInInteractRange,"softinteract"))
+        or canInteract(UnitHasLootInteraction,"target")
+        or canInteract(UnitIsInteractable,"target")) or nil
+    picked=picked or nil
+    if h:GetAttribute("wand-interact")~=picked then h:SetAttribute("wand-interact",picked) end
+end
+
 function P.apply()
     if combat() then pending=true; return false,"waiting for the fight to end" end
     pending=false
@@ -700,6 +744,10 @@ function P.apply()
     ClearOverrideBindings(h)
     if not P.enabled() then return false,P.blocked() end
     local p=P.profile()
+    local wand=wandEquipped()
+    local shoot=wand and ((C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(5019))
+        or (GetSpellInfo and GetSpellInfo(5019)) or "Shoot")
+    updateWandInteract(h,wand)
     local mods=P.triggerMods()
     local li,ri=P.triggerIndex()
     h:SetAttribute("ltidx",li); h:SetAttribute("rtidx",ri)
@@ -728,7 +776,8 @@ function P.apply()
                 if GetBindingAction(combo,true)=="TOGGLEAUTORUN" then nativeRun=true; break end
             end
         end
-        local used=nativeRun
+        local wandKey=key=="X" and shoot
+        local used=nativeRun or wandKey
         for _,keys in pairs(bleed) do if keys[key] then used=true end end
         for name in pairs(p.sets) do
             for _,layer in ipairs(P.LAYERS) do
@@ -781,6 +830,7 @@ function P.apply()
             local gi=idx[key]
             local nat,natFrame=nativeClick(P.KEYS[key],key)
             b:SetAttribute("native",nat)
+            b:SetAttribute("wandshoot",wandKey and ("/cast [@target,harm,nodead] !"..shoot) or nil)
             -- (the press split in two, for the jump key's hold)
             local nb=natFrame and P.natives[key] and nat:match("^/click (%S+ %S+) 1")
             b:SetAttribute("nativedn",nb and ("/click "..nb.." 1") or nil)
@@ -832,6 +882,11 @@ function P.apply()
                             or (GetSpellInfo and GetSpellInfo(tonumber(v) or 0))
                         if nm and nm~="" then v=nm end
                     end
+                    if wandKey and layer=="bare" and name~="holdlb" and name~="holdrb" and name~="lbrb"
+                        and ((t=="spell" and (tonumber(a.v)==5019 or v==shoot))
+                            or (t=="macro" and (a.smart or a.name=="Smart attack" or a.name==shoot))) then
+                        t,v="wand",nil
+                    end
                     b:SetAttribute("k:"..name..":"..layer,t)
                     b:SetAttribute("v:"..name..":"..layer,v)
                 end
@@ -874,7 +929,7 @@ function P.apply()
     h:SetAttribute("pad-mod","0")
     RegisterStateDriver(h,"padmodkey","[mod:shift][mod:ctrl][mod:alt] 1; 0")
     h:Execute([[self:RunAttribute("resolve")]])
-    P.applied={count=count,mods=mods,forms=forms,lt=li,rt=ri,lb=lbi,rb=rbi}
+    P.applied={count=count,mods=mods,forms=forms,wand=wand,lt=li,rt=ri,lb=lbi,rb=rbi}
     if C.refresh then C.refresh() end
     return true
 end
@@ -1090,6 +1145,7 @@ ev:RegisterEvent("UPDATE_SHAPESHIFT_FORMS")
 ev:RegisterEvent("UPDATE_SHAPESHIFT_FORM")
 ev:RegisterEvent("ACTIONBAR_SLOT_CHANGED")
 ev:RegisterEvent("CVAR_UPDATE")
+ev:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
 -- The game's own LT / RT buttons going down and up, watched by the header's
 -- secure code (in combat too): a trigger down points Start / Select, the
 -- sticks and LB / RB at our buttons straight away, before the next key
@@ -1292,6 +1348,7 @@ end)
 local trig=CreateFrame("Frame")
 local trigHeld=false
 local tries=0
+local wandPoll=0
 trig:SetScript("OnUpdate",function(_,dt)
     if not P.applied or not C.padHeldLayer or combat() then return end
     if tries<120 and not (watched.PADLTRIGGER and watched.PADRTRIGGER) then
@@ -1301,6 +1358,11 @@ trig:SetScript("OnUpdate",function(_,dt)
     local layer=C.padHeldLayer(P.applied)
     local held=layer~="bare"
     local h=P.header()
+    wandPoll=wandPoll-dt
+    if h and P.applied.wand and wandPoll<=0 then
+        wandPoll=.05
+        updateWandInteract(h,true)
+    end
     local want=held and "1" or "0"
     if h and h:GetAttribute("pad-mod")~=want then
         trigHeld=held
@@ -1315,6 +1377,10 @@ ev:SetScript("OnEvent",function(_,event,arg)
         -- characters are still there (it narrows them to this one later)
         local S=_G.ControllerForeverSlotsDB
         if type(S)=="table" and type(S.__chars)=="table" then P.cfChars=S.__chars end
+        return
+    end
+    if event=="PLAYER_EQUIPMENT_CHANGED" then
+        if arg==18 then P.apply() end
         return
     end
     if event=="UPDATE_SHAPESHIFT_FORM" then

@@ -658,7 +658,7 @@ do
         yours[g][sid]={start=GetTime(),dur=lasts(sid),icon=(C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(sid)) or nil}
     end)
 end
-local function unitBuffs(u,max)
+local function unitBuffs(u,max,onlyHots)
     local out={}
     local okG,g=pcall(UnitGUID,u)
     if not (okG and C.readable(g)) then g=nil end
@@ -669,13 +669,13 @@ local function unitBuffs(u,max)
             if not a then break end
             local ok,row,id=pcall(function()
                 if (a.duration or 0)<=0 then return end
-                local own=mine(a)
-                if own or isHot(a.spellId) then
-                    return {icon=a.icon,start=a.expirationTime-a.duration,dur=a.duration,own=own},a.spellId
+                local own,hot=mine(a),isHot(a.spellId)
+                if own or hot then
+                    return {icon=a.icon,start=a.expirationTime-a.duration,dur=a.duration,own=own,hot=hot},a.spellId
                 end
             end)
             if ok and row then
-                out[#out+1]=row
+                if not onlyHots or row.hot then out[#out+1]=row end
                 if row.own and id then now[id]=row end
             end
         end
@@ -685,7 +685,7 @@ local function unitBuffs(u,max)
         local t0=GetTime()
         for id,t in pairs(list or {}) do
             if t0>=t.start+t.dur then list[id]=nil
-            else out[#out+1]={icon=t.icon,start=t.start,dur=t.dur,own=true} end
+            elseif not onlyHots or t.hot or isHot(id) then out[#out+1]={icon=t.icon,start=t.start,dur=t.dur,own=true} end
         end
     end
     -- yours first, then the soonest to end
@@ -696,6 +696,87 @@ local function unitBuffs(u,max)
     while #out>max do table.remove(out) end
     return out
 end
+-- Absorbs are quantitative. HoTs get a separate activity indicator
+-- because the client does not supply their remaining tick amounts.
+local function unitValue(fn,...)
+    if not fn then return end
+    local ok,value,token=pcall(fn,...)
+    if ok then return value,token end
+end
+local function paintAmount(bar,value,max)
+    local plainValue,plainMax=C.readable(value),C.readable(max)
+    local shown=(not plainValue or (C.number(value) or 0)>0)
+        and (not plainMax or (C.number(max) or 0)>0)
+    if shown then
+        shown=pcall(bar.SetMinMaxValues,bar,0,max) and pcall(bar.SetValue,bar,value)
+    end
+    bar:SetShown(shown)
+end
+local function strip(parent,height,level,r,g,b)
+    local bar=CreateFrame("StatusBar",nil,parent)
+    bar:SetHeight(height)
+    bar:SetFrameLevel(parent:GetFrameLevel()+level)
+    bar:SetStatusBarTexture("Interface/Buttons/WHITE8X8")
+    bar:SetStatusBarColor(r,g,b,1)
+    bar:SetMinMaxValues(0,1); bar:SetValue(0); bar:Hide()
+    return bar
+end
+
+function C.healthExtras(hp,player)
+    local shield=strip(hp,player and 4 or 3,2,.75,.80,1)
+    shield:SetPoint("TOPLEFT"); shield:SetPoint("TOPRIGHT")
+    local hot=hp:CreateTexture(nil,"OVERLAY")
+    hot:SetPoint("BOTTOMLEFT",hp,"BOTTOMLEFT",0,player and 0 or 5)
+    hot:SetPoint("BOTTOMRIGHT",hp,"BOTTOMRIGHT",0,player and 0 or 5)
+    hot:SetHeight(2)
+    hot:SetColorTexture(.38,.93,.5,.9)
+    hot:Hide()
+    local heal
+    if player then
+        local clip=CreateFrame("Frame",nil,hp)
+        clip:SetAllPoints(hp)
+        clip:SetClipsChildren(true)
+        heal=strip(clip,hp:GetHeight(),1,.45,1,.55)
+        heal:SetStatusBarColor(.45,1,.55,.45)
+        local fill=hp:GetStatusBarTexture()
+        heal:SetPoint("TOPLEFT",fill,"TOPRIGHT")
+        heal:SetPoint("BOTTOMLEFT",fill,"BOTTOMRIGHT")
+        heal:SetWidth(hp:GetWidth())
+    end
+    return {shield=shield,hot=hot,heal=heal}
+end
+
+function C.paintHealthExtras(extra,unit,max)
+    paintAmount(extra.shield,unitValue(UnitGetTotalAbsorbs,unit),max)
+    if extra.heal then
+        extra.heal:SetWidth(extra.heal:GetParent():GetWidth())
+        paintAmount(extra.heal,unitValue(UnitGetIncomingHeals,unit),max)
+    end
+    local now=GetTime()
+    if extra.unit~=unit or not extra.nextHot or now>=extra.nextHot then
+        extra.unit,extra.nextHot=unit,now+.3
+        extra.hot:SetShown(#unitBuffs(unit,1,true)>0)
+    end
+end
+
+local POWER={MANA={.2,.53,1},RAGE={.9,.26,.23},ENERGY={.95,.74,.24},FOCUS={.86,.52,.21},RUNIC_POWER={.24,.72,.90}}
+local function paintPower(row,unit,class)
+    local _,kind=unitValue(UnitPowerType,unit)
+    kind=C.text(kind)
+    local color=POWER[kind]
+    if color then
+        row.resource:SetStatusBarColor(unpack(color))
+        paintAmount(row.resource,unitValue(UnitPower,unit),unitValue(UnitPowerMax,unit))
+    else
+        row.resource:Hide()
+    end
+    if C.text(class)=="DRUID" and (kind=="RAGE" or kind=="ENERGY") then
+        paintAmount(row.formMana,unitValue(UnitPower,unit,0),unitValue(UnitPowerMax,unit,0))
+    else
+        row.formMana:Hide()
+    end
+end
+
 -- the game's own frame for a unit (compact party / raid frames, then the
 -- old party frames): its dispel marks are drawn by the game's code
 local GAMEFRAMES={}
@@ -926,6 +1007,13 @@ local function unitButton(parent,name,unit,w,h,small)
     b.heal:SetPoint("TOPLEFT",fill,"TOPRIGHT"); b.heal:SetPoint("BOTTOMLEFT",fill,"BOTTOMRIGHT")
     b.heal:SetWidth(w-2)
     b.heal:SetMinMaxValues(0,1); b.heal:SetValue(0)
+    if not small then
+        b.healthExtras=C.healthExtras(b.hp,false)
+        b.resource=strip(b.hp,3,2,.2,.53,1)
+        b.resource:SetPoint("BOTTOMLEFT"); b.resource:SetPoint("BOTTOMRIGHT")
+        b.formMana=strip(b.hp,2,2,.2,.53,1)
+        b.formMana:SetPoint("BOTTOMLEFT",0,3); b.formMana:SetPoint("BOTTOMRIGHT",0,3)
+    end
     -- (the name, status, HoTs and dispel mark above the bars)
     b.top=CreateFrame("Frame",nil,b)
     b.top:SetAllPoints(b); b.top:SetFrameLevel(b.hp:GetFrameLevel()+3)
@@ -973,12 +1061,16 @@ local function paintUnit(b,short)
     local _,class=UnitClass(u)
     local c=CLASSCOL[class or ""]
     if c then b.hp:SetStatusBarColor(c.r*.75,c.g*.75,c.b*.75,.9) end
-    unitBar(b.hp,UnitHealth(u),UnitHealthMax(u))
+    local maxHealth=UnitHealthMax(u)
+    unitBar(b.hp,UnitHealth(u),maxHealth)
+    if b.healthExtras then
+        C.paintHealthExtras(b.healthExtras,u,maxHealth)
+        paintPower(b,u,class)
+    end
     -- (straight from the game to the bar: secret in combat)
-    local inc=UnitGetIncomingHeals and select(2,pcall(UnitGetIncomingHeals,u))
+    local inc=unitValue(UnitGetIncomingHeals,u)
     b.heal:SetWidth(b.hp:GetWidth())
-    unitBar(b.heal,inc,UnitHealthMax(u))
-    b.heal:SetShown(inc~=nil)
+    paintAmount(b.heal,inc,maxHealth)
     local kind=not b.auras and unitDispel(u)
     local dc=kind and (DISPELCOL[kind] or {1,.85,.2})
     for _,t in ipairs(b.disp) do
