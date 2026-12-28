@@ -292,7 +292,7 @@ for i=1,(self:GetAttribute("count") or 0) do
                 break
             end
         end
-        if layer=="bare" and not kind and b:GetAttribute("wandshoot") then kind="wand" end
+        if layer=="bare" and not kind and b:GetAttribute("smart-x-enabled") then kind="smart-x" end
         -- (blocked: the key is ours and does nothing. Start / Select, the
         -- sticks and LB / RB have no spell of the game's to block)
         if kind=="clear" and (b:GetAttribute("own") or b:GetAttribute("menukey")) then kind,val=nil,nil end
@@ -438,20 +438,27 @@ else
     end
     return false
 end
-if kind=="wand" then
+if kind=="smart-x" then
     local fighting=SecureCmdOptionParse("[combat] 1; 0")=="1"
     local interact
     if fighting then
-        interact=SecureCmdOptionParse(owner:GetAttribute("wand-soft-condition"))=="1"
+        interact=SecureCmdOptionParse(owner:GetAttribute("smart-x-soft-condition"))=="1"
     else
-        interact=owner:GetAttribute("wand-interact")
+        interact=owner:GetAttribute("smart-x-interact")
     end
     local macro
     if interact then
         macro=self:GetAttribute("native") or self:GetAttribute("native:bare")
-    elseif SecureCmdOptionParse(owner:GetAttribute("wand-target-condition"))=="1" then
-        macro=self:GetAttribute("wandshoot")
-    elseif SecureCmdOptionParse(owner:GetAttribute("wand-melee-condition"))=="1" then
+    elseif SecureCmdOptionParse(owner:GetAttribute("smart-x-target-condition"))=="1" then
+        local shoot=self:GetAttribute("smart-x-shoot")
+        if not shoot or (not fighting and owner:GetAttribute("smart-x-out-of-range")) then
+            macro="/startattack [@target,harm,nodead]"
+        elseif fighting then
+            macro=self:GetAttribute("smart-x-combat")
+        else
+            macro=shoot
+        end
+    elseif SecureCmdOptionParse(owner:GetAttribute("smart-x-melee-condition"))=="1" then
         macro="/startattack [@softenemy,exists,harm,nodead]"
     end
     if not macro then return false end
@@ -525,9 +532,9 @@ local function ensureHeader()
     if header then return header end
     header=CreateFrame("Frame","ThorPadHeader",UIParent,"SecureHandlerStateTemplate")
     header:SetAttribute("resolve",RESOLVE)
-    header:SetAttribute("wand-soft-condition","[@softinteract,exists,dead][@softinteract,exists,noharm] 1; 0")
-    header:SetAttribute("wand-target-condition","[@target,harm,nodead] 1; 0")
-    header:SetAttribute("wand-melee-condition","[@softenemy,exists,harm,nodead] 1; 0")
+    header:SetAttribute("smart-x-soft-condition","[@softinteract,exists,dead][@softinteract,exists,noharm] 1; 0")
+    header:SetAttribute("smart-x-target-condition","[@target,harm,nodead] 1; 0")
+    header:SetAttribute("smart-x-melee-condition","[@softenemy,exists,harm,nodead] 1; 0")
     header:SetAttribute("_onstate-pad",[[self:SetAttribute("pad-state",newstate) self:RunAttribute("resolve")]])
     header:SetAttribute("_onstate-padform",[[self:SetAttribute("pad-form",newstate) self:RunAttribute("resolve")]])
     header:SetAttribute("settrig",SETTRIG)
@@ -536,19 +543,23 @@ local function ensureHeader()
 end
 P.header=function() return header end
 
-function P.wandXAction()
+function P.smartXAction()
     local b=buttons.ThorPad_X
-    if not (P.applied and P.applied.wand and b and header:GetAttribute("pad-ui")~="1"
-        and b:GetAttribute("r:bare:k")=="wand") then return end
+    if not (P.applied and b and b:GetAttribute("smart-x-enabled") and header:GetAttribute("pad-ui")~="1"
+        and b:GetAttribute("r:bare:k")=="smart-x") then return end
     local interact
     if SecureCmdOptionParse("[combat] 1; 0")=="1" then
-        interact=SecureCmdOptionParse(header:GetAttribute("wand-soft-condition"))=="1"
+        interact=SecureCmdOptionParse(header:GetAttribute("smart-x-soft-condition"))=="1"
     else
-        interact=header:GetAttribute("wand-interact")
+        interact=header:GetAttribute("smart-x-interact")
     end
     if interact then return "interact" end
-    if SecureCmdOptionParse(header:GetAttribute("wand-target-condition"))=="1" then return "shoot" end
-    if SecureCmdOptionParse(header:GetAttribute("wand-melee-condition"))=="1" then return "melee" end
+    if SecureCmdOptionParse(header:GetAttribute("smart-x-target-condition"))=="1" then
+        local id=P.applied.rangedSpell
+        if id and not P.rangedOutOfRange(id) then return "shoot" end
+        return "melee"
+    end
+    if SecureCmdOptionParse(header:GetAttribute("smart-x-melee-condition"))=="1" then return "melee" end
     return "idle"
 end
 
@@ -733,12 +744,30 @@ end
 local wrapped={}
 local pending
 -- Builds everything from the profile. Out of combat only.
-local function wandEquipped()
+local RANGED_ATTACK={[2]=2480,[3]=7918,[18]=7919,[16]=2764,[19]=5019}
+local RANGED_NAME={[75]="Auto Shot",[2480]="Shoot Bow",[7918]="Shoot Gun",
+    [7919]="Shoot Crossbow",[2764]="Throw",[5019]="Shoot"}
+local function spellKnown(id)
+    return (IsPlayerSpell and IsPlayerSpell(id)) or (IsSpellKnown and IsSpellKnown(id))
+end
+
+local function equippedRangedAttack()
     local id=GetInventoryItemID("player",18)
     local info=GetItemInfoInstant or (C_Item and C_Item.GetItemInfoInstant)
-    if not id or not info then return false end
+    if not id or not info then return end
     local _,_,_,_,_,class,subclass=info(id)
-    return class==2 and subclass==19
+    local attack=class==2 and RANGED_ATTACK[subclass]
+    if not attack or attack==5019 then return attack or nil end
+    if subclass~=16 and spellKnown(75) then return 75 end
+    if spellKnown(attack) then return attack end
+end
+
+function P.rangedOutOfRange(id)
+    if not id or id==5019 then return false end
+    local check=C_Spell and C_Spell.IsSpellInRange
+    if not check then return false end
+    local ok,inRange=pcall(check,id,"target")
+    return ok and C.readable(inRange) and (inRange==false or inRange==0)
 end
 
 local function canInteract(fn,unit)
@@ -747,14 +776,16 @@ local function canInteract(fn,unit)
     return ok and not (issecretvalue and issecretvalue(value)) and value==true
 end
 
-local function updateWandInteract(h,wand)
-    local picked=wand and (
+local function updateSmartX(h,rangedSpell)
+    local picked=(
         ((canInteract(UnitExists,"softinteract") or canInteract(UnitIsGameObject,"softinteract"))
             and canInteract(UnitIsInInteractRange,"softinteract"))
         or canInteract(UnitHasLootInteraction,"target")
         or canInteract(UnitIsInteractable,"target")) or nil
     picked=picked or nil
-    if h:GetAttribute("wand-interact")~=picked then h:SetAttribute("wand-interact",picked) end
+    if h:GetAttribute("smart-x-interact")~=picked then h:SetAttribute("smart-x-interact",picked) end
+    local outOfRange=P.rangedOutOfRange(rangedSpell) or nil
+    if h:GetAttribute("smart-x-out-of-range")~=outOfRange then h:SetAttribute("smart-x-out-of-range",outOfRange) end
 end
 
 function P.apply()
@@ -765,10 +796,11 @@ function P.apply()
     ClearOverrideBindings(h)
     if not P.enabled() then return false,P.blocked() end
     local p=P.profile()
-    local wand=wandEquipped()
-    local shoot=wand and ((C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(5019))
-        or (GetSpellInfo and GetSpellInfo(5019)) or "Shoot")
-    updateWandInteract(h,wand)
+    local rangedSpell=equippedRangedAttack()
+    local shoot=rangedSpell and ((C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(rangedSpell))
+        or (GetSpellInfo and GetSpellInfo(rangedSpell)) or RANGED_NAME[rangedSpell])
+    local rangedMacro=shoot and ("/cast [@target,harm,nodead] "..((rangedSpell==5019 or rangedSpell==75) and "!" or "")..shoot)
+    updateSmartX(h,rangedSpell)
     local mods=P.triggerMods()
     local li,ri=P.triggerIndex()
     h:SetAttribute("ltidx",li); h:SetAttribute("rtidx",ri)
@@ -797,8 +829,8 @@ function P.apply()
                 if GetBindingAction(combo,true)=="TOGGLEAUTORUN" then nativeRun=true; break end
             end
         end
-        local wandKey=key=="X" and shoot
-        local used=nativeRun or wandKey
+        local smartKey=key=="X"
+        local used=nativeRun or smartKey
         for _,keys in pairs(bleed) do if keys[key] then used=true end end
         for name in pairs(p.sets) do
             for _,layer in ipairs(P.LAYERS) do
@@ -851,7 +883,13 @@ function P.apply()
             local gi=idx[key]
             local nat,natFrame=nativeClick(P.KEYS[key],key)
             b:SetAttribute("native",nat)
-            b:SetAttribute("wandshoot",wandKey and ("/cast [@target,harm,nodead] !"..shoot) or nil)
+            b:SetAttribute("smart-x-enabled",smartKey or nil)
+            b:SetAttribute("smart-x-shoot",smartKey and rangedMacro or nil)
+            -- Range cannot be used to select secure actions during combat.
+            -- Start melee and let the client accept the ranged cast when in range.
+            local combatMacro=rangedMacro and (rangedSpell==5019 and rangedMacro
+                or "/startattack [@target,harm,nodead]\n"..rangedMacro)
+            b:SetAttribute("smart-x-combat",smartKey and combatMacro or nil)
             -- (the press split in two, for the jump key's hold)
             local nb=natFrame and P.natives[key] and nat:match("^/click (%S+ %S+) 1")
             b:SetAttribute("nativedn",nb and ("/click "..nb.." 1") or nil)
@@ -903,10 +941,10 @@ function P.apply()
                             or (GetSpellInfo and GetSpellInfo(tonumber(v) or 0))
                         if nm and nm~="" then v=nm end
                     end
-                    if wandKey and layer=="bare" and name~="holdlb" and name~="holdrb" and name~="lbrb"
-                        and ((t=="spell" and (tonumber(a.v)==5019 or v==shoot))
+                    if smartKey and layer=="bare" and name~="holdlb" and name~="holdrb" and name~="lbrb"
+                        and ((t=="spell" and (rangedSpell and (tonumber(a.v)==rangedSpell or v==shoot)))
                             or (t=="macro" and (a.smart or a.name=="Smart attack" or a.name==shoot))) then
-                        t,v="wand",nil
+                        t,v="smart-x",nil
                     end
                     b:SetAttribute("k:"..name..":"..layer,t)
                     b:SetAttribute("v:"..name..":"..layer,v)
@@ -950,7 +988,7 @@ function P.apply()
     h:SetAttribute("pad-mod","0")
     RegisterStateDriver(h,"padmodkey","[mod:shift][mod:ctrl][mod:alt] 1; 0")
     h:Execute([[self:RunAttribute("resolve")]])
-    P.applied={count=count,mods=mods,forms=forms,wand=wand,lt=li,rt=ri,lb=lbi,rb=rbi}
+    P.applied={count=count,mods=mods,forms=forms,rangedSpell=rangedSpell,lt=li,rt=ri,lb=lbi,rb=rbi}
     if C.refresh then C.refresh() end
     return true
 end
@@ -1167,6 +1205,7 @@ ev:RegisterEvent("UPDATE_SHAPESHIFT_FORM")
 ev:RegisterEvent("ACTIONBAR_SLOT_CHANGED")
 ev:RegisterEvent("CVAR_UPDATE")
 ev:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
+ev:RegisterEvent("SPELLS_CHANGED")
 -- The game's own LT / RT buttons going down and up, watched by the header's
 -- secure code (in combat too): a trigger down points Start / Select, the
 -- sticks and LB / RB at our buttons straight away, before the next key
@@ -1369,7 +1408,7 @@ end)
 local trig=CreateFrame("Frame")
 local trigHeld=false
 local tries=0
-local wandPoll=0
+local smartPoll=0
 trig:SetScript("OnUpdate",function(_,dt)
     if not P.applied or not C.padHeldLayer or combat() then return end
     if tries<120 and not (watched.PADLTRIGGER and watched.PADRTRIGGER) then
@@ -1379,10 +1418,10 @@ trig:SetScript("OnUpdate",function(_,dt)
     local layer=C.padHeldLayer(P.applied)
     local held=layer~="bare"
     local h=P.header()
-    wandPoll=wandPoll-dt
-    if h and P.applied.wand and wandPoll<=0 then
-        wandPoll=.05
-        updateWandInteract(h,true)
+    smartPoll=smartPoll-dt
+    if h and smartPoll<=0 then
+        smartPoll=.05
+        updateSmartX(h,P.applied.rangedSpell)
     end
     local want=held and "1" or "0"
     if h and h:GetAttribute("pad-mod")~=want then
@@ -1398,6 +1437,10 @@ ev:SetScript("OnEvent",function(_,event,arg)
         -- characters are still there (it narrows them to this one later)
         local S=_G.ControllerForeverSlotsDB
         if type(S)=="table" and type(S.__chars)=="table" then P.cfChars=S.__chars end
+        return
+    end
+    if event=="SPELLS_CHANGED" then
+        if P.applied then P.apply() end
         return
     end
     if event=="PLAYER_EQUIPMENT_CHANGED" then

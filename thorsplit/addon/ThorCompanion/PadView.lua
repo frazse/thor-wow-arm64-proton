@@ -782,8 +782,8 @@ function view:update(force)
     self.lastLayer,self.lastHold,self.lookAt=layer,hold,now
     local cond=P.condition(p)
     local form=P.currentForm()
-    local wandX=layer=="bare" and hold=="" and P.wandXAction()
-    local sig=layer..hold..cond..form..(wandX or "")
+    local smartX=layer=="bare" and hold=="" and P.smartXAction()
+    local sig=layer..hold..cond..form..(smartX or "")
     -- the game's own face art changes with what's in front of you
     local bars=P.gameButtons and P.gameButtons()
     for _,k in ipairs({"A","B","X","Y"}) do
@@ -802,7 +802,7 @@ function view:update(force)
         local mine=P.resolve(P.profile(),key,layer,P.condition(P.profile()),P.currentForm())
         local on
         -- (ours blinks like the game's button: on and off every 0.4 s)
-        if key=="X" and wandX then on=(wandX=="shoot" and C.autoRepeat(5019) or wandX=="melee" and attacking) and (now%.8)<.4
+        if key=="X" and smartX then on=(smartX=="shoot" and C.autoRepeat(P.applied.rangedSpell) or smartX=="melee" and attacking) and (now%.8)<.4
         elseif mine then on=hold=="" and attacking and attacks(mine) and (GetTime()%.8)<.4
         else on=hold=="" and fl and fl.IsShown and fl:IsShown() end
         if sl.flash then sl.flash:SetShown(on and true or false) end
@@ -840,19 +840,20 @@ function view:update(force)
             local h=P.get(p,P.HOLD[hold],key,l)
             a=h and h.t~="clear" and h or nil
             fill(s,a or false,nil,key,l)
-        elseif key=="X" and wandX then
-            if wandX=="shoot" then
-                local label=(C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(5019))
-                    or (GetSpellInfo and GetSpellInfo(5019)) or "Shoot"
-                a={native=true,icon=GetInventoryItemTexture("player",18) or spellTex(5019) or QUESTION,name=label}
+        elseif key=="X" and smartX then
+            if smartX=="shoot" then
+                local id=P.applied.rangedSpell
+                local label=(C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id))
+                    or (GetSpellInfo and GetSpellInfo(id)) or "Shoot"
+                a={native=true,icon=GetInventoryItemTexture("player",18) or spellTex(id) or QUESTION,name=label}
             else
                 local i=P.keyIndex().X
                 local btn=bars and bars.bare and i and bars.bare[i]
-                local interacting=wandX=="interact"
+                local interacting=smartX=="interact"
                 local icon=interacting and BINDICON.INTERACTTARGET
                     or GetInventoryItemTexture("player",16) or spellTex(6603)
                 a={native=true,art=interacting and mirror(btn) or nil,
-                    icon=icon,name=interacting and "Interact" or wandX=="melee" and "Attack" or ""}
+                    icon=icon,name=interacting and "Interact" or smartX=="melee" and "Attack" or ""}
             end
         elseif (key=="LB" or key=="RB") and l=="bare" then
             -- the game's own targeting art (its shoulder icons)
