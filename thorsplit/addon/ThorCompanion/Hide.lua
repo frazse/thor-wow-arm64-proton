@@ -95,6 +95,7 @@ local function settings()
 end
 -- frame -> its group; the alpha the game last asked for (given back when shown again)
 local owner,gameAlpha,busy,hooked,names={},{},{},{},{}
+local redirectingBooks={}
 -- (window mode, one screen: the game's frames all stay as they are)
 local function oneScreen() return C.windowMode and C.windowMode() end
 function C.redirectBooks()
@@ -163,7 +164,7 @@ local function syncWindowInput(group,active,input,focus)
 end
 local function wanted(f)
     local g=owner[f]
-    if g=="books" then return false end
+    if g=="books" then return redirectingBooks[f] and C.redirectBooks() end
     if g=="professions" then return companionCrafting() end
     if g=="flights" then return companionFlights() end
     -- (the quest tracker is only ever hidden by choice, so there too)
@@ -194,6 +195,14 @@ local function take(f,group,name)
         if f.HookScript then pcall(f.HookScript,f,"OnShow",function(self) apply(self) end) end
     end
     apply(f)
+end
+-- Suppress the visual frame immediately while its OnShow hands off to
+-- the bottom screen. The usual close still runs after WoW's show stack.
+function C.setBookRedirect(frame,on)
+    if not (frame and frame.SetAlpha and frame.GetAlpha) then return end
+    redirectingBooks[frame]=on and true or nil
+    if owner[frame]~="books" then take(frame,"books",frame:GetName())
+    else apply(frame) end
 end
 -- The game's chat box keeps its own alpha, so it can be read at once; the
 -- window follows with the next look

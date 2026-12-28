@@ -56,19 +56,27 @@ local function followFrame(page,names,onOpen)
             if f and not hooked[f] and f.HookScript then
                 hooked[f]=true
                 f:HookScript("OnShow",function()
+                    local redirectNow=not combat() and C.redirectBooks and C.redirectBooks()
+                    if redirectNow and C.setBookRedirect then C.setBookRedirect(root,true) end
                     local cur=C.currentPage and C.currentPage()
                     if cur~=page then back[page]=cur end
                     if onOpen then pcall(onOpen) end
                     if C.selectPage then C.selectPage(page,true) end
                     pendingBooks[root]=page
                     C_Timer.After(0,function()
-                        if pendingBooks[root]~=page or combat() then return end
+                        if pendingBooks[root]~=page then return end
+                        if combat() then
+                            if C.setBookRedirect then C.setBookRedirect(root,false) end
+                            return
+                        end
                         pendingBooks[root]=nil
                         if C.currentPage and C.currentPage()==page then closeBookWindow(root) end
+                        if C.setBookRedirect then C.setBookRedirect(root,false) end
                     end)
                 end)
                 f:HookScript("OnHide",function()
                     if closingBooks[root] then return end
+                    if C.setBookRedirect then C.setBookRedirect(root,false) end
                     if pendingBooks[root]==page then pendingBooks[root]=nil end
                     local cur=C.currentPage and C.currentPage()
                     if cur==page and back[page] and C.selectPage then C.selectPage(back[page],true) end
@@ -85,6 +93,7 @@ local function followFrame(page,names,onOpen)
             if requested==page then
                 pendingBooks[root]=nil
                 if C.currentPage and C.currentPage()==page then closeBookWindow(root) end
+                if C.setBookRedirect then C.setBookRedirect(root,false) end
             end
         end
     end)
