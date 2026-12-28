@@ -121,6 +121,11 @@ function C.newPadView(dock,row)
     if self.state.SetMaxLines then self.state:SetMaxLines(3) end
     self.layer=C.label(holder,20,{.9,.8,.55})
     self.layer:SetFont(STANDARD_TEXT_FONT,20,"OUTLINE")
+    self.zoomLabel="R Zoom"
+    local atlas="Gamepad_Gen_RStick_32"
+    if C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas) then
+        self.zoomLabel="|A:"..atlas..":14:14|a Zoom"
+    end
     self.layer:SetJustifyH("CENTER")
     if self.layer.SetWordWrap then self.layer:SetWordWrap(false) end
     -- (both placed by placeCrosses, between the crosses)
@@ -160,7 +165,7 @@ function view:placeCrosses(dcx,fcx)
     if self.textNarrow~=narrow then
         self.textNarrow=narrow
         self.state:SetFont(STANDARD_TEXT_FONT,narrow and 12 or 14,"")
-        self.layer:SetFont(STANDARD_TEXT_FONT,narrow and 17 or 20,"OUTLINE")
+        self.layer:SetFont(STANDARD_TEXT_FONT,self.zoomHint and 14 or narrow and 17 or 20,"OUTLINE")
     end
     self.state:SetWidth(w)
     self.state:ClearAllPoints()
@@ -938,7 +943,12 @@ function view:update(force)
     if form~="none" then parts[#parts+1]=form:sub(1,1):upper()..form:sub(2) end
     if CONDNAME[cond]~="" then parts[#parts+1]=CONDNAME[cond] end
     self.state:SetText(table.concat(parts," • "))
-    self.layer:SetText(hold=="lb|" and "Hold LB" or hold=="rb|" and "Hold RB" or hold=="lbrb|" and "Right stick: Zoom" or LAYERNAME[layer])
+    local zoomHint=hold=="lbrb|"
+    if zoomHint~=self.zoomHint then
+        self.zoomHint=zoomHint
+        self.layer:SetFont(STANDARD_TEXT_FONT,zoomHint and 14 or self.textNarrow and 17 or 20,"OUTLINE")
+    end
+    self.layer:SetText(zoomHint and self.zoomLabel or hold=="lb|" and "Hold LB" or hold=="rb|" and "Hold RB" or LAYERNAME[layer])
 end
 do
     local ev=CreateFrame("Frame")
