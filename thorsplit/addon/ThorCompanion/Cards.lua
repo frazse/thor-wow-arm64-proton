@@ -869,9 +869,18 @@ function C.auraRow(parent,unit,filter,max,size)
     if InCombatLockdown and InCombatLockdown() then return end
     local c=auraContainer(parent)
     if not c then return end
-    local ok=pcall(c.AddAuraGroup,c,"tcRow",filter,{maxFrameCount=max,sortMethod=sortMethod("Expiration"),
+    local ok=pcall(c.AddAuraGroup,c,"tcRow",filter,{maxFrameCount=max,sortMethod=sortMethod("ExpirationOnly") or sortMethod("Expiration"),
         layout={elementSpacing=2,groupSpacing=2,elementWidth=size,elementHeight=size,layoutIndex=1},
-        initializeFrame=function(slot) pcall(slot.SetSize,slot,size,size); pcall(dressIcon,slot) end})
+        initializeFrame=function(slot)
+            pcall(slot.SetSize,slot,size,size)
+            pcall(dressIcon,slot)
+            if slot.SetDurationText then
+                local timer=slot:CreateFontString(nil,"OVERLAY")
+                timer:SetFont(STANDARD_TEXT_FONT,10,"OUTLINE")
+                timer:SetPoint("TOP",0,-1)
+                pcall(slot.SetDurationText,slot,timer)
+            end
+        end})
     if not ok then pcall(c.Hide,c) return end
     pcall(c.SetSize,c,max*(size+2),size)
     pcall(c.SetUnit,c,unit)

@@ -13,9 +13,17 @@ local function aura(index,filter)
         end
     end
 end
-local function update(slot,a)
+local function timeLeft(seconds)
+    if seconds<=0 then return "" end
+    if seconds>=3600 then return math.ceil(seconds/3600).."h" end
+    if seconds>=60 then return math.ceil(seconds/60).."m" end
+    return math.ceil(seconds).."s"
+end
+
+local function update(slot,a,now)
     slot.frame:SetShown(a~=nil)
     slot.extra:Hide()
+    slot.timer:SetText("")
     if not a then return end
     slot.icon:Show()
     local ok=pcall(slot.icon.SetTexture,slot.icon,a.icon)
@@ -28,6 +36,7 @@ local function update(slot,a)
             pcall(slot.cd.SetCooldown,slot.cd,expires-duration,duration)
         end
         slot.cd:Show()
+        slot.timer:SetText(timeLeft(expires-now))
     else
         if slot.cd.Clear then pcall(slot.cd.Clear,slot.cd) end
         slot.cd:Hide()
@@ -62,10 +71,12 @@ function C.newHomeAuras(parent,level)
             labels:SetAllPoints(f); labels:SetFrameLevel(level+3)
             local count=C.label(labels,10); count:SetFont(STANDARD_TEXT_FONT,10,"OUTLINE")
             count:SetPoint("BOTTOMRIGHT",-1,1)
+            local timer=C.label(labels,10); timer:SetFont(STANDARD_TEXT_FONT,10,"OUTLINE")
+            timer:SetPoint("TOP",0,-1)
             local extra=C.label(labels,12); extra:SetFont(STANDARD_TEXT_FONT,12,"OUTLINE")
             extra:SetPoint("CENTER")
             f:Hide()
-            list[i]={frame=f,icon=icon,count=count,cd=cd,extra=extra}
+            list[i]={frame=f,icon=icon,count=count,cd=cd,extra=extra,timer=timer}
         end
     end
     -- In combat your auras can't be read by addons: then the game draws
@@ -85,19 +96,28 @@ function C.newHomeAuras(parent,level)
         return overlay.rows[filter] or nil
     end
     function overlay:refresh()
+        local now=GetTime()
         for filter,list in pairs(self.groups) do
-            local active={}
+            local active,opaque={},false
             for i=1,40 do
                 local a=aura(i,filter)
                 if not a then break end
-                active[#active+1]=a
+                local expires=C.number(a.expirationTime)
+                if not C.readable(a.expirationTime) then opaque=true end
+                active[#active+1]={aura=a,index=i,expires=expires and expires>0 and expires or math.huge}
             end
             local row=gameRow(filter)
-            if row then row:SetAlpha(#active==0 and 1 or 0) end
+            local useNative=row and (#active==0 or opaque)
+            if row then row:SetAlpha(useNative and 1 or 0) end
+            if useNative then active={} end
+            table.sort(active,function(a,b)
+                if a.expires==b.expires then return a.index<b.index end
+                return a.expires<b.expires
+            end)
             for i,slot in ipairs(list) do
-                update(slot,active[i])
+                update(slot,active[i] and active[i].aura,now)
                 if i==#list and #active>#list then
-                    slot.icon:Hide(); slot.cd:Hide(); slot.count:SetText("")
+                    slot.icon:Hide(); slot.cd:Hide(); slot.count:SetText(""); slot.timer:SetText("")
                     slot.extra:SetText("+"..(#active-#list+1)); slot.extra:Show()
                 end
             end
