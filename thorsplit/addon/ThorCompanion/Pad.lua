@@ -259,19 +259,6 @@ end
 -- command bound straight.
 -- pad-mod: a trigger held, from the emulated modifiers (trig-m) or the
 -- controller (trig-p); Start / Select / sticks / LB / RB follow it.
--- Mirror the native X button's interaction cases before its attack fallback.
--- Leave native input alone on clients that cannot report these predicates.
-local function hasXInteraction()
-    if not (UnitHasLootInteraction and UnitIsInteractable and UnitIsInInteractRange and UnitExists) then return true end
-    local ok,available=pcall(function()
-        if C_PetInfo and C_PetInfo.IsPetOrderMoveToPending and C_PetInfo.IsPetOrderMoveToPending() then return true end
-        local soft=UnitExists("softinteract") or (UnitIsGameObject and UnitIsGameObject("softinteract"))
-        if soft and UnitIsInInteractRange("softinteract") then return true end
-        return UnitExists("target") and (UnitHasLootInteraction("target") or UnitIsInteractable("target"))
-    end)
-    return not ok or not C.readable(available) or available==true
-end
-
 local SETTRIG=[[
 local held=(self:GetAttribute("trig-m") or self:GetAttribute("trig-p")) and "1" or "0"
 if self:GetAttribute("pad-mod")~=held then
@@ -301,15 +288,7 @@ for i=1,(self:GetAttribute("count") or 0) do
             local set=self:GetAttribute(list..":"..j)
             kind=b:GetAttribute("k:"..set..":"..layer)
             if kind then
-                -- Bare X still loots with the hostile set selected. Attack
-                -- binds on trigger and shoulder layers are unaffected.
-                local hostileX=layer=="bare" and b:GetAttribute("interactkey")
-                    and (set=="hostile" or set:sub(1,8)=="hostile:")
-                if hostileX and (self:GetAttribute("pad-xcombat")~="1" or self:GetAttribute("pad-xloot")=="1") then
-                    kind=nil
-                else
-                    val=b:GetAttribute("v:"..set..":"..layer)
-                end
+                val=b:GetAttribute("v:"..set..":"..layer)
                 break
             end
         end
@@ -369,11 +348,6 @@ for i=1,(self:GetAttribute("count") or 0) do
         if run and plain and self:GetAttribute("pad-mod")=="1" then
             need[plain]=true
         end
-    end
-    if b:GetAttribute("interactkey") and self:GetAttribute("guard-x") and self:GetAttribute("pad-xcombat")~="1"
-        and self:GetAttribute("pad-mod")~="1" then
-        local plain=b:GetAttribute("L:bare")
-        if plain and not cmd[plain] then need[plain]=true end
     end
     -- A binding key of ours only while it has something to do in the
     -- current state; otherwise the game's own binding is left alone.
@@ -469,8 +443,6 @@ if kind=="spell" or kind=="item" or kind=="macro" then
     self:SetAttribute(kind=="macro" and "macrotext" or kind,val)
     return
 end
-if not kind and layer=="bare" and self:GetAttribute("interactkey") and owner:GetAttribute("guard-x")
-    and owner:GetAttribute("pad-xcombat")~="1" then return false end
 local form=owner:GetAttribute("pad-form") or "none"
 local slot=form~="none" and self:GetAttribute("bleed:"..form..":"..layer)
 -- the game's own button for this key and layer: the action it holds now
@@ -534,8 +506,6 @@ local function ensureHeader()
     header:SetAttribute("_onstate-pad",[[self:SetAttribute("pad-state",newstate) self:RunAttribute("resolve")]])
     header:SetAttribute("_onstate-padform",[[self:SetAttribute("pad-form",newstate) self:RunAttribute("resolve")]])
     header:SetAttribute("settrig",SETTRIG)
-    header:SetAttribute("_onstate-xcombat",[[self:SetAttribute("pad-xcombat",newstate) self:RunAttribute("resolve")]])
-    header:SetAttribute("_onstate-xloot",[[self:SetAttribute("pad-xloot",newstate) self:RunAttribute("resolve")]])
     header:SetAttribute("_onstate-padmodkey",[[self:SetAttribute("trig-m",tostring(newstate)=="1" and 1 or nil) self:RunAttribute("settrig")]])
     return header
 end
@@ -727,8 +697,6 @@ function P.apply()
     pending=false
     local h=ensureHeader()
     UnregisterStateDriver(h,"pad")
-    UnregisterStateDriver(h,"xcombat")
-    UnregisterStateDriver(h,"xloot")
     ClearOverrideBindings(h)
     if not P.enabled() then return false,P.blocked() end
     local p=P.profile()
@@ -760,8 +728,7 @@ function P.apply()
                 if GetBindingAction(combo,true)=="TOGGLEAUTORUN" then nativeRun=true; break end
             end
         end
-        local interactKey=key=="X" and not account().nativeX and _G.GamepadMainActionBarFrame~=nil
-        local used=nativeRun or interactKey
+        local used=nativeRun
         for _,keys in pairs(bleed) do if keys[key] then used=true end end
         for name in pairs(p.sets) do
             for _,layer in ipairs(P.LAYERS) do
@@ -785,7 +752,6 @@ function P.apply()
             for n,c in ipairs(combos) do b:SetAttribute("combo"..n,c) end
             b:SetAttribute("combos",#combos)
             b:SetAttribute("face",(key=="A" or key=="B" or key=="X" or key=="Y") or nil)
-            b:SetAttribute("interactkey",interactKey or nil)
             b:SetAttribute("stick",stick or nil)
             b:SetAttribute("stickautorun",nativeRun or nil)
             b:SetAttribute("menukey",(key=="L3" or key=="R3" or key=="ST" or key=="SE") or nil)
@@ -891,9 +857,6 @@ function P.apply()
         end
     end
     h:SetAttribute("count",count)
-    h:SetAttribute("guard-x",not account().nativeX and not hasXInteraction() or nil)
-    RegisterStateDriver(h,"xcombat","[combat] 1; 0")
-    RegisterStateDriver(h,"xloot","[dead] 1; 0")
     for _,cond in ipairs({"F","H","N"}) do
         for _,f in ipairs(formList) do
             local base="order:"..cond..":"..f
@@ -917,12 +880,7 @@ function P.apply()
 end
 function P.disable()
     if combat() then pending=true; return end
-    if header then
-        UnregisterStateDriver(header,"pad")
-        UnregisterStateDriver(header,"xcombat")
-        UnregisterStateDriver(header,"xloot")
-        ClearOverrideBindings(header)
-    end
+    if header then UnregisterStateDriver(header,"pad"); ClearOverrideBindings(header) end
     P.applied=nil
 end
 
@@ -1344,13 +1302,6 @@ trig:SetScript("OnUpdate",function(_,dt)
     local held=layer~="bare"
     local h=P.header()
     local want=held and "1" or "0"
-    if h and not account().nativeX then
-        local guard=not hasXInteraction() or nil
-        if h:GetAttribute("guard-x")~=guard then
-            h:SetAttribute("guard-x",guard)
-            h:Execute([[self:RunAttribute("resolve")]])
-        end
-    end
     if h and h:GetAttribute("pad-mod")~=want then
         trigHeld=held
         h:SetAttribute("trig-p",held and 1 or nil)
@@ -1531,10 +1482,6 @@ function P.command(rest)
         P.apply()
     elseif cmd=="on" then account().off=nil; P.apply(); say("Controller bar on. "..(P.blocked() or ""))
     elseif cmd=="off" then account().off=true; P.disable(); say("Controller bar off.")
-    elseif cmd=="interact" and (arg=="safe" or arg=="native") then
-        account().nativeX=arg=="native" or nil
-        P.apply()
-        say(arg=="native" and "X uses WoW’s default interaction and attack." or "X requires an interaction outside combat.")
     elseif cmd=="default" then
         if arg=="make" then P.makeDefault(); say("This character's binds (without class spells) are now the default for all characters.")
         elseif arg=="load" or arg=="fill" then
@@ -1722,6 +1669,6 @@ function P.command(rest)
         say(string.format("Controller bar: %s. %d binds, hostile set: %s.",P.applied and "on" or (P.blocked() or "off"),n,p.hostileMode))
         local m=P.triggerMods()
         if not (m.lt and m.rt) then say("LT / RT are not set as modifiers in the game's controller settings: LT and RT layers can't bind.") end
-        say("pad import | on | off | default | mode target/combat/off | interact safe/native")
+        say("pad import | on | off | default | mode target/combat/off")
     end
 end
