@@ -870,6 +870,7 @@ function C.auraRow(parent,unit,filter,max,size)
     local c=auraContainer(parent)
     if not c then return end
     local ok=pcall(c.AddAuraGroup,c,"tcRow",filter,{maxFrameCount=max,sortMethod=sortMethod("ExpirationOnly") or sortMethod("Expiration"),
+        sortDirection=(AuraContainerSortDirection and AuraContainerSortDirection.Reverse) or 1,
         layout={elementSpacing=2,groupSpacing=2,elementWidth=size,elementHeight=size,layoutIndex=1},
         initializeFrame=function(slot)
             pcall(slot.SetSize,slot,size,size)

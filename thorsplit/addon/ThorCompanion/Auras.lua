@@ -112,7 +112,7 @@ function C.newHomeAuras(parent,level)
             if useNative then active={} end
             table.sort(active,function(a,b)
                 if a.expires==b.expires then return a.index<b.index end
-                return a.expires<b.expires
+                return a.expires>b.expires
             end)
             for i,slot in ipairs(list) do
                 update(slot,active[i] and active[i].aura,now)
