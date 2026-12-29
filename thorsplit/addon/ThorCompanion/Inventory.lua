@@ -1548,11 +1548,7 @@ do
     local equippedBySlot,equippedReady={},false
     local schedule,selfLootPats,selfMoneyPats,pumpUpgradePrompt,scanLootedGear
     local function clear(t) for k in pairs(t) do t[k]=nil end end
-    local function alertsMode()
-        local m=C.db and C.db.lootAlerts
-        if m=="off" or m=="open" then return m end
-        return "all"
-    end
+    -- (one of the game's message texts as a pattern)
     local function fmtPattern(fmt)
         if type(fmt)~="string" then return nil end
         local out=fmt:gsub("%%%d?%$?s","\1"):gsub("%%%d?%$?d","\2")
@@ -1560,6 +1556,7 @@ do
         out=out:gsub("\1","(.+)"):gsub("\2","(%%d+)")
         return "^"..out.."$"
     end
+    C.messagePattern=fmtPattern
     local function isSelfLootMsg(msg)
         if not selfLootPats then
             selfLootPats={}
@@ -1653,7 +1650,7 @@ do
             local cur=GetInventoryItemLink and C.text(GetInventoryItemLink("player",slot)) or ""
             local prev=equippedBySlot[slot]
             equippedBySlot[slot]=cur~="" and cur or nil
-            if cur~="" and cur~=prev and alertsMode()=="all" and C.toast then
+            if cur~="" and cur~=prev and C.toastOn("equip") and C.toast then
                 local icon,r,g,b=itemVisual(cur)
                 local slotName=C.slotLabel and C.slotLabel(slot)
                 C.toast("Equipped "..cur..(slotName and ("  |cff9fb3c4("..slotName..")|r") or ""),icon,r,g,b)
@@ -1723,7 +1720,7 @@ do
         if DEFAULT_CHAT_FRAME then
             DEFAULT_CHAT_FRAME:AddMessage("|cff7fd4f5ThorCompanion|r "..msg)
         end
-        if alertsMode()~="off" and C.toast then
+        if C.toastOn("open") and C.toast then
             C.toast(msg,cur.icon,cur.hasQuest and 1 or .95,cur.hasQuest and .82 or .78,cur.hasQuest and .18 or .32,cur.hasQuest and {quest=true} or nil)
         end
         if C.currentPage and C.currentPage()=="bags" then
@@ -2113,16 +2110,19 @@ do
                 addLoot(cur,link,qty,link:match("item:(%d+)") or link)
                 return
             end
-            if alertsMode()=="all" and C.toast then
+            local quest=isQuestLoot(link)
+            if C.toastOn(quest and "quest" or "loot") and C.toast then
                 local icon,r,g,b,q=itemVisual(link)
-                local quest=isQuestLoot(link)
                 if quest and (not q or q<2) then r,g,b=1,.82,.18 end
-                C.toast("Looted "..link..(qty>1 and (" x"..qty) or "")..(quest and "  |cffffd100[Quest]|r" or ""),icon,r,g,b,quest and {quest=true} or nil)
+                local text="Looted "..link..(qty>1 and (" x"..qty) or "")
+                local key=quest and "quest:"..(link:match("item:(%d+)") or link) or nil
+                C.toast(text..(quest and "  |cffffd100[Quest]|r" or ""),icon,r,g,b,quest and {quest=true,key=key} or nil)
+                if quest then C.toastQuestCount(key,text,link) end
             end
             return
         elseif event=="CHAT_MSG_SKILL" then
             local msg=C.text(arg1)
-            if msg~="" and alertsMode()=="all" and C.toast then skillToast(msg) end
+            if msg~="" and C.toastOn("skill") and C.toast then skillToast(msg) end
             return
         elseif event=="CHAT_MSG_MONEY" then
             local msg=C.text(arg1)
@@ -2134,7 +2134,7 @@ do
                 addLoot(cur,coin,1,"money:"..coin)
                 return
             end
-            if alertsMode()=="all" and C.toast then
+            if C.toastOn("coin") and C.toast then
                 C.toast("Looted "..coin,"Interface/Icons/INV_Misc_Coin_01",.95,.82,.25)
             end
             return
@@ -2145,4 +2145,253 @@ do
         elseif event=="UNIT_SPELLCAST_STOP" and arg1~="player" then return end
         schedule()
     end)
+end
+
+-- Toast messages. Loot, coins, containers, gear and skills are sent from the
+-- code above; the rest from here. Settings > Toasts picks which ones show.
+C.TOASTS={
+    {"loot","Loot"},{"quest","Quest items"},{"coin","Coins"},{"open","Containers"},
+    {"equip","Gear equipped"},{"skill","Skill-ups"},{"level","Level up"},{"rep","Reputation"},
+    {"mail","New mail"},{"rested","Rested used up"},{"worn","Worn gear"},{"friend","Friends online"},
+}
+local TOAST_OFF={worn=true,friend=true} -- (until picked)
+function C.toastOn(kind)
+    local db=C.db
+    if not db then return false end
+    local set=db.toasts
+    if set and set[kind]~=nil then return set[kind] end
+    -- (the earlier "Loot alerts" choice: all, containers only, none)
+    local old=db.lootAlerts
+    if old=="off" or old=="open" then
+        if kind=="open" then return old=="open" end
+        if kind=="loot" or kind=="quest" or kind=="coin" or kind=="equip" or kind=="skill" then return false end
+    end
+    return not TOAST_OFF[kind]
+end
+function C.setToast(kind,on)
+    C.db.toasts=C.db.toasts or {}
+    C.db.toasts[kind]=on and true or false
+end
+do
+    local function later(s,fn) if C_Timer and C_Timer.After then C_Timer.After(s,fn) else fn() end end
+    local function show(kind,...) if C.toastOn(kind) and C.toast then C.toast(...) end end
+
+    -- "3/8" of the quest objective an item counts for. The quest log is a
+    -- moment behind the loot message, so it's asked twice, a little later.
+    local function questCount(id,name)
+        local q=C_QuestLog
+        if not (q and q.GetNumQuestLogEntries and q.GetInfo and q.GetQuestObjectives) then return end
+        local ok,n=pcall(q.GetNumQuestLogEntries)
+        for i=1,ok and C.number(n) or 0 do
+            local good,info=pcall(q.GetInfo,i)
+            local quest=good and C.readable(info) and type(info)=="table" and not info.isHeader and C.number(info.questID)
+            local fine,goals
+            if quest then fine,goals=pcall(q.GetQuestObjectives,quest) end
+            if fine and C.readable(goals) and type(goals)=="table" then
+                for _,goal in ipairs(goals) do
+                    if C.text(goal.type)=="item" then
+                        local text=C.text(goal.text):gsub("%s*%b()%s*$","")
+                        local label=text:match("^(.-):%s*%d+%s*/%s*%d+%s*$") or text:match("^%s*%d+%s*/%s*%d+%s+(.+)$")
+                        if (id and C.number(goal.itemID)==id) or (name and label and label:lower()==name:lower()) then
+                            local have,need=C.number(goal.numFulfilled),C.number(goal.numRequired)
+                            if have and need and need>0 then return math.min(have,need),need end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    function C.toastQuestCount(key,text,link)
+        local id,name=tonumber(link:match("item:(%d+)")),link:match("|h%[(.-)%]|h")
+        local function put()
+            local have,need=questCount(id,name)
+            if have then
+                C.retoast(key,text..(have>=need and "  |cff66dd77" or "  |cffffd100")..have.."/"..need..(have>=need and " done" or "").."|r")
+            end
+        end
+        later(.4,put); later(1.2,put)
+    end
+
+    -- Reputation: "Reputation with Ironforge increased by 75.". A turn-in
+    -- sends several at once, shown together; a single one with its standing.
+    local repUp,repDown,repNew
+    local gained,order
+    local function standing(name)
+        local R=C_Reputation
+        if not (R and R.GetNumFactions and R.GetFactionDataByIndex) then return end
+        local ok,n=pcall(R.GetNumFactions)
+        for i=1,ok and C.number(n) or 0 do
+            local good,d=pcall(R.GetFactionDataByIndex,i)
+            if good and C.readable(d) and type(d)=="table" and C.text(d.name)==name then
+                local reaction,cur=C.number(d.reaction),C.number(d.currentStanding)
+                local lo,hi=C.number(d.currentReactionThreshold),C.number(d.nextReactionThreshold)
+                local label=reaction and C.text(_G["FACTION_STANDING_LABEL"..reaction]) or ""
+                if label=="" then return end
+                if cur and lo and hi and hi>lo then return label.." "..(cur-lo).." / "..(hi-lo) end
+                return label
+            end
+        end
+    end
+    local REP="Interface/Icons/INV_Misc_Note_02"
+    local function flushRep()
+        local list,parts,sum=order,{},gained
+        order,gained=nil,nil
+        for _,name in ipairs(list or {}) do parts[#parts+1]=name.." "..(sum[name]>0 and "+" or "")..sum[name] end
+        if #parts==0 then return end
+        local extra=#parts==1 and standing(list[1])
+        local down=sum[list[1]]<0
+        show("rep",table.concat(parts,", ")..(extra and ("  |cff9fb3c4"..extra.."|r") or ""),REP,down and .9 or .35,down and .35 or .75,down and .3 or .55,
+            {key="rep:"..table.concat(list,",")})
+    end
+    local function reputation(msg)
+        if not repUp then
+            local P=C.messagePattern or function() end
+            repUp={P(_G.FACTION_STANDING_INCREASED) or "^Reputation with (.+) increased by (%d+)%.$"}
+            repDown={P(_G.FACTION_STANDING_DECREASED) or "^Reputation with (.+) decreased by (%d+)%.$"}
+            for _,g in ipairs({"FACTION_STANDING_INCREASED_ACCOUNT_WIDE"}) do repUp[#repUp+1]=P(_G[g]) end
+            for _,g in ipairs({"FACTION_STANDING_DECREASED_ACCOUNT_WIDE"}) do repDown[#repDown+1]=P(_G[g]) end
+        end
+        for sign,list in pairs({[1]=repUp,[-1]=repDown}) do
+            for _,pat in ipairs(list) do
+                local name,n=msg:match(pat)
+                -- (some languages put the number first)
+                if name and not tonumber(n) and tonumber(name) then name,n=n,name end
+                if name and tonumber(n) then
+                    if not order then order,gained={},{}; later(.25,flushRep) end
+                    if not gained[name] then order[#order+1]=name; gained[name]=0 end
+                    gained[name]=gained[name]+sign*tonumber(n)
+                    return
+                end
+            end
+        end
+    end
+    -- "You are now Honored with Ironforge."
+    local function newStanding(msg)
+        repNew=repNew or (C.messagePattern and C.messagePattern(_G.FACTION_STANDING_CHANGED)) or "^You are now (.+) with (.+)%.$"
+        local a,b=msg:match(repNew)
+        if a and b then show("rep",msg,REP,1,.82,.25,{key="standing:"..b,secs=8}); return true end
+    end
+
+    -- New mail: told once, and again when somebody else has written.
+    local mailSeen,mailOpen
+    local function mail(quiet)
+        local ok,has=pcall(HasNewMail or function() end)
+        if not (ok and C.readable(has) and has) then mailSeen=nil return end
+        local from={}
+        if GetLatestThreeSenders then
+            local got={pcall(GetLatestThreeSenders)}
+            for i=2,4 do local who=C.text(got[i]); if got[1] and who~="" then from[#from+1]=who end end
+        end
+        local who=table.concat(from,", ")
+        local old=mailSeen
+        mailSeen=who
+        if quiet or mailOpen or old==who or (old and who=="") then return end
+        show("mail",who~="" and ("New mail from "..who) or "You have new mail","Interface/Icons/INV_Letter_15",.45,.75,1,{key="mail",secs=8})
+    end
+
+    -- The rested bonus gone.
+    local rested
+    local function restedCheck()
+        local ok,v=pcall(GetXPExhaustion or function() end)
+        if not ok or not C.readable(v) then return end
+        v=C.number(v) or 0
+        if rested and rested>0 and v<=0 then
+            show("rested","Rested XP used up","Interface/Icons/Spell_Nature_Sleep",.65,.5,.95,{key="rested",secs=6})
+        end
+        rested=v
+    end
+
+    -- Worn gear: when something falls below 30%, and again when it breaks.
+    local wear={}
+    local function durability(quiet)
+        local low,broken={},{}
+        for slot=1,18 do
+            local ok,cur,max=pcall(GetInventoryItemDurability or function() end,slot)
+            cur,max=ok and C.number(cur),ok and C.number(max)
+            local state=cur and max and max>0 and (cur<=0 and 2 or cur/max<.3 and 1 or 0) or 0
+            if state>(wear[slot] or 0) then
+                local t=state==2 and broken or low
+                t[#t+1]=C.slotLabel and C.slotLabel(slot) or "An item"
+            end
+            wear[slot]=state
+        end
+        if quiet then return end
+        local icon="Interface/Icons/Trade_BlackSmithing"
+        if #broken>0 then show("worn","Broken: "..table.concat(broken,", "),icon,.95,.25,.2,{key="broken",secs=8}) end
+        if #low>0 then show("worn","Below 30%: "..table.concat(low,", "),icon,1,.65,.2,{key="worn",secs=6}) end
+    end
+
+    local friendOn
+    local function friend(msg)
+        friendOn=friendOn or (C.messagePattern and C.messagePattern(_G.ERR_FRIEND_ONLINE_SS)) or "^|Hplayer:(.-)|h%[(.-)%]|h has come online%.$"
+        local a,b=msg:match(friendOn)
+        if a then show("friend",(b or a).." is online","Interface/Icons/INV_Misc_GroupLooking",.4,.85,.5,{key="friend:"..(b or a)}) end
+    end
+    local function bnFriend(id)
+        local B=C_BattleNet
+        local ok,info=pcall(B and B.GetAccountInfoByID or function() end,id)
+        local game=ok and C.readable(info) and type(info)=="table" and info.gameAccountInfo
+        if type(game)~="table" or C.text(game.clientProgram)~=(_G.BNET_CLIENT_WOW or "WoW") then return end
+        local name,char=C.text(info.accountName),C.text(game.characterName)
+        if name=="" then name,char=char,"" end
+        if name~="" then show("friend",name..(char~="" and (" ("..char..")") or "").." is online","Interface/Icons/INV_Misc_GroupLooking",.4,.85,.5,{key="friend:"..(char~="" and char or name)}) end
+    end
+
+    local entered
+    local ev=CreateFrame("Frame")
+    for _,e in ipairs({"PLAYER_ENTERING_WORLD","PLAYER_LEVEL_UP","CHAT_MSG_COMBAT_FACTION_CHANGE","CHAT_MSG_SYSTEM","UPDATE_PENDING_MAIL","MAIL_SHOW","MAIL_CLOSED",
+        "UPDATE_EXHAUSTION","PLAYER_XP_UPDATE","UPDATE_INVENTORY_DURABILITY","BN_FRIEND_ACCOUNT_ONLINE"}) do
+        pcall(ev.RegisterEvent,ev,e)
+    end
+    ev:SetScript("OnEvent",function(_,event,arg)
+        if event=="PLAYER_ENTERING_WORLD" then
+            -- (what's true already isn't news; the game's numbers settle first)
+            entered=GetTime(); rested=nil
+            later(3,function() restedCheck(); durability(true); mail() end)
+        elseif event=="PLAYER_LEVEL_UP" then
+            local level=C.number(arg)
+            show("level",level and ("Level "..level.."!") or "Level up!","Interface/Icons/Spell_ChargePositive",1,.82,.25,{key="level",secs=8})
+        elseif event=="CHAT_MSG_COMBAT_FACTION_CHANGE" or event=="CHAT_MSG_SYSTEM" then
+            local msg=C.text(arg)
+            if msg=="" or newStanding(msg) then return end
+            if event=="CHAT_MSG_SYSTEM" then friend(msg) else reputation(msg) end
+        elseif event=="MAIL_SHOW" then mailOpen=true
+        elseif event=="MAIL_CLOSED" then later(2,function() mail(true); mailOpen=false end)
+        elseif not entered or GetTime()-entered<3 then return
+        elseif event=="UPDATE_PENDING_MAIL" then later(.5,mail)
+        elseif event=="UPDATE_EXHAUSTION" or event=="PLAYER_XP_UPDATE" then restedCheck()
+        elseif event=="UPDATE_INVENTORY_DURABILITY" then durability()
+        elseif event=="BN_FRIEND_ACCOUNT_ONLINE" and GetTime()-entered>10 then
+            -- (which game they're in is known a moment later)
+            local id=C.number(arg)
+            if id then later(2,function() bnFriend(id) end) end
+        end
+    end)
+
+    -- Settings > Toasts > Show examples: the ones switched on, one by one.
+    local EXAMPLES={
+        loot={"Looted |cffffffff[Linen Cloth]|r x2","INV_Fabric_Linen_01",.8,.8,.8},
+        quest={"Looted |cffffffff[Carved Stone Idol]|r  |cffffd1003/8|r","INV_Misc_StoneTablet_05",1,.82,.18},
+        coin={"Looted "..(C.money and C.money(1234) or "12s 34c"),"INV_Misc_Coin_01",.95,.82,.25},
+        open={"Opened Small Chest -> |cffffffff[Linen Cloth]|r","INV_Box_01",.95,.78,.32},
+        equip={"Equipped |cff1eff00[Green Cloak]|r  |cff9fb3c4(Back)|r","INV_Misc_Cape_01",.12,1,0},
+        skill={"Tailoring  57|cff9fb3c4 / 150|r","Trade_Tailoring",.45,.62,1},
+        level={"Level 20!","Spell_ChargePositive",1,.82,.25},
+        rep={"Ironforge +75  |cff9fb3c4Friendly 1275 / 6000|r","INV_Misc_Note_02",.35,.75,.55},
+        mail={"New mail from Auction House","INV_Letter_15",.45,.75,1},
+        rested={"Rested XP used up","Spell_Nature_Sleep",.65,.5,.95},
+        worn={"Below 30%: Chest, Feet","Trade_BlackSmithing",1,.65,.2},
+        friend={"A friend is online","INV_Misc_GroupLooking",.4,.85,.5},
+    }
+    function C.toastExamples()
+        local at=0
+        for _,t in ipairs(C.TOASTS) do
+            local e=EXAMPLES[t[1]]
+            if e and C.toastOn(t[1]) then
+                later(at,function() C.toast(e[1],"Interface/Icons/"..e[2],e[3],e[4],e[5],{key="example:"..t[1],quest=t[1]=="quest"}) end)
+                at=at+1.2
+            end
+        end
+        return at>0
+    end
 end

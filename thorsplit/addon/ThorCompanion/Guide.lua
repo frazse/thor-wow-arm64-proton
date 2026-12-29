@@ -203,8 +203,34 @@ local function drawPin(P,id,layer,pin,compact)
     else size=math.max(8,math.min(26,size)) end
     P.pins[#P.pins+1]={x=x,y=y,atlas=atlas~="" and atlas or nil,texture=texture,uv=pin.uv,
         r=r,g=g,b=b,a=a,size=size,sub=layer=="gather" and 3 or 4,layer=layer,
+        -- the steps after this one come as a number and a colour, no picture
+        text=not texture and atlas=="" and C.text(pin.text)~="" and C.text(pin.text) or nil,
         onClick=(layer=="nav.spots" or layer=="nav.goals") and type(pin.onClick)=="function" and pin.onClick or nil}
     return true
+end
+-- A numbered pin: the disc with a dark rim, its number on top. i: the pin's
+-- place in the pool; no p hides what an earlier pin left there.
+local function paintNumber(m,i,t,p)
+    m.numbers=m.numbers or {}
+    local n=m.numbers[i]
+    if not (p and p.text) then
+        if n then n.rim:Hide(); n.label:Hide() end
+        return
+    end
+    if not n then
+        n={rim=m.art:CreateTexture(nil,"OVERLAY",nil,5),label=m.art:CreateFontString(nil,"OVERLAY")}
+        n.rim:SetTexture("Interface/CharacterFrame/TempPortraitAlphaMask")
+        n.label:SetDrawLayer("OVERLAY",7)
+        m.numbers[i]=n
+    end
+    if t.SetDrawLayer then t:SetDrawLayer("OVERLAY",6) end
+    n.rim:SetVertexColor(0,0,0,p.a)
+    n.rim:SetSize(p.size+2,p.size+2)
+    n.rim:ClearAllPoints(); n.rim:SetPoint("CENTER",t,"CENTER"); n.rim:Show()
+    n.label:SetFont(STANDARD_TEXT_FONT,math.max(8,p.size*.65),"OUTLINE")
+    n.label:SetText(p.text)
+    n.label:SetTextColor(1,1,1,math.max(p.a,.75)) -- (readable on the faint far steps)
+    n.label:ClearAllPoints(); n.label:SetPoint("CENTER",t,"CENTER"); n.label:Show()
 end
 local function paintPin(m,p)
     local x,y=m:normalized(p.x,p.y)
@@ -226,11 +252,12 @@ local function paintPin(m,p)
     if t.SetDrawLayer then t:SetDrawLayer("OVERLAY",p.sub) end
     -- Keep icon edges inside the image.
     local w,h=m.art:GetWidth(),m.art:GetHeight()
-    local size=(atlasOK or p.texture) and p.size or p.size*.6
+    local size=(atlasOK or p.texture or p.text) and p.size or p.size*.6
     t:SetSize(size,size)
     t:ClearAllPoints()
     t:SetPoint("CENTER",m.art,"TOPLEFT",math.max(size/2,math.min(w-size/2,x*w/100)),
         -math.max(size/2,math.min(h-size/2,y*h/100)))
+    paintNumber(m,m.pinCount,t,p)
     t:Show()
 end
 local function paint(m,P)
@@ -256,7 +283,7 @@ local function paint(m,P)
         end
     end
     for i=m.lineCount+1,#m.lines do m.lines[i]:Hide() end
-    for i=m.pinCount+1,#m.pins do m.pins[i]:Hide() end
+    for i=m.pinCount+1,#m.pins do m.pins[i]:Hide(); paintNumber(m,i) end
     for i=m.fillCount+1,#m.fills do m.fills[i]:Hide() end
 end
 -- Cache the zone subset of larger Polestar layers. Camera movement should

@@ -63,10 +63,6 @@ local ROWS={
         get=function() return C.db.autoOpen and "on" or "off" end,
         set=function(v) C.db.autoOpen=v=="on"; if C.syncAutoOpen then C.syncAutoOpen() end end,
         combatAllowed=true},
-    {label="Loot alerts",choices={{"all","All"},{"open","Containers"},{"off","Off"}},
-        get=function() return C.db.lootAlerts or "all" end,
-        set=function(v) C.db.lootAlerts=v end,
-        combatAllowed=true},
     {label="Equip upgrades",choices={{"ask","Ask"},{"off","Off"}},
         get=function() return C.db.equipPrompt==false and "off" or "ask" end,
         set=function(v) C.db.equipPrompt=v=="ask"; if C.syncEquipPrompt then C.syncEquipPrompt() end end,
@@ -112,6 +108,10 @@ local SCREENROWS={
     {label="Frames",toggles={{"target","Target"},{"party","Party"},{"raid","Raid"},{"chat","Chat"},{"tracker","Quest tracker"}},get=hideGet,set=hideSet},
     {label="Cast bar",choices={{"ours","Home's"},{"game","The game's"}},get=function() return C.db.gameCastbar=="show" and "game" or "ours" end,
         set=function(v) C.db.gameCastbar=v=="game" and "show" or nil; if C.syncGameCastbar then C.syncGameCastbar() end end},
+}
+local TOASTROWS={
+    {head="Toast messages (lit = shown)"},
+    {label="Show",toggles=C.TOASTS,get=C.toastOn,set=function(k) C.setToast(k,not C.toastOn(k)) end},
 }
 
 function settings:closeDropdown()
@@ -218,10 +218,10 @@ function settings:build(frame)
     -- General | Binds
     self.view="general"
     self.tabs={}
-    for i,v in ipairs({{"general","General"},{"screen","Main screen"},{"binds","Binds"}}) do
+    for i,v in ipairs({{"general","General"},{"screen","Main screen"},{"toasts","Toasts"},{"binds","Binds"}}) do
         local b,bg,lab=C.button(frame,v[2],100,26,function() self:closeDropdown(); self.view=v[1]; C.refresh() end)
         -- (up in the page's header)
-        b:SetPoint("BOTTOMRIGHT",frame,"TOPRIGHT",-(3-i)*104-10,14)
+        b:SetPoint("BOTTOMRIGHT",frame,"TOPRIGHT",-(4-i)*104-10,14)
         lab:SetFont(STANDARD_TEXT_FONT,13,"")
         self.tabs[v[1]]=bg
     end
@@ -237,6 +237,15 @@ function settings:build(frame)
     self.rows={}
     self:rowsIn(self.general,ROWS,true)
     self:rowsIn(self.screen,SCREENROWS,false)
+    self.toasts=CreateFrame("Frame",nil,frame)
+    self.toasts:SetPoint("TOPLEFT"); self.toasts:SetPoint("BOTTOMRIGHT",0,-36)
+    local y=self:rowsIn(self.toasts,TOASTROWS,false)
+    local try=C.button(self.toasts,"Show examples",150,30,function()
+        self.toastNote:SetText(C.toastExamples() and "One after the other, down here." or "Everything is switched off.")
+    end)
+    try:SetPoint("TOPLEFT",LABELW,-y-12)
+    self.toastNote=C.label(self.toasts,12,{.62,.69,.75})
+    self.toastNote:SetPoint("LEFT",try,"RIGHT",12,0)
     self.status=C.label(self.general,12,{.9,.75,.45})
     self.status:SetPoint("BOTTOMLEFT",4,4)
     self.status:SetWidth(568)
@@ -293,13 +302,14 @@ function settings:rowsIn(frame,list,useDrops)
             self.rows[#self.rows+1]=r
         end
     end
+    return y
 end
 function settings:refresh()
     for k,bg in pairs(self.tabs) do
         if k==self.view then C.chrome(bg,"active") else C.chrome(bg,"choice") end
     end
     local binds=self.view=="binds"
-    self.general:SetShown(self.view=="general"); self.screen:SetShown(self.view=="screen"); self.bindsFrame:SetShown(binds)
+    self.general:SetShown(self.view=="general"); self.screen:SetShown(self.view=="screen"); self.toasts:SetShown(self.view=="toasts"); self.bindsFrame:SetShown(binds)
     if binds then
         if C.bindsPanel then C.bindsPanel:refresh() end
         return

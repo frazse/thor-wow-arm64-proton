@@ -639,6 +639,9 @@ function prof:build(frame)
     self.qtyMinus:SetPoint("BOTTOMLEFT",6,74)
     self.qtyPlus=C.button(d,"+",34,25,function() self.quantity=math.min(999,self.quantity+1); C.refresh() end)
     self.qtyPlus:SetPoint("BOTTOMRIGHT",-6,74)
+    for _,b in ipairs({self.qtyMinus,self.qtyPlus,self.catBtn,self.makeBtn,self.guideBtn}) do
+        b:HookScript("OnMouseDown",function() self:tap(function() self:openLive() end) end)
+    end
     self.qtyText=C.label(d,12)
     self.qtyText:SetPoint("BOTTOM",0,80)
     self.craftRequirement=C.label(d,12,{1,.78,.45})
@@ -650,7 +653,10 @@ function prof:build(frame)
     self.acts={}
     for i,a in ipairs({{"Create 1",1},{"Create 5","quantity"},{"Create all","all"},{"Track",nil}}) do
         local col,row=(i-1)%2,math.floor((i-1)/2)
-        local b,bg,l=C.button(d,a[1],106,30,function() self:act(a[2],a[1]) end)
+        local b,bg,l=C.button(d,a[1],106,30,function() self:tap(function() self:act(a[2],a[1]) end) end)
+        -- (the profession opens as the finger lands, so it's usually open
+        -- when it lifts and the same tap can craft)
+        if i<=3 then b:HookScript("OnMouseDown",function() self:tap(function() self:openLive() end) end) end
         b:SetPoint("BOTTOMLEFT",6+col*112,40-row*34)
         l:SetFont(STANDARD_TEXT_FONT,12,"")
         if i<=3 then C.chrome(bg,"craft") end
@@ -704,22 +710,44 @@ local function tradeSkillLine(plist,name,recipes,recipeID)
         return num(parentLine) or num(recipeLine)
     end
 end
+-- What happened to each Create, for when one doesn't start: written to
+-- ThorCompanionAccountDB.craftLog on /reload.
+local inTap=false
+local function note(text)
+    local account=ThorCompanionAccountDB or {}; ThorCompanionAccountDB=account
+    local log=account.craftLog or {}; account.craftLog=log
+    log[#log+1]=("%.2f %s%s"):format(GetTime() or 0,inTap and "(tap) " or "",text)
+    while #log>80 do table.remove(log,1) end
+end
+-- Runs fn as part of a real tap (the game only crafts in one).
+function prof:tap(fn)
+    inTap=true
+    local ok,err=pcall(fn)
+    inTap=false
+    if not ok then error(err,0) end
+end
 -- Opens the shown profession in the game. Opening one is a cast, so it only
 -- works while a tap is being handled, never from a timer or an event. Not
 -- twice in a row: casting it again closes it.
 function prof:openLive()
     local data=self.data
     local name=data and data.name
-    if not name or GATHER[name] or combat() or not (T and T.OpenTradeSkill) then return false end
+    if not name or GATHER[name] or combat() or not (T and T.OpenTradeSkill) then
+        note("can't open "..tostring(name)..(combat() and " in combat" or ""))
+        return false
+    end
     local live=(self.open or craftingWindow()) and readOpen() or nil
     if live and live.name==name then return true end
+    -- (open already, its list still loading: opening it again would close it)
+    if not live and self.open and self.openedName==name then return true end
     local now=GetTime() or 0
     if self.openedName==name and now-(self.openedAt or 0)<1.5 then return true end
     local line=tradeSkillLine(professions(),name,data.recipes)
-    if not line then return false end
+    if not line then note("no skill line for "..name) return false end
     self.openedName,self.openedAt=name,now
     self.keepSelection=name
-    call(T.OpenTradeSkill,line)
+    local opened=call(T.OpenTradeSkill,line)
+    note("open "..name..": "..(C.readable(opened) and tostring(opened) or "?"))
     return true
 end
 function prof:runPendingCraft()
@@ -732,7 +760,10 @@ function prof:runPendingCraft()
     for _,known in ipairs(live.recipes or {}) do
         if known.id==p.id then
             self.pendingCraft=nil
-            self:act(p.n,p.label)
+            -- (a craft sent after the tap is blocked by the game: seen as
+            -- ADDON_ACTION_BLOCKED in the log)
+            if inTap then self:act(p.n,p.label)
+            else self.msg=p.name.." is open. Tap Create." end
             return true
         end
     end
@@ -751,13 +782,26 @@ function prof:act(n,label)
     end
     if combat() then self.msg="Not in combat." C.refresh() return end
     local live=(self.open or craftingWindow()) and readOpen() or nil
-    local available
+    local available,early
     if live and self.data and live.name==self.data.name then
         for _,known in ipairs(live.recipes) do if known.id==r.id then available=known; break end end
     end
     if not available then
         local name=self.data and self.data.name
-        if (not live or live.name~=name) and self:openLive() then
+        local asked=(not live or live.name~=name) and self:openLive()
+        -- The game opens it within the tap, but its list comes a moment
+        -- later, when crafting is no longer allowed. So the saved recipe is
+        -- crafted now, without waiting for the list.
+        if asked and inTap and self.open then
+            local fresh=readOpen()
+            if not fresh then available,early=r,true
+            elseif fresh.name==name then
+                for _,known in ipairs(fresh.recipes) do if known.id==r.id then available=known; break end end
+            end
+        end
+        if available then
+            note(early and "open, list not here yet" or "open with its list")
+        elseif asked then
             self.pendingCraft={name=name,id=r.id,n=n,label=label,untilAt=(GetTime() or 0)+5}
             -- (still in the tap: crafts at once when the list is there already)
             if self:runPendingCraft() then return end
@@ -765,8 +809,7 @@ function prof:act(n,label)
         else
             self.msg="Open "..(name or "the profession").." to craft."
         end
-        C.refresh()
-        return
+        if not available then C.refresh() return end
     end
     self.pendingCraft=nil
     r=available
@@ -778,21 +821,30 @@ function prof:act(n,label)
         C.refresh()
         return
     end
-    local can=num(call(T.GetCraftableCount,r.id)) or makeable(r) or 0
+    -- (the game's own count is only right once the list is there)
+    local can=not early and num(call(T.GetCraftableCount,r.id)) or makeable(r) or 0
     if n=="all" then n=can elseif n=="quantity" then n=self.quantity end
     n=math.min(n,can)
     if n<1 then self.msg="Not enough reagents." C.refresh() return end
-    if self.batch or not (T and T.CraftRecipe) then return end
-    local job={id=r.id,name=r.name,count=n,completed=0}
+    if not (T and T.CraftRecipe) then return end
+    if self.batch then
+        -- (one the game never started doesn't stand in the way of a new tap)
+        local old=self.batch
+        if old.guid or old.completed>0 or (GetTime() or 0)-(old.at or 0)<.5 then return end
+        self.batch=nil
+    end
+    local job={id=r.id,name=r.name,count=n,completed=0,at=GetTime() or 0}
     self.batch=job
-    local ok=pcall(T.CraftRecipe,r.id,n)
+    local ok,why=pcall(T.CraftRecipe,r.id,n)
+    note(("craft %s x%d, window %s%s"):format(r.name,n,craftingWindow() and "up" or "not up",ok and "" or ": "..tostring(why)))
     if not ok then
         self.msg="The game could not start this craft."
         self:endCraft(job)
         return
     end
-    C_Timer.After(2,function()
+    C_Timer.After(early and .7 or 2,function()
         if self.batch==job and not job.guid and job.completed==0 then
+            note("not started")
             self.msg="The game didn't start it. Tap Create again."
             self:endCraft(job)
         end
@@ -813,10 +865,11 @@ end
 function C.openProfession()
     local plist=professions()
     local name=prof.view or (plist[1] and plist[1].name)
+    note("Professions button")
     -- (the refresh below needn't try from its timers)
     if name then autoOpened[name]=true; trainerRefresh[name]=nil end
     if C.selectPage("professions",true)==false then return end
-    prof:openLive()
+    prof:tap(function() prof:openLive() end)
 end
 function prof:refresh()
     if not C.db then return end
@@ -1078,6 +1131,7 @@ function prof:craftEvent(event,guid,id)
             job.duration=(duration and duration>0 and duration/1000) or job.duration
             if job.duration then job.started=GetTime() end
         end
+        if not job.guid then note("started") end
         job.guid=guid
     elseif event=="UNIT_SPELLCAST_SUCCEEDED" and guid~=job.completedGUID then
         if guid~=job.guid then return end
@@ -1128,11 +1182,18 @@ local ev=CreateFrame("Frame")
 ev:RegisterEvent("ADDON_LOADED")
 ev:RegisterEvent("PLAYER_LOGIN")
 hookProfessionBook()
-for _,e in ipairs({"NEW_RECIPE_LEARNED","TRADE_SKILL_SHOW","TRADE_SKILL_CLOSE","TRADE_SKILL_LIST_UPDATE","TRADE_SKILL_DATA_SOURCE_CHANGED","TRADE_SKILL_NAME_UPDATE","BAG_UPDATE_DELAYED","SKILL_LINES_CHANGED","PLAYER_REGEN_ENABLED","GET_ITEM_INFO_RECEIVED"}) do pcall(ev.RegisterEvent,ev,e) end
+for _,e in ipairs({"NEW_RECIPE_LEARNED","TRADE_SKILL_SHOW","TRADE_SKILL_CLOSE","TRADE_SKILL_LIST_UPDATE","TRADE_SKILL_DATA_SOURCE_CHANGED","TRADE_SKILL_NAME_UPDATE","BAG_UPDATE_DELAYED","SKILL_LINES_CHANGED","PLAYER_REGEN_ENABLED","GET_ITEM_INFO_RECEIVED",
+    "UI_ERROR_MESSAGE","ADDON_ACTION_BLOCKED","ADDON_ACTION_FORBIDDEN"}) do pcall(ev.RegisterEvent,ev,e) end
 for _,e in ipairs({"UNIT_SPELLCAST_START","UNIT_SPELLCAST_STOP","UNIT_SPELLCAST_SUCCEEDED","UNIT_SPELLCAST_INTERRUPTED","UNIT_SPELLCAST_FAILED"}) do
     pcall(ev.RegisterUnitEvent,ev,e,"player")
 end
 ev:SetScript("OnEvent",function(_,event,arg,castGUID,spellID)
+    if event=="UI_ERROR_MESSAGE" or event:match("^ADDON_ACTION_") then
+        -- (only what the game says right after a Create)
+        local job=prof.batch
+        if job and not job.guid then note(event.." "..txt(arg,"?").." "..txt(castGUID,"?")) end
+        return
+    end
     if event:match("^UNIT_SPELLCAST_") then prof:craftEvent(event,castGUID,num(spellID)) end
     if event=="ADDON_LOADED" or event=="PLAYER_LOGIN" then
         hookProfessionBook()
@@ -1148,6 +1209,7 @@ ev:SetScript("OnEvent",function(_,event,arg,castGUID,spellID)
         end
         if not update() then C_Timer.After(.5,update) end
     elseif event=="TRADE_SKILL_SHOW" then
+        note("game opened it")
         if not prof.native and C.beginNativeHandoff then C.beginNativeHandoff("professions") end
         prof.open=true
         prof.native=false
@@ -1170,6 +1232,7 @@ ev:SetScript("OnEvent",function(_,event,arg,castGUID,spellID)
         prof:runPendingCraft()
         if C.currentPage and C.currentPage()=="professions" and C.refresh then C.refresh() end
     elseif event=="TRADE_SKILL_CLOSE" then
+        note("game closed it")
         prof.open=false
         prof.pendingCraft=nil
         prof.openedName=nil

@@ -946,10 +946,16 @@ function C.toast(msg,icon,r,g,b,opts)
     -- (opts.key: a newer one replaces the last with the same key)
     local key=type(opts)=="table" and opts.key or nil
     if key then for i=#toastFeed,1,-1 do if toastFeed[i].key==key then table.remove(toastFeed,i) end end end
-    table.insert(toastFeed,1,{key=key,msg=msg,icon=icon,r=r or .49,g=g or .84,b=b or .96,quest=type(opts)=="table" and opts.quest==true or false,untilAt=GetTime()+4})
+    table.insert(toastFeed,1,{key=key,msg=msg,icon=icon,r=r or .49,g=g or .84,b=b or .96,quest=type(opts)=="table" and opts.quest==true or false,untilAt=GetTime()+(type(opts)=="table" and opts.secs or 4)})
     while #toastFeed>MAX_TOASTS do table.remove(toastFeed) end
     toastDriver:Show()
     layoutToasts()
+end
+-- A new text for a toast still showing (a quest count that came in later).
+function C.retoast(key,msg)
+    for _,item in ipairs(toastFeed) do
+        if item.key==key then item.msg=msg; item.untilAt=math.max(item.untilAt,GetTime()+3); layoutToasts(); return true end
+    end
 end
 -- Window mode: no second screen (ThorSplit not loaded, or chosen with
 -- /thorcompanion window on), so the dashboard is a window of its own on
@@ -1167,6 +1173,12 @@ events:SetScript("OnEvent",function(_,event,name)
     if event=="ADDON_LOADED" or event=="PLAYER_ENTERING_WORLD" then subscribePolestar() end
     if event=="PLAYER_REGEN_DISABLED" or event=="PLAYER_REGEN_ENABLED" then
         syncCombat(event)
+        -- Docking the minimap takes two passes (move it, then its square
+        -- look). After a switch to Home the second would come after the
+        -- lockdown and wait for the fight to end, so it's done here.
+        if event=="PLAYER_REGEN_DISABLED" and db and db.enabled and root and root:IsVisible() and C.syncMinimapDock then
+            C.syncMinimapDock(true)
+        end
     end
     if event=="MAP_EXPLORATION_UPDATED" then
         C.explorationRevision=C.explorationRevision+1

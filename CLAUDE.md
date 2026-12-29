@@ -152,6 +152,20 @@ Forever Leveling BiS (FLB).
 
 ## Waiting for the user to test
 
+- alpha.374: more toasts (end of Inventory.lua): quest count on a looted quest
+  item, level, reputation, mail, rested used up, worn gear, friends online.
+  Settings > Toasts switches each kind (`C.TOASTS`, `C.toastOn(kind)`,
+  `db.toasts`; worn gear and friends start off) and shows examples. It replaces
+  "Loot alerts" (`db.lootAlerts` is still read until a switch is used).
+- alpha.373: Create right after `/reload`. Logged on the Thor: the game opens a
+  profession within the tap, its list comes 0.06 s later, and `CraftRecipe`
+  outside a tap is `ADDON_ACTION_BLOCKED`. So `prof:act` crafts the saved recipe
+  in the opening tap (seen working). `ThorCompanionAccountDB.craftLog` tells (written on `/reload`).
+- alpha.372: when combat forces Home, the docked minimap gets its square look
+  straight away (docking takes two `syncMinimapDock` passes; the second runs in
+  `PLAYER_REGEN_DISABLED` too, before the lockdown).
+- alpha.371: Polestar's pins for the coming guide steps (`nav.upcoming`) show
+  their step number on a coloured disc (`paintNumber` in Guide.lua).
 - alpha.370: map pins without a picture are round dots in their own colour (were
   the minimap ping's art, a black square with four arrows).
 - alpha.369: money in the colours of its coins everywhere, one `C.money`
