@@ -152,6 +152,14 @@ Forever Leveling BiS (FLB).
 
 ## Waiting for the user to test
 
+- alpha.379: the rez and dispel radars show when they can be used
+  (`C.radar.ready(name)`): the spell's picture at the right end of Home's health
+  bar, a toast (kinds `rez`, `dispel`), and the pad glows, grey with nobody to
+  act on. In combat nobody can be picked ahead, so those go; your own removable
+  debuff still gets an edge round the health bar, drawn by an aura container
+  (`C.healthDispel`, `HARMFUL|RAID` like the party rows).
+  Also: level colours on the Target and Nearby cards by the mob bands (yellow
+  within 2, was the quest function's 4 below; friendly targets gold).
 - alpha.378: Junk has two steps: once (`"once"`, silver coin, ours only, gone when
   the last one leaves the bags) and always (`true`, gold coin, shared with
   Polestar).

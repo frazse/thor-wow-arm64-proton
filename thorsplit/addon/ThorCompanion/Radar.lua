@@ -113,7 +113,7 @@ local function pickDispel(spells)
             local kinds=debuffKinds(u)
             for _,s in ipairs(spells) do
                 for kind in pairs(s.kinds) do
-                    if kinds[kind] and inRange(s.name,u) then return u,s end
+                    if kinds[kind] and inRange(s.name,u) then return u,s,kind end
                 end
             end
         end
@@ -876,6 +876,37 @@ local function updateFoodAndDrink(classFile)
 end
 
 local questDirty,foodDirty,lastPolestarSig,lastWellFed=true,true,nil,nil
+-- Who the rez or dispel radar would act on now: kept for Home's health bar
+-- and the pads, and told once in a toast when it's someone new.
+local ready,told={},{}
+local QUIET={rez=60,dispel=8} -- (seconds before the same player is told again)
+local function setReady(name,u,icon,kind)
+    local old=ready[name]
+    if not u then ready[name]=nil return end
+    local id=(UnitGUID(u) or u)..(kind or "")
+    if old and old.id==id then return end
+    local who=C.text(UnitName(u),"?")
+    ready[name]={id=id,icon=icon,kind=kind,target=who}
+    local at,now=told[name..id],GetTime()
+    if at and now-at<QUIET[name] then return end
+    told[name..id]=now
+    if not (C.toastOn and C.toastOn(name)) then return end
+    if UnitIsUnit and UnitIsUnit(u,"player") then who="you" end
+    local c=name=="rez" and {1,.82,.25} or C.DISPELCOL and C.DISPELCOL[kind] or {.2,.6,1}
+    C.toast((name=="rez" and "Can rez: " or "Can dispel: ").."|cffffffff"..who.."|r"..(kind and "  |cff9fb3c4"..kind.."|r" or ""),
+        icon,c[1],c[2],c[3],{key="radar:"..name})
+end
+-- (in a fight nobody can be picked ahead of the press: nil)
+function R.ready(name)
+    if combat() then return end
+    return ready[name]
+end
+-- whether a press could do anything in a fight
+function R.fights(name)
+    local b=buttons[name]
+    return b and b:GetAttribute("fightspell")~=nil or false
+end
+
 local function updateUnitRadars(class)
     -- rez
     local rb=button("rez","Rez Radar")
@@ -885,6 +916,7 @@ local function updateUnitRadars(class)
     local u=rname and pickRez(rname)
     if u then aim(rb,"spell",rname,u,spellIcon(rid))
     else aim(rb,nil,nil,nil,spellIcon(rid or bid or 2006)) end
+    setReady("rez",u,spellIcon(rid))
     if bid then
         local parts={"[@target,help,dead] target"}
         for i=1,4 do parts[#parts+1]="[@party"..i..",dead] party"..i end
@@ -899,9 +931,10 @@ local function updateUnitRadars(class)
     for _,s in ipairs(DISPEL[class] or {}) do
         if known(s[1]) then spells[#spells+1]={id=s[1],name=spellName(s[1]),kinds=s[2]} end
     end
-    local du,ds=pickDispel(spells)
+    local du,ds,kind=pickDispel(spells)
     if du then aim(db,"spell",ds.name,du,spellIcon(ds.id))
     else aim(db,nil,nil,nil,spells[1] and spellIcon(spells[1].id) or spellIcon(527)) end
+    setReady("dispel",du,ds and spellIcon(ds.id),kind)
     if spells[1] then
         db:SetAttribute("fightcond","[@target,help,nodead] target; player")
         db:SetAttribute("fightspell",spells[1].name)

@@ -570,6 +570,14 @@ local function tint(s)
             if C.radar then local _,_,_,itemID=C.radar.info(s.act.radar); empty=itemID==nil end
             grey(s,empty); s.icon:SetVertexColor(empty and .45 or 1,empty and .45 or 1,empty and .45 or 1); return
         end
+        if (s.act.radar=="rez" or s.act.radar=="dispel") and C.radar then
+            -- grey with nobody to act on; in a fight only when it can't work there
+            local able=C.radar.ready(s.act.radar)
+            if not able and InCombatLockdown and InCombatLockdown() then able=C.radar.fights(s.act.radar) end
+            grey(s,not able)
+            local v=able and 1 or .45
+            s.icon:SetVertexColor(v,v,v) return
+        end
         local sp=(s.act.smart or s.act.name=="Smart attack") and select(3,smartIcon()) or macroSpell(s.act)
         if sp then range,usable,noPower,raw=spellState(sp)
         else s.grey=nil; s.icon:SetVertexColor(1,1,1) return end
@@ -662,7 +670,9 @@ local function setOn(s,on)
 end
 local function cooldown(s,a)
     s.act,s.gslot=a,nil
-    setOn(s,a and a.t=="spell" and spellOn(a.v))
+    -- (the rez and dispel radars glow while there's someone to act on)
+    setOn(s,a and (a.t=="spell" and spellOn(a.v)
+        or (a.radar=="rez" or a.radar=="dispel") and C.radar and C.radar.ready(a.radar)))
     local start,dur
     -- (Prowl / Stealth while on: the game restarts its cooldown all the
     -- time; its bar shows none)

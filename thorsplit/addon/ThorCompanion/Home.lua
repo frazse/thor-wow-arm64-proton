@@ -206,6 +206,20 @@ function home:build(frame)
     zzz:SetTexCoord(0,.5,0,.421875)
     rest:Hide()
     self.rested=rest
+    -- the rez and dispel radars, at the right end while they have someone
+    -- to act on: the spell's picture in a coloured rim, gently pulsing
+    self.radarMarks={}
+    for i,name in ipairs({"dispel","rez"}) do
+        local m=CreateFrame("Frame",nil,self.health.f)
+        m:SetSize(24,24); m:SetPoint("RIGHT",self.health.f,"RIGHT",-1-(i-1)*26,0)
+        m:SetFrameLevel(self.health.f:GetFrameLevel()+6)
+        m.rim=m:CreateTexture(nil,"BACKGROUND"); m.rim:SetAllPoints()
+        m.icon=m:CreateTexture(nil,"ARTWORK")
+        m.icon:SetPoint("TOPLEFT",2,-2); m.icon:SetPoint("BOTTOMRIGHT",-2,2)
+        m.icon:SetTexCoord(.08,.92,.08,.92)
+        m:Hide()
+        self.radarMarks[name]=m
+    end
     self.power=bar(frame,291,0,285,26)
     local mana=CreateFrame("StatusBar",nil,self.power.f)
     mana:SetPoint("BOTTOMLEFT",self.power.f,"BOTTOMLEFT",0,0)
@@ -527,6 +541,20 @@ function home:live(dt)
     updateBar(self.health,h,m,"Health",healthColor())
     if self.health.extras then C.paintHealthExtras(self.health.extras,"player",m) end
     if self.rested then self.rested:SetShown(IsResting and IsResting() and true or false) end
+    -- (your own removable debuff: an edge the game draws, in combat too)
+    if self.dispelEdge==nil and C.healthDispel then self.dispelEdge=C.healthDispel(self.health.f) end
+    for name,m in pairs(self.radarMarks or {}) do
+        local r=C.radar and C.radar.ready and C.radar.ready(name)
+        if r then
+            if m.id~=r.id then
+                m.id=r.id
+                local c=name=="rez" and {1,.82,.25} or C.DISPELCOL and C.DISPELCOL[r.kind] or {.2,.6,1}
+                m.icon:SetTexture(r.icon); m.rim:SetColorTexture(c[1],c[2],c[3],1)
+            end
+            m:SetAlpha(.8+.2*math.sin(GetTime()*5))
+        end
+        m:SetShown(r and true or false)
+    end
     local power,token=call(UnitPowerType,"player")
     power=C.number(power)
     local color=powerColors[C.text(token)] or {.4,.48,.72}

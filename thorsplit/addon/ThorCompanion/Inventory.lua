@@ -2335,6 +2335,7 @@ C.TOASTS={
     {"loot","Loot"},{"quest","Quest items"},{"coin","Coins"},{"junk","Junk sold"},{"open","Containers"},
     {"equip","Gear equipped"},{"skill","Skill-ups"},{"level","Level up"},{"rep","Reputation"},
     {"mail","New mail"},{"timer","Quest timers"},{"rested","Rested used up"},{"worn","Worn gear"},{"friend","Friends online"},
+    {"rez","Can rez"},{"dispel","Can dispel"},
 }
 local TOAST_OFF={worn=true,friend=true} -- (until picked)
 function C.toastOn(kind)
@@ -2566,6 +2567,8 @@ do
         rested={"Rested XP used up","Spell_Nature_Sleep",.65,.5,.95},
         worn={"Below 30%: Chest, Feet","Trade_BlackSmithing",1,.65,.2},
         friend={"A friend is online","INV_Misc_GroupLooking",.4,.85,.5},
+        rez={"Can rez: |cffffffffA friend|r","Spell_Holy_Resurrection",1,.82,.25},
+        dispel={"Can dispel: |cffffffffA friend|r  |cff9fb3c4Magic|r","Spell_Holy_DispelMagic",.2,.6,1},
     }
     function C.toastExamples()
         local at=0

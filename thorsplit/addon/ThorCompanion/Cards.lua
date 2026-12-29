@@ -53,12 +53,27 @@ local function unitBar(bar,value,max)
     pcall(bar.SetMinMaxValues,bar,0,max or 1)
     pcall(bar.SetValue,bar,value or 0)
 end
+-- A mob's level colour: red 5 or more above you, orange 3-4 above, yellow
+-- within 2, green below that, grey once it gives no experience. (The game's
+-- GetQuestDifficultyColor is for quests: yellow down to 4 below.)
+local LEVELCOL={impossible={1,.1,.1},verydifficult={1,.5,.25},difficult={1,.82,0},standard={.25,.75,.25},trivial={.5,.5,.5}}
 local function difficulty(level)
-    local fn=GetQuestDifficultyColor or GetDifficultyColor
-    local ok,c=pcall(fn or function() end,level or 1)
-    if ok and type(c)=="table" and c.r then return c.r,c.g,c.b end
-    return 1,.82,0
+    local fn=UnitEffectiveLevel or UnitLevel
+    local ok,mine=pcall(fn,"player")
+    mine=ok and C.number(mine)
+    if not (mine and level) then return 1,.82,0 end
+    local d,kind=level-mine
+    if d>=5 then kind="impossible" elseif d>=3 then kind="verydifficult" elseif d>=-2 then kind="difficult"
+    else
+        -- (how far below still counts: the game's own answer)
+        local okR,range=pcall(UnitQuestTrivialLevelRange or function() end,"player")
+        range=okR and C.number(range) or math.min(8,4+math.floor(mine/10))
+        kind=-d<=range and "standard" or "trivial"
+    end
+    local c=LEVELCOL[kind]
+    return c[1],c[2],c[3]
 end
+C.levelColor=difficulty
 
 ---------------------------------------------------------------------------
 -- Pet card: portrait, name, level, happiness, health and power, the pet
@@ -463,8 +478,11 @@ function C.targetAurasLog()
     table.sort(keys); say("C_UnitAuras: "..table.concat(keys,","))
 end
 local function targetLevelColor(level)
-    if level==-1 then return 1,0,0 end
-    if not level or level<1 then return 1,.82,0 end
+    -- (someone you can't attack: plain gold, as the game's target frame)
+    local ok,foe=pcall(UnitCanAttack,"player","target")
+    if ok and C.readable(foe) and not foe then return 1,.82,0 end
+    -- (-1: ten or more above you, the game's skull)
+    if level and level<1 then return difficulty(999) end
     return difficulty(level)
 end
 -- (its cast bar runs on the game's clock, every frame)
@@ -631,6 +649,7 @@ local CLASSCOL=RAID_CLASS_COLORS or {}
 --     HARMFUL|RAID filter); in combat what the game's own party / raid
 --     frames mark (their dispel icons and overlay, drawn by its own code).
 local DISPELCOL={Magic={.2,.6,1},Curse={.64,.2,.93},Disease={.6,.4,0},Poison={0,.6,.1}}
+C.DISPELCOL=DISPELCOL
 local hotCastByName,hotScanned={},false
 local isHot,myHots
 isHot=function(id)
@@ -1075,6 +1094,62 @@ local function dressOrb(slot,c)
         pcall(slot.SetDurationCooldown,slot,cd)
     end
 end
+-- An edge round b in the colour of a debuff you can remove from the
+-- container's unit, and the kind's mark at one side (one group per kind:
+-- the game shows the one there is).
+local function dispelMarks(c,b,side,x)
+    local ok=true
+    local function add(...) local okA=pcall(c.AddAuraGroup,c,...) ok=ok and okA end
+    for i,kind in ipairs({"Magic","Curse","Disease","Poison"}) do
+        local col=DISPELCOL[kind]
+        add("tcDispel"..kind,"HARMFUL|RAID",{maxFrameCount=1,candidateFilters={includeDispelTypes={[kind]=true}},
+            layout={elementSpacing=0,groupSpacing=0,elementWidth=1,elementHeight=1,layoutIndex=i},
+            initializeFrame=function(slot)
+                pcall(slot.SetSize,slot,1,1)
+                pcall(slot.EnableMouse,slot,false)
+                -- (the edge hangs from the game's frame, round the whole row:
+                -- its colour, then a black line inside it, so it shows on
+                -- any class colour - a poison's green on a hunter's)
+                local function edge(inset,thick,r,g,bl,layer)
+                    for _,pt in ipairs({{"TOPLEFT","TOPRIGHT",1,-1,-1,-1},{"BOTTOMLEFT","BOTTOMRIGHT",1,1,-1,1},
+                            {"TOPLEFT","BOTTOMLEFT",1,-1,1,1,true},{"TOPRIGHT","BOTTOMRIGHT",-1,-1,-1,1,true}}) do
+                        local t=slot:CreateTexture(nil,"OVERLAY",nil,layer)
+                        t:SetPoint(pt[1],b,pt[1],pt[3]*inset,pt[4]*inset)
+                        t:SetPoint(pt[2],b,pt[2],pt[5]*inset,pt[6]*inset)
+                        if pt[7] then t:SetWidth(thick) else t:SetHeight(thick) end
+                        t:SetColorTexture(r,g,bl,1)
+                    end
+                end
+                edge(0,3,col[1],col[2],col[3],2)
+                edge(3,1,0,0,0,1)
+                -- the game's own mark for the kind, beside the auras
+                local mark=slot:CreateTexture(nil,"OVERLAY",nil,3)
+                mark:SetSize(16,16); mark:SetPoint(side,b,side,x,0)
+                local okA,set=false,false
+                if mark.SetAtlas then okA,set=pcall(mark.SetAtlas,mark,"RaidFrame-Icon-Debuff"..kind) end
+                if not okA or set==false then
+                    mark:SetTexture("Interface\\RaidFrame\\Raid-Icon-Debuff"..kind)
+                end
+                local back=slot:CreateTexture(nil,"OVERLAY",nil,2)
+                back:SetPoint("TOPLEFT",mark,"TOPLEFT",-1,1); back:SetPoint("BOTTOMRIGHT",mark,"BOTTOMRIGHT",1,-1)
+                back:SetColorTexture(0,0,0,.85)
+            end})
+    end
+    return ok
+end
+-- The same round your own health bar on Home, in combat too. False when
+-- this client has no aura containers, nil when it has to wait (combat).
+function C.healthDispel(hp)
+    if InCombatLockdown and InCombatLockdown() then return end
+    local c=auraContainer(hp)
+    if not c then return false end
+    if not dispelMarks(c,hp,"LEFT",7) then pcall(c.Hide,c) return false end
+    c:ClearAllPoints(); c:SetPoint("TOPLEFT",hp,"TOPLEFT",0,0)
+    pcall(c.SetFrameLevel,c,hp:GetFrameLevel()+4)
+    pcall(c.SetUnit,c,"player")
+    c:Show()
+    return c
+end
 -- A party row's auras, drawn by the game: your HoTs as orbs (top right),
 -- your other buffs as icons (bottom right), and an edge in the colour of a
 -- debuff you can remove (one group per kind: the game shows the one there
@@ -1098,41 +1173,7 @@ local function buildRowAuras(b,unit)
         candidateFilters=#all>0 and {excludeSpellIDs=idSet(all)} or nil,
         layout={elementSpacing=2,groupSpacing=2,elementWidth=12,elementHeight=12,layoutIndex=1},
         initializeFrame=function(slot) pcall(slot.SetSize,slot,12,12); pcall(dressIcon,slot) end})
-    for i,kind in ipairs({"Magic","Curse","Disease","Poison"}) do
-        local col=DISPELCOL[kind]
-        add(disp,"tcDispel"..kind,"HARMFUL|RAID",{maxFrameCount=1,candidateFilters={includeDispelTypes={[kind]=true}},
-            layout={elementSpacing=0,groupSpacing=0,elementWidth=1,elementHeight=1,layoutIndex=i},
-            initializeFrame=function(slot)
-                pcall(slot.SetSize,slot,1,1)
-                pcall(slot.EnableMouse,slot,false)
-                -- (the edge hangs from the game's frame, round the whole row:
-                -- its colour, then a black line inside it, so it shows on
-                -- any class colour - a poison's green on a hunter's)
-                local function edge(inset,thick,r,g,bl,layer)
-                    for _,pt in ipairs({{"TOPLEFT","TOPRIGHT",1,-1,-1,-1},{"BOTTOMLEFT","BOTTOMRIGHT",1,1,-1,1},
-                            {"TOPLEFT","BOTTOMLEFT",1,-1,1,1,true},{"TOPRIGHT","BOTTOMRIGHT",-1,-1,-1,1,true}}) do
-                        local t=slot:CreateTexture(nil,"OVERLAY",nil,layer)
-                        t:SetPoint(pt[1],b,pt[1],pt[3]*inset,pt[4]*inset)
-                        t:SetPoint(pt[2],b,pt[2],pt[5]*inset,pt[6]*inset)
-                        if pt[7] then t:SetWidth(thick) else t:SetHeight(thick) end
-                        t:SetColorTexture(r,g,bl,1)
-                    end
-                end
-                edge(0,3,col[1],col[2],col[3],2)
-                edge(3,1,0,0,0,1)
-                -- the game's own mark for the kind, beside the auras
-                local mark=slot:CreateTexture(nil,"OVERLAY",nil,3)
-                mark:SetSize(16,16); mark:SetPoint("RIGHT",b,"RIGHT",-54,0)
-                local okA,set=false,false
-                if mark.SetAtlas then okA,set=pcall(mark.SetAtlas,mark,"RaidFrame-Icon-Debuff"..kind) end
-                if not okA or set==false then
-                    mark:SetTexture("Interface\\RaidFrame\\Raid-Icon-Debuff"..kind)
-                end
-                local back=slot:CreateTexture(nil,"OVERLAY",nil,2)
-                back:SetPoint("TOPLEFT",mark,"TOPLEFT",-1,1); back:SetPoint("BOTTOMRIGHT",mark,"BOTTOMRIGHT",1,-1)
-                back:SetColorTexture(0,0,0,.85)
-            end})
-    end
+    if not dispelMarks(disp,b,"RIGHT",-54) then ok=false end
     if not ok then for _,c in ipairs({orbs,buffs,disp}) do pcall(c.Hide,c) end return false end
     orbs:ClearAllPoints(); orbs:SetPoint("TOPRIGHT",b.top,"TOPRIGHT",-3,-3)
     buffs:ClearAllPoints(); buffs:SetPoint("BOTTOMRIGHT",b.top,"BOTTOMRIGHT",-3,3)
