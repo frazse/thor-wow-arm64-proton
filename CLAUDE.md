@@ -152,6 +152,16 @@ Forever Leveling BiS (FLB).
 
 ## Waiting for the user to test
 
+- alpha.377: Junk mark in Bags beside Keep (`db.junkItems`, by item id and
+  suffix), sold when a vendor opens (Settings > Sell junk: by hand, marked,
+  marked + grey). `UseContainerItem` uses the item without a vendor, so
+  `vendorUp()` is checked before each one. Keep and Junk are shared with
+  Polestar's marks (`Polestar.QoL.Marks`), which sells greys and its own junk;
+  what it's selling itself (`QoL.Vendor.JunkAt`) is left to it.
+- alpha.376: quest timers (`C_QuestLog.GetQuestTimers`, Quests.lua): time left
+  on Home and Guide (the soonest) and on the quest's row in Quests; toasts at 5
+  and 1 minute. The game's own `QuestTimerFrame` is a child of the quest
+  tracker, so hiding the tracker hides it.
 - alpha.375: guide lines with an apostrophe ("Collect Bingles' Wrench") find
   their own quest count (were showing all four: 0/1 0/1 0/1 0/1).
 - alpha.374: more toasts (end of Inventory.lua): quest count on a looted quest

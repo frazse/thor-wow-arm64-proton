@@ -63,6 +63,8 @@ local ROWS={
         get=function() return C.db.autoOpen and "on" or "off" end,
         set=function(v) C.db.autoOpen=v=="on"; if C.syncAutoOpen then C.syncAutoOpen() end end,
         combatAllowed=true},
+    {label="Sell junk",choices={{"off","By hand"},{"marked","Marked items"},{"all","Marked + grey"}},
+        get=C.junkMode,set=function(v) C.db.sellJunk=v end,combatAllowed=true},
     {label="Equip upgrades",choices={{"ask","Ask"},{"off","Off"}},
         get=function() return C.db.equipPrompt==false and "off" or "ask" end,
         set=function(v) C.db.equipPrompt=v=="ask"; if C.syncEquipPrompt then C.syncEquipPrompt() end end,

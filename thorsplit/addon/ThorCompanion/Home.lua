@@ -291,6 +291,10 @@ function home:build(frame)
     self.objective=label(objective,9,-6,287,17)
     self.objective:SetTextColor(.9,.8,.55)
     if self.objective.SetMaxLines then self.objective:SetMaxLines(1) end
+    -- (a quest on a timer: its time, in the corner; the title makes room)
+    self.questTimer=C.label(objective,17); self.questTimer:SetPoint("TOPRIGHT",-9,-6); self.questTimer:SetJustifyH("RIGHT")
+    C.questTimerLabel(self.questTimer)
+    C.onQuestTimers(function(list) self.objective:SetWidth(list[1] and 217 or 287) end)
     self.goalRows={}
     for i=1,6 do
         local row=CreateFrame("Frame",nil,objective)

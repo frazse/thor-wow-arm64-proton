@@ -132,18 +132,64 @@ local function keepSet()
     C.db.keepItems=C.db.keepItems or {}
     return C.db.keepItems
 end
+-- Polestar has junk and keep marks of its own (by item id) and sells its
+-- junk and the greys at a vendor. Ours and its are kept the same, through
+-- its functions while the game runs: Marks.Get / Set / Protected.
+local function polestar(part,fn,...)
+    local ps=rawget(_G,"Polestar")
+    local q=type(ps)=="table" and rawget(ps,"QoL")
+    local t=type(q)=="table" and (part and q[part] or not part and q)
+    if type(t)~="table" or type(t[fn])~="function" then return nil end
+    local ok,v=pcall(t[fn],...)
+    if ok then return v end
+end
 local function isKeep(id)
     local s=id and keepSet()
-    return (s and s[id]==true) or false
+    return (s and (s[id]==true or polestar("Marks","Get",id)=="keep")) or false
 end
 local function toggleKeep(o)
     if not (o and o.occupied and o.id) then return false end
     local s=keepSet()
     if not s then return false end
-    if s[o.id] then s[o.id]=nil else s[o.id]=true end
-    return s[o.id]==true
+    local on=not isKeep(o.id)
+    s[o.id]=on or nil
+    polestar("Marks","Set",o.id,on and "keep" or nil)
+    return on
 end
 C.isKeepItem=isKeep
+-- Marked as junk. "of the Bear" and "of the Owl" share an item id, so the
+-- suffix counts too: marking one doesn't sell the other.
+local function junkKey(o)
+    -- (second result: it has a suffix, which Polestar's marks can't tell)
+    local suffix=(o.link or ""):match("item:%d+:[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:(%-?%d+)")
+    if suffix and suffix~="0" then return o.id..":"..suffix,true end
+    return tostring(o.id),false
+end
+local function isMarked(o)
+    if not o.id then return false end
+    local s=C.db and C.db.junkItems
+    return s and s[(junkKey(o))]==true or polestar("Marks","Get",o.id)=="junk"
+end
+local function setMarked(o,on)
+    C.db.junkItems=C.db.junkItems or {}
+    local key,suffixed=junkKey(o)
+    C.db.junkItems[key]=on and true or nil
+    if on and not suffixed then polestar("Marks","Set",o.id,"junk")
+    elseif not on and polestar("Marks","Get",o.id)=="junk" then polestar("Marks","Set",o.id,nil) end
+end
+-- a later step of Polestar's guide needs it
+local function guideNeeds(id) return polestar("Marks","Protected",id)==true end
+-- Marks made here before Polestar had them (or before it was installed).
+local function shareMarks()
+    if not C.db then return end
+    for id in pairs(C.db.keepItems or {}) do
+        if polestar("Marks","Get",id)==nil then polestar("Marks","Set",id,"keep") end
+    end
+    for key in pairs(C.db.junkItems or {}) do
+        local id=tonumber(key)
+        if id and polestar("Marks","Get",id)==nil then polestar("Marks","Set",id,"junk") end
+    end
+end
 local function isQuestItem(id,name,class,bind)
     if id and questAPI(id) then return true end
     if class==12 or bind==4 then return true end
@@ -155,7 +201,7 @@ end
 local function category(o)
     if not o.occupied then return 8 end
     if o.needed or o.quest or o.bind==4 or o.class==12 then return 4 end
-    if o.quality==0 then return 6 end
+    if o.quality==0 or isMarked(o) then return 6 end
     local class=o.class
     -- Do not use equipLoc as an equipment signal: INVTYPE_NON_EQUIP
     -- and other non-equippable strings are not empty in this client.
@@ -624,6 +670,9 @@ function inv:slot(i)
     local keepMark=b:CreateTexture(nil,"OVERLAY",nil,3)
     keepMark:SetSize(13,13); keepMark:SetPoint("BOTTOMLEFT",1,1)
     keepMark:SetTexture("Interface/TargetingFrame/UI-RaidTargetingIcon_1"); keepMark:Hide()
+    local junkMark=b:CreateTexture(nil,"OVERLAY",nil,3)
+    junkMark:SetSize(13,13); junkMark:SetPoint("BOTTOMLEFT",1,1)
+    junkMark:SetTexture("Interface/MoneyFrame/UI-GoldIcon"); junkMark:Hide()
     local selected=b:CreateTexture(nil,"OVERLAY")
     selected:SetColorTexture(.3,.85,1,.3); selected:SetAllPoints(b); selected:Hide()
     -- better than what you wear (Character tab)
@@ -638,7 +687,7 @@ function inv:slot(i)
         if not b.suppressTap and (not b.downSlot or b.downSlot==key) then self:tap(b.slotData) end
         b.downSlot=nil
     end)
-    r={button=b,bg=bg,icon=icon,count=count,selected=selected,questMark=questMark,keepMark=keepMark,up=up,unusable=unusable}
+    r={button=b,bg=bg,icon=icon,count=count,selected=selected,questMark=questMark,keepMark=keepMark,junkMark=junkMark,up=up,unusable=unusable}
     self.slots[i]=r
     return r
 end
@@ -875,12 +924,28 @@ function inv:build(frame)
     local function stopDetails(f) f:SetScript("OnUpdate",nil) end
     details:SetScript("OnMouseUp",stopDetails)
     details:SetScript("OnHide",stopDetails)
-    self.keepBtn,self.keepLabel=control(detail,"Mark as Keep",158,22,7,-183,function()
-        if self.carrying or not (self.selected and self.selected.occupied and self.selected.id) then return end
-        local on=toggleKeep(self.selected)
-        notice(self,on and "Marked as Keep - won't sell." or "Removed Keep mark.")
+    self.keepBtn,self.keepLabel=control(detail,"Keep",77,22,7,-183,function()
+        local o=self.selected
+        if self.carrying or not (o and o.occupied and o.id) then return end
+        local on=toggleKeep(o)
+        if on then setMarked(o,false) end
+        notice(self,on and "Kept: won't be sold." or "Not kept any more.")
     end)
     self.keepLabel:SetFont(STANDARD_TEXT_FONT,12,"")
+    self.junkBtn,self.junkMark=control(detail,"Junk",77,22,88,-183,function()
+        local o=self.selected
+        if self.carrying or not (o and o.occupied and o.id) then return end
+        if isMarked(o) then setMarked(o,false); return notice(self,"Not junk any more.") end
+        if category(o)==4 then return notice(self,"Quest items can't be junk.") end
+        if not isKeep(o.id) and guideNeeds(o.id) then return notice(self,"Your guide needs this.") end
+        if o.quality==0 and not isKeep(o.id) then return notice(self,"Grey: already junk.") end
+        local info=C_Container.GetContainerItemInfo(o.bag,o.slot)
+        if info and info.hasNoValue then return notice(self,"Vendors don't buy this.") end
+        if isKeep(o.id) then toggleKeep(o) end
+        if o.quality~=0 then setMarked(o,true) end
+        notice(self,C.junkMode()=="off" and "Marked as junk." or "Junk: sold at a vendor.")
+    end)
+    self.junkMark:SetFont(STANDARD_TEXT_FONT,12,"")
     self.status=text(detail,7,-210,158,12)
     if self.status.SetMaxLines then self.status:SetMaxLines(1) end
     -- the main action follows what's open (see updateAction): a secure
@@ -1300,6 +1365,7 @@ function inv:refresh()
         end
         r.questMark:SetShown(o.questIcon==true and not o.up and not o.unusable)
         r.keepMark:SetShown(o.occupied==true and isKeep(o.id))
+        r.junkMark:SetShown(o.occupied==true and not isKeep(o.id) and isMarked(o))
         r.up:SetShown(o.up==true)
         r.unusable:SetShown(o.unusable==true)
         r.count:SetText(o.occupied and o.count>1 and tostring(o.count) or "")
@@ -1377,8 +1443,11 @@ function inv:refresh()
     local canSplit=enabled and o.count>1
     local gear=o and o.occupied and category(o)==2
     self.keepBtn:SetShown(not not (o and o.occupied and o.id and not self.carrying))
-    self.keepLabel:SetText(kept and "Kept (unmark)" or "Mark as Keep")
-    self.keepLabel:SetTextColor(kept and 1 or .88,kept and .84 or .92,kept and .22 or .96)
+    self.junkBtn:SetShown(self.keepBtn:IsShown())
+    self.keepLabel:SetText(kept and "Kept" or "Keep")
+    local junked=o and o.occupied and not kept and category(o)==6 or false
+    C.chrome(self.keepBtn.face,kept and "active" or "choice")
+    C.chrome(self.junkBtn.face,junked and "active" or "choice")
     self.pick:SetShown(not not enabled)
     self.minus:SetShown(not not canSplit); self.plus:SetShown(not not canSplit); self.split:SetShown(not not canSplit)
     self.splitLabel:SetText("Split "..self.amount)
@@ -1419,8 +1488,6 @@ function inv:updateAction(o)
     local junk=ctx=="merchant" and (self.junkValue or 0)>0
     self.junk:SetShown(junk)
     if junk then
-        local n=0
-        for _,s in pairs(self.lastJunk or {}) do n=n+1 end
         self.junkLabel:SetText("Sell all junk"..((self.junkValue or 0)>0 and ("  ·  "..money(self.junkValue)) or ""))
     end
     if combat() then
@@ -1460,24 +1527,102 @@ function inv:updateAction(o)
     end
     self.actLabel:SetText(label)
 end
--- Every grey item with a sell price, one at a time.
-function inv:sellJunk()
-    if combat() then return notice(self,"Leave combat first.") end
-    local api=C_Container
-    local list={}
+-- Selling junk: what's marked, and grey items unless kept. Quest items never.
+-- UseContainerItem sells only while a vendor is open and USES the item
+-- otherwise, so the vendor is looked for again before each one.
+local merchantOpen=false
+local function vendorUp() return merchantOpen and shown("MerchantFrame") and not combat() and not cursorBusy() end
+-- (byItself: what Polestar is selling at the same moment is left to it)
+local function junkSlots(greys,byItself)
+    local api,list=C_Container,{}
+    local theirs=byItself and polestar(nil,"On","sellJunk")==true
+    scanObjectives()
     for bag=0,LAST_BAG do
         for slot=1,(C.number(api.GetContainerNumSlots(bag)) or 0) do
             local info=api.GetContainerItemInfo(bag,slot)
-            if info and info.quality==0 and not info.hasNoValue and not info.isLocked and not isKeep(info.itemID) then list[#list+1]={bag,slot} end
+            if info and not info.hasNoValue and not info.isLocked then
+                local o=readSlot(bag,slot)
+                if o.occupied and category(o)==6 and not isKeep(o.id) and not guideNeeds(o.id) and (greys or isMarked(o))
+                    and not (theirs and polestar("Vendor","JunkAt",bag,slot)) then
+                    o.value=sellPrice(o)
+                    list[#list+1]=o
+                end
+            end
         end
     end
-    if #list==0 then return notice(self,"No junk to sell.") end
-    local use=api.UseContainerItem or UseContainerItem
-    local sold=0
-    for _,s in ipairs(list) do
-        if pcall(use,s[1],s[2]) then sold=sold+1 end
+    return list
+end
+local selling
+local function endSelling()
+    local s=selling
+    selling=nil
+    if not s then return end
+    if s.n>0 then
+        local msg="Sold "..s.n.." junk item"..(s.n==1 and "" or "s")
+        if C.toastOn("junk") and C.toast then
+            C.toast(msg..(s.value>0 and (" for "..C.money(s.value)) or ""),"Interface/Icons/INV_Misc_Coin_01",.95,.82,.25,{key="junk",secs=6})
+        end
+        if s.byHand then return notice(inv,msg..".") end
+    elseif s.byHand then return notice(inv,s.tried and "The vendor didn't take them." or "No junk to sell.") end
+    if C.refresh then C.refresh() end
+end
+local function sellStep()
+    local s=selling
+    if not s then return end
+    -- (sold is what has left its slot, not what was asked for)
+    local waiting={}
+    for _,o in ipairs(s.sent) do
+        local now=readSlot(o.bag,o.slot)
+        if now.occupied and now.link==o.link and now.count==o.count then waiting[#waiting+1]=o
+        else s.n=s.n+1; s.value=s.value+o.value; s.idle=0 end
     end
-    notice(self,sold>0 and ("Sold "..sold.." junk item"..(sold==1 and "" or "s")..".") or "The vendor didn't take them.")
+    s.idle=s.idle+1
+    if not vendorUp() or s.idle>4 then return endSelling() end
+    s.sent=waiting
+    local left={}
+    for _,o in ipairs(waiting) do left[o.key]=true end
+    local use=C_Container.UseContainerItem or UseContainerItem
+    local sent=#waiting
+    for _,o in ipairs(junkSlots(s.greys,not s.byHand)) do
+        if sent>=8 or not vendorUp() then break end
+        -- (each is asked for twice at most)
+        local tries=s.tries[o.key..o.link] or 0
+        if tries<2 then
+            s.tries[o.key..o.link]=tries+1
+            if not left[o.key] then s.sent[#s.sent+1]=o; sent=sent+1 end
+            s.tried=true
+            pcall(use,o.bag,o.slot)
+        end
+    end
+    if #s.sent==0 then return endSelling() end
+    C_Timer.After(.4,sellStep)
+end
+local function startSelling(greys,byHand)
+    if selling then return end
+    selling={sent={},tries={},n=0,value=0,idle=0,greys=greys,byHand=byHand}
+    sellStep()
+end
+function inv:sellJunk()
+    if combat() then return notice(self,"Leave combat first.") end
+    startSelling(true,true)
+end
+-- Settings > Sell junk: by itself when a vendor opens
+function C.junkMode() return C.db and C.db.sellJunk or "marked" end
+do
+    local visit=0
+    local vendor=CreateFrame("Frame")
+    vendor:RegisterEvent("MERCHANT_SHOW"); vendor:RegisterEvent("MERCHANT_CLOSED"); vendor:RegisterEvent("PLAYER_ENTERING_WORLD")
+    vendor:SetScript("OnEvent",function(_,event)
+        if event=="PLAYER_ENTERING_WORLD" then C_Timer.After(5,shareMarks) return end
+        merchantOpen=event=="MERCHANT_SHOW"
+        visit=visit+1
+        local this=visit
+        if merchantOpen and C.junkMode()~="off" then
+            C_Timer.After(.4,function()
+                if visit==this and vendorUp() then startSelling(C.junkMode()=="all",false) end
+            end)
+        end
+    end)
 end
 function inv:capacity()
     local api=C_Container
@@ -2150,9 +2295,9 @@ end
 -- Toast messages. Loot, coins, containers, gear and skills are sent from the
 -- code above; the rest from here. Settings > Toasts picks which ones show.
 C.TOASTS={
-    {"loot","Loot"},{"quest","Quest items"},{"coin","Coins"},{"open","Containers"},
+    {"loot","Loot"},{"quest","Quest items"},{"coin","Coins"},{"junk","Junk sold"},{"open","Containers"},
     {"equip","Gear equipped"},{"skill","Skill-ups"},{"level","Level up"},{"rep","Reputation"},
-    {"mail","New mail"},{"rested","Rested used up"},{"worn","Worn gear"},{"friend","Friends online"},
+    {"mail","New mail"},{"timer","Quest timers"},{"rested","Rested used up"},{"worn","Worn gear"},{"friend","Friends online"},
 }
 local TOAST_OFF={worn=true,friend=true} -- (until picked)
 function C.toastOn(kind)
@@ -2373,12 +2518,14 @@ do
         loot={"Looted |cffffffff[Linen Cloth]|r x2","INV_Fabric_Linen_01",.8,.8,.8},
         quest={"Looted |cffffffff[Carved Stone Idol]|r  |cffffd1003/8|r","INV_Misc_StoneTablet_05",1,.82,.18},
         coin={"Looted "..(C.money and C.money(1234) or "12s 34c"),"INV_Misc_Coin_01",.95,.82,.25},
+        junk={"Sold 5 junk items for "..(C.money and C.money(462) or "4s 62c"),"INV_Misc_Coin_01",.95,.82,.25},
         open={"Opened Small Chest -> |cffffffff[Linen Cloth]|r","INV_Box_01",.95,.78,.32},
         equip={"Equipped |cff1eff00[Green Cloak]|r  |cff9fb3c4(Back)|r","INV_Misc_Cape_01",.12,1,0},
         skill={"Tailoring  57|cff9fb3c4 / 150|r","Trade_Tailoring",.45,.62,1},
         level={"Level 20!","Spell_ChargePositive",1,.82,.25},
         rep={"Ironforge +75  |cff9fb3c4Friendly 1275 / 6000|r","INV_Misc_Note_02",.35,.75,.55},
         mail={"New mail from Auction House","INV_Letter_15",.45,.75,1},
+        timer={"5 minutes left: Bingles' Missing Supplies","INV_Misc_PocketWatch_01",1,.65,.2},
         rested={"Rested XP used up","Spell_Nature_Sleep",.65,.5,.95},
         worn={"Below 30%: Chest, Feet","Trade_BlackSmithing",1,.65,.2},
         friend={"A friend is online","INV_Misc_GroupLooking",.4,.85,.5},

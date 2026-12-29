@@ -607,6 +607,8 @@ function guide:build(frame)
     self.doneBtn:SetPoint("TOPRIGHT",-6,-6)
     self.doneBtn:Hide()
     self.step=label(left,8,-46,228,15,{.67,.76,.82})
+    self.questTimer=C.label(left,17); self.questTimer:SetPoint("TOPRIGHT",-10,-44); self.questTimer:SetJustifyH("RIGHT")
+    C.questTimerLabel(self.questTimer)
     -- The goal list scrolls by the pixel: drag it with a finger (on a row
     -- too; a drag is not a tap) or turn the wheel. A thin bar on its right
     -- shows where you are and that there is more.

@@ -207,6 +207,82 @@ local function setBadge(b,text,bg,fg)
 end
 
 ---------------------------------------------------------------------------
+-- Quests on a timer: the time left, for this page, Home, Guide and the
+-- toasts. C.onQuestTimers(fn): fn(list) twice a second while there is one,
+-- and once with an empty list when the last is gone; soonest first,
+-- { id, left (seconds) }.
+---------------------------------------------------------------------------
+local endsAt,warned,timerList={},{},{}
+local listeners={}
+function C.onQuestTimers(fn) listeners[#listeners+1]=fn end
+function C.questTimeLeft(id)
+    for _,t in ipairs(timerList) do if t.id==id then return t.left end end
+end
+-- "12:34", "1:02:03", with its colour: calm, orange under 5 min, red under 1
+function C.questClock(left)
+    local s=math.max(0,math.ceil(left))
+    local h,m=math.floor(s/3600),math.floor(s/60)%60
+    local text=h>0 and ("%d:%02d:%02d"):format(h,m,s%60) or ("%d:%02d"):format(m,s%60)
+    if s<60 then return text,1,.36,.32 elseif s<300 then return text,1,.65,.2 end
+    return text,.62,.86,.98
+end
+local function readTimers()
+    local now=GetTime()
+    local ok,got=pcall(QL and QL.GetQuestTimers or function() end)
+    if ok and C.readable(got) and type(got)=="table" then
+        local seen={}
+        for _,t in ipairs(got) do
+            local id,left=num(t.questID),num(t.questTimer)
+            if id then
+                seen[id]=true
+                -- (whole seconds from the game: ours runs on between them)
+                if left and (not endsAt[id] or math.abs(endsAt[id]-now-left)>1.2) then endsAt[id]=now+left end
+            end
+        end
+        for id in pairs(endsAt) do if not seen[id] then endsAt[id]=nil; warned[id]=nil end end
+    end
+    local list={}
+    for id,at in pairs(endsAt) do
+        if at>now then list[#list+1]={id=id,left=at-now} end
+    end
+    table.sort(list,function(a,b) if a.left~=b.left then return a.left<b.left end return a.id<b.id end)
+    return list
+end
+local function warnTimers(list)
+    for _,t in ipairs(list) do
+        local stage=t.left<=60 and 2 or t.left<=300 and 1 or 0
+        -- (one that starts below a mark isn't warned about at that mark)
+        if warned[t.id] and stage>warned[t.id] and C.toastOn and C.toastOn("timer") and C.toast then
+            local title=QL.GetTitleForQuestID and call(QL.GetTitleForQuestID,t.id)
+            local _,r,g,b=C.questClock(stage==2 and 59 or 299)
+            C.toast((stage==2 and "1 minute" or "5 minutes").." left: "..txt(title,"timed quest"),"Interface/Icons/INV_Misc_PocketWatch_01",r,g,b,{key="timer:"..t.id,secs=8})
+        end
+        warned[t.id]=math.max(stage,warned[t.id] or 0)
+    end
+end
+local timerWait,hadTimers=0,false
+local timerFrame=CreateFrame("Frame")
+timerFrame:SetScript("OnUpdate",function(_,dt)
+    timerWait=timerWait-dt
+    if timerWait>0 then return end
+    timerWait=.5
+    timerList=readTimers()
+    if #timerList==0 and not hadTimers then return end
+    hadTimers=#timerList>0
+    warnTimers(timerList)
+    for _,fn in ipairs(listeners) do pcall(fn,timerList) end
+end)
+-- a label for the soonest one; its colour is the hurry
+function C.questTimerLabel(l)
+    l:SetText("")
+    C.onQuestTimers(function(list)
+        if not list[1] then l:SetText("") return end
+        local text,r,g,b=C.questClock(list[1].left)
+        l:SetText(text); l:SetTextColor(r,g,b)
+    end)
+end
+
+---------------------------------------------------------------------------
 -- Panel
 ---------------------------------------------------------------------------
 local FILTERS={{"all","All"},{"here","This zone"},{"ready","Ready"},{"step","Polestar step"}}
@@ -408,6 +484,22 @@ function quests:abandon()
     self.sel=nil
     self:say("Abandoned "..q.title..".")
 end
+-- (a quest on a timer shows its time, ready or not: it still has to be
+-- handed in before it runs out)
+function quests:rowBadge(r,q)
+    local left=q.id and not q.failed and C.questTimeLeft(q.id)
+    if left then
+        local text,cr,cg,cb=C.questClock(left)
+        setBadge(r.badge,(q.ready and "Ready " or "")..text,{.13,.15,.18},{cr,cg,cb})
+    elseif q.ready then setBadge(r.badge,"Ready",{.2,.32,.16},{.72,.94,.63})
+    elseif q.failed then setBadge(r.badge,"Failed",{.35,.13,.13},{1,.6,.6})
+    elseif q.step then setBadge(r.badge,"Polestar",{.16,.23,.35},{.61,.77,1})
+    else setBadge(r.badge,nil) end
+end
+C.onQuestTimers(function()
+    if not (quests.list and quests.list:IsVisible()) then return end
+    for i,q in pairs(quests.shown or {}) do quests:rowBadge(quests.rows[i],q) end
+end)
 function quests:refresh()
     local all=readLog()
     self.all=all
@@ -457,10 +549,7 @@ function quests:refresh()
         local p=progress(q.objs)
         r.bar:SetShown(p~=nil and not q.ready)
         if p then r.bar:SetValue(p) end
-        if q.ready then setBadge(r.badge,"Ready",{.2,.32,.16},{.72,.94,.63})
-        elseif q.failed then setBadge(r.badge,"Failed",{.35,.13,.13},{1,.6,.6})
-        elseif q.step then setBadge(r.badge,"Polestar",{.16,.23,.35},{.61,.77,1})
-        else setBadge(r.badge,nil) end
+        self:rowBadge(r,q)
         local selected=(q.id or q.index)==self.sel
         r.bg:SetColorTexture(selected and .12 or .08,selected and .21 or .11,selected and .27 or .14,1)
         r:Show()
