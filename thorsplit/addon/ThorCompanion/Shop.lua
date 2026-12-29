@@ -284,6 +284,52 @@ C.register("shop","Vendor",shop,true)
 -- Class and profession trainers
 ---------------------------------------------------------------------------
 local STATE={available=true,unavailable=true,used=true,header=true}
+local trainerResetting=false
+local function ensureTrainerVisible()
+    if trainerResetting then return end
+    trainerResetting=true
+    local changed=false
+    if GetTrainerServiceTypeFilter and SetTrainerServiceTypeFilter then
+        for _,f in ipairs({"available","unavailable","used"}) do
+            local ok,on=pcall(GetTrainerServiceTypeFilter,f)
+            if ok and (on==false or on==0) then
+                pcall(SetTrainerServiceTypeFilter,f,1)
+                changed=true
+            end
+        end
+    end
+    if ExpandTrainerSkillLine and GetNumTrainerServices and GetTrainerServiceInfo then
+        for i=1,(num(call(GetNumTrainerServices)) or 0) do
+            local _,rank,kind,expanded=call(GetTrainerServiceInfo,i)
+            if STATE[rank] then kind,expanded=rank,kind end
+            if kind=="header" and expanded==false then
+                pcall(ExpandTrainerSkillLine,0)
+                changed=true
+                break
+            end
+        end
+    end
+    trainerResetting=false
+    return changed
+end
+function C.dumpTrainerServices()
+    local say=function(t) DEFAULT_CHAT_FRAME:AddMessage("|cff7fd4f5ThorCompanion|r "..t) end
+    local n=num(call(GetNumTrainerServices)) or 0
+    local fa=GetTrainerServiceTypeFilter and call(GetTrainerServiceTypeFilter,"available")
+    local fu=GetTrainerServiceTypeFilter and call(GetTrainerServiceTypeFilter,"unavailable")
+    local fk=GetTrainerServiceTypeFilter and call(GetTrainerServiceTypeFilter,"used")
+    say(("Trainer services=%d filters(avail=%s unavail=%s used=%s)"):format(n,tostring(fa),tostring(fu),tostring(fk)))
+    for i=1,n do
+        local name,rank,kind,exp=call(GetTrainerServiceInfo,i)
+        local cost=num(call(GetTrainerServiceCost,i)) or 0
+        local req=num(call(GetTrainerServiceLevelReq,i)) or 0
+        say(("%d: name=%s rank=%s kind=%s exp=%s cost=%d req=%d"):format(i,tostring(name),tostring(rank),tostring(kind),tostring(exp),cost,req))
+    end
+end
+local function buyTrainer(index)
+    if SelectTrainerService then call(SelectTrainerService,index) end
+    return call(BuyTrainerService,index)
+end
 local function trainerRead(mode)
     local out={}
     local guide=C.professionGuideRecipes and C.professionGuideRecipes() or {}
@@ -314,9 +360,11 @@ local trainer=listPage({
     modes={{"available","Can learn"},{"all","All"}},
     top={
         {label="Train all",w=110,fn=function(p)
+            local avail=trainerRead("available")
             local n,spent=0,0
-            for _,e in ipairs(trainerRead("available")) do
-                if GetMoney() >= spent+(e.price or 0) then call(BuyTrainerService,e.index); n=n+1; spent=spent+(e.price or 0) end
+            for idx=#avail,1,-1 do
+                local e=avail[idx]
+                if GetMoney() >= spent+(e.price or 0) then buyTrainer(e.index); n=n+1; spent=spent+(e.price or 0) end
             end
             p.msg=n>0 and ("Learned "..n.." for "..money(spent)) or "Nothing you can afford."
         end},
@@ -327,7 +375,7 @@ local trainer=listPage({
         {label="Train",label2=function(e) return "Train  ·  "..money(e.price) end,show=function(e) return not e.dim end,
             fn=function(e)
                 if e.price and GetMoney() < e.price then return "Not enough money." end
-                call(BuyTrainerService,e.index); return "Learned "..e.name
+                buyTrainer(e.index); return "Learned "..e.name
             end},
     },
     status=function() return "Your gold: "..money(GetMoney and GetMoney() or 0) end,
@@ -347,6 +395,16 @@ ev:SetScript("OnEvent",function(_,event)
         if cur~="shop" and cur~="trainer" then back=cur end
         local p=id=="shop" and shop or trainer
         p.offset=0; p.sel=nil; p.mode=id=="shop" and "buy" or "available"
+        if event=="TRAINER_SHOW" then
+            ensureTrainerVisible()
+            C_Timer.After(0,function()
+                if ensureTrainerVisible() and C.refresh then C.refresh() end
+            end)
+            if C.hideGameFrames then
+                C.hideGameFrames()
+                C_Timer.After(0,C.hideGameFrames)
+            end
+        end
         C.openLater(id)
     elseif event=="MERCHANT_CLOSED" or event=="TRAINER_CLOSED" then
         C.cancelOpen(event=="MERCHANT_CLOSED" and "shop" or "trainer")
@@ -354,7 +412,15 @@ ev:SetScript("OnEvent",function(_,event)
         local cur=C.currentPage and C.currentPage()
         if (cur=="shop" or cur=="trainer" or cur=="bags") and back and C.selectPage then C.selectPage(back,true) end
         back=nil
+        if event=="TRAINER_CLOSED" and C.hideGameFrames then C_Timer.After(0,C.hideGameFrames) end
     else
+        if event=="TRAINER_UPDATE" then
+            ensureTrainerVisible()
+            if C.hideGameFrames then
+                C.hideGameFrames()
+                C_Timer.After(0,C.hideGameFrames)
+            end
+        end
         if C.refresh then C.refresh() end
     end
 end)

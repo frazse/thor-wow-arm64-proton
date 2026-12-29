@@ -114,14 +114,17 @@ local function companionFlights()
     return redirectWindow("flights") and C.flightsOwnNative and C.flightsOwnNative()
 end
 local handoffs={}
-local craftingInput,craftingFocus={},{}
-local flightInput,flightFocus={},{}
+local windowInput={professions={},flights={},trainer={}}
+local windowAlpha={professions={},flights={},trainer={}}
+local windowBuffer={professions={},flights={},trainer={}}
+local windowChildAlpha={professions={},flights={},trainer={}}
+local REDIRECT_INPUT={books=true,professions=true,flights=true,trainer=true}
 local mouseMethods={
     {"IsMouseClickEnabled","SetMouseClickEnabled"},
     {"IsMouseMotionEnabled","SetMouseMotionEnabled"},
     {"IsMouseWheelEnabled","EnableMouseWheel"},
 }
-local function muteWindowMouse(frame,input)
+local function muteWindowMouse(frame,input,ignoreAlpha,frameBuffer,childAlpha,isRoot)
     if (frame.IsForbidden and frame:IsForbidden()) or not frame:IsVisible() then return end
     for _,methods in ipairs(mouseMethods) do
         local get,set=frame[methods[1]],frame[methods[2]]
@@ -134,32 +137,69 @@ local function muteWindowMouse(frame,input)
             end
         end
     end
+    if ignoreAlpha and frame.IsIgnoringParentAlpha and frame.SetIgnoreParentAlpha then
+        local ok,ig=pcall(frame.IsIgnoringParentAlpha,frame)
+        if ok and ig and pcall(frame.SetIgnoreParentAlpha,frame,false) then ignoreAlpha[frame]=true end
+    end
+    if frameBuffer and frame.IsFrameBuffer and frame.SetIsFrameBuffer then
+        local ok,buf=pcall(frame.IsFrameBuffer,frame)
+        if ok and buf==true and pcall(frame.SetIsFrameBuffer,frame,false) then frameBuffer[frame]=true end
+    end
+    if not isRoot and childAlpha and frame.GetAlpha and frame.SetAlpha then
+        local ok,a=pcall(frame.GetAlpha,frame)
+        a=ok and (C.number and C.number(a) or (type(a)=="number" and a or nil))
+        if a and a>0 and pcall(frame.SetAlpha,frame,0) then childAlpha[frame]=a end
+    end
+    if (ignoreAlpha or childAlpha) and frame.GetRegions then
+        for _,r in ipairs({frame:GetRegions()}) do
+            if ignoreAlpha and r.IsIgnoringParentAlpha and r.SetIgnoreParentAlpha then
+                local ok,ig=pcall(r.IsIgnoringParentAlpha,r)
+                if ok and ig and pcall(r.SetIgnoreParentAlpha,r,false) then ignoreAlpha[r]=true end
+            end
+            if childAlpha and r.GetAlpha and r.SetAlpha then
+                local ok,a=pcall(r.GetAlpha,r)
+                a=ok and (C.number and C.number(a) or (type(a)=="number" and a or nil))
+                if a and a>0 and pcall(r.SetAlpha,r,0) then childAlpha[r]=a end
+            end
+        end
+    end
     if frame.GetChildren then
-        for _,child in ipairs({frame:GetChildren()}) do muteWindowMouse(child,input) end
+        for _,child in ipairs({frame:GetChildren()}) do
+            muteWindowMouse(child,input,ignoreAlpha,frameBuffer,childAlpha,false)
+        end
     end
 end
-local function syncWindowInput(group,active,input,focus)
-    if InCombatLockdown and InCombatLockdown() then return end
+local function syncWindowInput(group,active)
+    local input,ignoreAlpha,frameBuffer,childAlpha=windowInput[group],windowAlpha[group],windowBuffer[group],windowChildAlpha[group]
+    if not input or (InCombatLockdown and InCombatLockdown()) then return end
+    local anyShown=false
     if active then
-        local manager=GamepadMode and GamepadMode.FrameControlsManager
         for _,name in ipairs(GROUPS[group]) do
             local f=_G[name]
-            if f and f:IsVisible() then
-                muteWindowMouse(f,input)
-                if manager and manager.FrameHidden and not focus[f] then
-                    local ok,removed=pcall(manager.FrameHidden,manager,f)
-                    if ok and removed then focus[f]=manager end
-                end
-            end
+            if f and f:IsVisible() then anyShown=true break end
+        end
+    end
+    if active and anyShown then
+        for _,name in ipairs(GROUPS[group]) do
+            local f=_G[name]
+            if f and f:IsVisible() then muteWindowMouse(f,input,ignoreAlpha,frameBuffer,childAlpha,true) end
         end
     else
         for frame,methods in pairs(input) do
             for set in pairs(methods) do pcall(set,frame,true) end
             input[frame]=nil
         end
-        for frame,manager in pairs(focus) do
-            if frame:IsVisible() and manager.FrameShown then pcall(manager.FrameShown,manager,frame,false,false) end
-            focus[frame]=nil
+        for obj in pairs(ignoreAlpha or {}) do
+            pcall(obj.SetIgnoreParentAlpha,obj,true)
+            ignoreAlpha[obj]=nil
+        end
+        for frame in pairs(frameBuffer or {}) do
+            pcall(frame.SetIsFrameBuffer,frame,true)
+            frameBuffer[frame]=nil
+        end
+        for obj,a in pairs(childAlpha or {}) do
+            pcall(obj.SetAlpha,obj,a)
+            childAlpha[obj]=nil
         end
     end
 end
@@ -184,7 +224,7 @@ local function hideRedirectedTooltip(tip)
     local frame=tip:GetOwner()
     while frame do
         local group=owner[frame]
-        if (group=="books" or group=="professions" or group=="flights") and wanted(frame) then
+        if group and REDIRECT_INPUT[group] and wanted(frame) then
             tip:Hide()
             return
         end
@@ -203,6 +243,7 @@ local function syncRedirectedTooltips()
         end
     end
 end
+local syncSmartNav
 local function apply(f)
     if busy[f] then return end
     busy[f]=true
@@ -210,8 +251,13 @@ local function apply(f)
     pcall(f.SetAlpha,f,hidden and 0 or (gameAlpha[f] or 1))
     busy[f]=nil
     local group=owner[f]
-    if hidden and (group=="books" or group=="professions" or group=="flights") and f:IsShown() then
+    if hidden and group and REDIRECT_INPUT[group] and f:IsShown() then
         syncRedirectedTooltips()
+        if windowInput[group] then syncWindowInput(group,true) end
+    end
+    if syncSmartNav and group and group~="tracker" then
+        syncSmartNav()
+        if hidden and C_Timer and C_Timer.After then C_Timer.After(0,syncSmartNav) end
     end
 end
 local function take(f,group,name)
@@ -248,11 +294,15 @@ function C.beginNativeHandoff(group)
         local f=_G[name]
         if f and f.SetAlpha and f.GetAlpha then take(f,group,name) end
     end
-    C_Timer.After(.12,function()
+    C_Timer.After(.5,function()
         if handoffs[group]~=token then return end
         handoffs[group]=nil
         if C.hideGameFrames then C.hideGameFrames() end
     end)
+end
+function C.finishNativeHandoff(group)
+    if handoffs[group] then handoffs[group]=nil end
+    if C.hideGameFrames then C.hideGameFrames() end
 end
 -- Only these pages own sessions that should close on manual tab changes.
 function C.ownsDismissibleWindow(page)
@@ -264,12 +314,11 @@ end
 
 function C.dismissNativeWindow(group)
     handoffs[group]=nil
-    for _,name in ipairs(GROUPS[group]) do
-        local frame=_G[name]
-        if frame and frame:IsShown() then
-            if HideUIPanel then pcall(HideUIPanel,frame) end
-            if frame:IsShown() then pcall(frame.Hide,frame) end
-        end
+    if group=="flights" then
+        if CloseTaxiMap then pcall(CloseTaxiMap) end
+    elseif group=="professions" then
+        if C_TradeSkillUI and C_TradeSkillUI.CloseTradeSkill then pcall(C_TradeSkillUI.CloseTradeSkill)
+        elseif CloseTradeSkill then pcall(CloseTradeSkill) end
     end
     if C.hideGameFrames then C.hideGameFrames() end
 end
@@ -291,6 +340,36 @@ local function chatBoxes()
         end
     end
 end
+local navAlpha,navHooked,navBusy
+local function smartNavHidden()
+    local gm=_G.GamepadMode and _G.GamepadMode.FrameControlsManager
+    local f=type(gm)=="table" and gm.focusedFrame or nil
+    while f do
+        local g=owner[f]
+        if g and g~="tracker" and wanted(f) then return true end
+        f=f.GetParent and f:GetParent()
+    end
+    return false
+end
+syncSmartNav=function()
+    local nav=_G.SmartNavigation
+    if not (nav and nav.SetAlpha and nav.GetAlpha) then return end
+    if not navHooked then
+        navHooked=true
+        local ok,a=pcall(nav.GetAlpha,nav)
+        navAlpha=ok and a or 1
+        pcall(hooksecurefunc,nav,"SetAlpha",function(_,a)
+            if navBusy then return end
+            navAlpha=a
+            if smartNavHidden() and a~=0 then syncSmartNav() end
+        end)
+        if nav.HookScript then pcall(nav.HookScript,nav,"OnShow",function() syncSmartNav() end) end
+    end
+    if navBusy then return end
+    navBusy=true
+    pcall(nav.SetAlpha,nav,smartNavHidden() and 0 or (navAlpha or 1))
+    navBusy=false
+end
 local function scan()
     if not C.db then return end
     settings()
@@ -301,8 +380,10 @@ local function scan()
             if type(f)=="table" and f.SetAlpha and f.GetAlpha then take(f,group,name) end
         end
     end
-    syncWindowInput("professions",companionCrafting(),craftingInput,craftingFocus)
-    syncWindowInput("flights",companionFlights(),flightInput,flightFocus)
+    syncWindowInput("professions",companionCrafting())
+    syncWindowInput("flights",companionFlights())
+    syncWindowInput("trainer",redirectWindow("trainer"))
+    syncSmartNav()
 end
 -- frames that load later (the controller bar, the status bars) are taken
 -- up when they appear
@@ -310,7 +391,10 @@ local watch=CreateFrame("Frame")
 watch:RegisterEvent("PLAYER_LOGIN")
 watch:RegisterEvent("ADDON_LOADED")
 watch:RegisterEvent("PLAYER_ENTERING_WORLD")
-watch:SetScript("OnEvent",function() C_Timer.After(.2,scan) end)
+watch:SetScript("OnEvent",function(_,event)
+    if event=="ADDON_LOADED" then scan()
+    else C_Timer.After(.2,scan) end
+end)
 -- The minimap's player arrow, quest arrow and area markers are drawn by
 -- the game whatever the alpha, so while it's hidden (and not docked on
 -- Home) the minimap itself is also hidden, out of combat; shown again

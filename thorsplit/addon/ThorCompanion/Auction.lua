@@ -21,7 +21,10 @@ end
 local money=C.money or function(c) return tostring(c) end
 local function combat() return InCombatLockdown and InCombatLockdown() end
 local function ah(name,...) return AH and call(AH[name],...) end
-local itemInfo=(C_Item and C_Item.GetItemInfo) or GetItemInfo
+local itemInfoFn=(C_Item and C_Item.GetItemInfo) or GetItemInfo
+local function itemInfo(...) return call(itemInfoFn,...) end
+local itemInstantFn=(C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+local function itemInstant(...) return call(itemInstantFn,...) end
 
 -- (the house sorts its results; two sorts at most)
 local function sorts()
@@ -39,6 +42,10 @@ local S={
     browse={},          -- the last browse, as the house gave it
     searched=nil,       -- the itemKey whose listings were last asked for
     query="",
+    catIdx=1,           -- 1 = All
+    subIdx=0,           -- 0 = All within selected category
+    usable=false,       -- Usable items filter
+    categories=nil,     -- cached AuctionCategories / fallback list
     want=nil,           -- a search waiting for the house to be ready
     buy=nil,            -- {itemID=,qty=,unit=,total=}: a quote for an amount
     armed=nil,          -- what the next tap on a pay / cancel button does
@@ -46,10 +53,86 @@ local S={
     duration=1,
     prices={},          -- sell price chosen per item key
     note=nil,           -- the house's last word (an error, "bought")
+    upCache={},         -- cached fixed-item upgrade flags
 }
 local function keyString(k)
     if type(k)~="table" then return nil end
     return (num(k.itemID) or 0)..":"..(num(k.itemLevel) or 0)..":"..(num(k.itemSuffix) or 0)..":"..(num(k.battlePetSpeciesID) or 0)
+end
+local function usableFilterEnum()
+    local F=Enum and Enum.AuctionHouseFilter
+    return F and (F.UsableOnly or F.Usable) or nil
+end
+local function copyFilters(src)
+    local out={}
+    for _,f in ipairs(src or {}) do
+        if type(f)=="table" then
+            out[#out+1]={classID=f.classID,subClassID=f.subClassID,inventoryType=f.inventoryType}
+        end
+    end
+    return out
+end
+local function buildCategories()
+    local cats={{name="All",filters={},subs={}}}
+    local raw=_G.AuctionCategories
+    if type(raw)=="table" and #raw>0 then
+        for _,cat in ipairs(raw) do
+            if type(cat)=="table" and type(cat.name)=="string" and type(cat.filters)=="table" and #cat.filters>0 then
+                local entry={name=cat.name,filters=copyFilters(cat.filters),subs={}}
+                for _,sub in ipairs(type(cat.subCategories)=="table" and cat.subCategories or {}) do
+                    if type(sub)=="table" and type(sub.name)=="string" and type(sub.filters)=="table" and #sub.filters>0 then
+                        entry.subs[#entry.subs+1]={name=sub.name,filters=copyFilters(sub.filters)}
+                    end
+                end
+                cats[#cats+1]=entry
+            end
+        end
+    end
+    if #cats==1 then
+        local ic=Enum and Enum.ItemClass
+        local fallbacks={
+            {ic and ic.Weapon or 2,"Weapons"},
+            {ic and ic.Armor or 4,"Armor"},
+            {ic and ic.Container or 1,"Containers"},
+            {ic and ic.Consumable or 0,"Consumables"},
+            {ic and ic.Tradegoods or 7,"Trade Goods"},
+            {ic and ic.Recipe or 9,"Recipes"},
+            {ic and ic.Questitem or 12,"Quest Items"},
+            {ic and ic.Miscellaneous or 15,"Miscellaneous"},
+        }
+        local getClass=(C_Item and C_Item.GetItemClassInfo) or GetItemClassInfo
+        local getSub=(C_Item and C_Item.GetItemSubClassInfo) or GetItemSubClassInfo
+        for _,pair in ipairs(fallbacks) do
+            local cid,label=pair[1],pair[2]
+            local cname=getClass and txt(call(getClass,cid),"") or ""
+            if cname=="" then cname=label end
+            local entry={name=cname,filters={{classID=cid}},subs={}}
+            local subs=ah("GetAuctionItemSubClasses",cid)
+            for _,sc in ipairs(type(subs)=="table" and subs or {}) do
+                local sname=getSub and txt(call(getSub,cid,sc),"") or ""
+                if sname~="" then
+                    entry.subs[#entry.subs+1]={name=sname,filters={{classID=cid,subClassID=sc}}}
+                end
+            end
+            cats[#cats+1]=entry
+        end
+    end
+    return cats
+end
+local function getCategories()
+    if not S.categories or (#S.categories<=1 and type(_G.AuctionCategories)=="table" and #_G.AuctionCategories>0) then
+        S.categories=buildCategories()
+    end
+    return S.categories
+end
+local function activeCategory()
+    local cats=getCategories()
+    if S.catIdx<1 or S.catIdx>#cats then S.catIdx=1 end
+    local cat=cats[S.catIdx]
+    local subs=cat and cat.subs or {}
+    if S.subIdx<0 or S.subIdx>#subs then S.subIdx=0 end
+    local sub=S.subIdx>0 and subs[S.subIdx] or nil
+    return cat,sub
 end
 local function ready() return AH and (not AH.IsThrottledMessageSystemReady or ah("IsThrottledMessageSystemReady")) end
 -- send one search, or keep it for when the house is ready
@@ -65,8 +148,14 @@ end
 local function browse(text)
     S.query=text or ""
     S.browse={}
+    S.moreAsked=nil
+    local cat,sub=activeCategory()
+    local classFilters=copyFilters((sub and sub.filters) or (cat and cat.filters) or {})
+    local filters={}
+    local uf=S.usable and usableFilterEnum() or nil
+    if uf then filters[#filters+1]=uf end
     send(function()
-        ah("SendBrowseQuery",{searchString=S.query,sorts=sorts(),filters={},itemClassFilters={}})
+        ah("SendBrowseQuery",{searchString=S.query,sorts=sorts(),filters=filters,itemClassFilters=classFilters})
     end)
 end
 
@@ -113,6 +202,118 @@ local function note(t) S.note={t,GetTime()} end
 -- Buy
 ---------------------------------------------------------------------------
 local function maxStack(id) return num(select(8,call(itemInfo,id))) or 20 end
+local function rowBrowseUpgrade(k,id,lvl)
+    if not (k and id and (num(k.itemSuffix) or 0)==0 and C.gearScore) then return false end
+    local key=keyString(k)
+    local cached=key and S.upCache[key]
+    if cached~=nil then return cached end
+    local _,_,_,_,_,classID=itemInstant(id)
+    if classID~=2 and classID~=4 then
+        if key then S.upCache[key]=false end
+        return false
+    end
+    local _,link=itemInfo(id)
+    if not link then return false end
+    local up=C.gearScore(link,true)==true
+    if key then S.upCache[key]=up end
+    return up
+end
+local function itemDetailsText(id,link,itemKey,loc)
+    if not (id or link) then return nil end
+    local ref=link
+    if not ref and id and (not itemKey or (num(itemKey.itemSuffix) or 0)==0) then
+        ref=select(2,itemInfo(id)) or ("item:"..id)
+    end
+    local _,_,_,ilvl,minLevel,itemType,subType,_,equipLoc,_,_,classID=itemInfo(ref or id)
+    if not classID and id then _,itemType,subType,equipLoc,_,classID=itemInstant(id) end
+    local realLvl=num(C.itemLevel and ref and C.itemLevel(ref)) or num(itemKey and itemKey.itemLevel) or num(ilvl) or 0
+    local isGear=classID==2 or classID==4
+    local meta={}
+    local slotName=equipLoc and equipLoc~="" and equipLoc~="INVTYPE_NON_EQUIP" and _G[equipLoc]
+    if slotName and slotName~="" then meta[#meta+1]=slotName end
+    if subType and subType~="" then meta[#meta+1]=subType
+    elseif itemType and itemType~="" then meta[#meta+1]=itemType end
+    if realLvl>1 then meta[#meta+1]="ilvl "..realLvl end
+    local pLevel=UnitLevel and num(UnitLevel("player")) or 60
+    if num(minLevel) and minLevel>1 then
+        meta[#meta+1]=minLevel>pLevel and ("|cffff4545Req "..minLevel.."|r") or ("Req "..minLevel)
+    end
+    local blocks={}
+    if #meta>0 then blocks[#blocks+1]="|cff9fc0dc"..table.concat(meta," · ").."|r" end
+    -- Tooltip stats, weapon damage / speed / DPS, armor, Equip / Use effects
+    local tipLines
+    local TI=C_TooltipInfo
+    if loc and loc.GetBagAndSlot and TI and TI.GetBagItem then
+        local bag,slot=loc:GetBagAndSlot()
+        if bag and slot then
+            local data=call(TI.GetBagItem,bag,slot)
+            if type(data)=="table" and C.readable(data.lines) then tipLines=data.lines end
+        end
+    elseif ref and TI and TI.GetHyperlink then
+        local data=call(TI.GetHyperlink,ref)
+        if type(data)=="table" and C.readable(data.lines) then tipLines=data.lines end
+    end
+    if tipLines then
+        local sellWord=(ITEM_SELL_PRICE or "Sell Price"):gsub(":$","")
+        local ilvlPat=(ITEM_LEVEL or "Item Level %d"):gsub("%%d","%%d+")
+        local tlines={}
+        for i,line in ipairs(tipLines) do
+            if i>1 and C.readable(line) and type(line)=="table" then
+                local left,right=txt(line.leftText,""),txt(line.rightText,"")
+                local plain=left:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r","")
+                if plain~="" and not plain:match("^"..ilvlPat.."$") and not plain:find(sellWord,1,true)
+                    and not (line.type and Enum and Enum.TooltipDataLineType and line.type==Enum.TooltipDataLineType.SellPrice) then
+                    local col=line.leftColor
+                    local isRed=C.readable(col) and type(col)=="table" and (num(col.r) or 0)>.8 and (num(col.g) or 1)<.35 and (num(col.b) or 1)<.35
+                    local rowText=left..(right~="" and ("  "..right) or "")
+                    if isRed and not rowText:find("|c",1,true) then rowText="|cffff4545"..rowText.."|r" end
+                    tlines[#tlines+1]=rowText
+                end
+            end
+        end
+        if #tlines>0 then blocks[#blocks+1]=table.concat(tlines,"\n") end
+    elseif ref then
+        local statsFn=(C_Item and C_Item.GetItemStats) or GetItemStats
+        local st=statsFn and call(statsFn,ref)
+        if type(st)=="table" then
+            local slines={}
+            local vals,labels=C.normalizedStats and C.normalizedStats(st) or nil,nil
+            if vals then
+                for id,n in pairs(vals) do
+                    slines[#slines+1]=(n>0 and "+" or "")..math.floor(n+.5).." "..tostring(labels[id] or id)
+                end
+            else
+                for k,v in pairs(st) do
+                    local n=num(v)
+                    if n and n~=0 then
+                        local label=(C.statName and C.statName(k)) or _G[k] or k
+                        slines[#slines+1]=(n>0 and "+" or "")..math.floor(n+.5).." "..tostring(label)
+                    end
+                end
+            end
+            if #slines>0 then table.sort(slines); blocks[#blocks+1]=table.concat(slines,"\n") end
+        end
+    else
+        blocks[#blocks+1]="|cff8a96a3Loading item stats...|r"
+    end
+    -- Gear comparison & ForeverLevelingBiS / Polestar score
+    if isGear and ref and equipLoc and equipLoc~="" and equipLoc~="INVTYPE_NON_EQUIP" and equipLoc~="INVTYPE_BAG" then
+        local cur=C.equippedFor and C.equippedFor(equipLoc)
+        if cur and C.compareLines then
+            blocks[#blocks+1]=C.compareLines(ref,cur,4)
+        elseif C.gearScore then
+            local _,delta,pct=C.gearScore(ref,true)
+            if delta then
+                local col=delta>0 and "|cff4de07a" or delta<0 and "|cfff07070" or "|cffc8ccd0"
+                local by=C.gearScoredBy and C.gearScoredBy()
+                blocks[#blocks+1]="Empty "..tostring(slotName or "gear").." slot\n"..col.."Score "
+                    ..(C.gearPointsText and C.gearPointsText(delta,pct) or string.format("%+.1f",delta)).."|r"
+                    ..(by and ("\n|cff8a96a3"..by.."|r") or "")
+            end
+        end
+    end
+    return #blocks>0 and table.concat(blocks,"\n\n") or nil
+end
 local function buyRead()
     local out={}
     for i,r in ipairs(S.browse) do
@@ -123,9 +324,11 @@ local function buyRead()
         local icon=info.iconFileID or (id and C_Item and call(C_Item.GetItemIconByID,id))
         local commodity=isCommodity(info)
         local lvl=num(k and k.itemLevel) or 0
+        local up=not commodity and rowBrowseUpgrade(k,id,lvl)
         local e={key=keyString(k) or ("r"..i),itemKey=k,itemID=id,commodity=commodity,name=name,icon=icon,
             quality=num(info.quality),count=num(r.totalQuantity),
             sub="from "..money(r.minPrice)..((not commodity and lvl>1) and ("  ·  ilvl "..lvl) or "")
+                ..(up and "  ·  |cff4de07aUP|r" or "")
                 ..(r.containsOwnerItem and "  ·  |cff80d5eeyours|r" or "")}
         if e.key==S.searched then
             e.list=listings(k,commodity)
@@ -141,7 +344,9 @@ local function buyRead()
                     ..(l.mine and "  |cff80d5ee(yours)|r" or "")
             end
             if #e.list==0 then lines[#lines+1]="Asking the house..." end
-            e.info=table.concat(lines,"\n")
+            local pick=(e.list and ((function() for _,l in ipairs(e.list) do if not l.mine then return l end end end)() or e.list[1]))
+            local details=itemDetailsText(id,pick and pick.link,k,nil)
+            e.info=details and (details.."\n\n|cff9fc0dcListings|r\n"..table.concat(lines,"\n")) or table.concat(lines,"\n")
         else
             e.info="Asking the house..."
         end
@@ -270,10 +475,12 @@ local function sellRead()
             e.price=price
             local qty=e.commodity and e.count or 1
             local dep=deposit(e,qty)
-            e.info=(e.commodity and (money(price).." each, "..qty.." = "..money(price*qty)) or money(price))
+            local baseInfo=(e.commodity and (money(price).." each, "..qty.." = "..money(price*qty)) or money(price))
                 .."\n|cff9aa5adi.e. "..why.."|r"
                 ..(dep and ("\nDeposit "..money(dep)) or "")
                 .."\n"..#e.list.." listing"..(#e.list==1 and "" or "s").." now"
+            local details=itemDetailsText(e.itemID,e.link,e.itemKey,e.loc)
+            e.info=details and (baseInfo.."\n\n"..details) or baseInfo
         else
             e.info="Asking the house for prices..."
         end
@@ -345,15 +552,17 @@ local function mineRead()
             local buyout=num(r.buyoutAmount)
             local left=num(r.timeLeftSeconds)
             local when=left and (left>=3600 and (math.floor(left/3600).." h") or (math.ceil(left/60).." min")) or TIMELEFT[num(r.timeLeft) or -1] or ""
+            local mineInfo=(sold and "Sold: the money comes by mail." or
+                ((buyout and ("Buyout "..money(buyout)) or "No buyout")
+                ..(num(r.bidAmount) and ("\nBid "..money(r.bidAmount)..(r.bidder and " (someone bid)" or "")) or "")
+                ..(when~="" and ("\n"..when.." left") or "")))
+            local details=itemDetailsText(id,r.itemLink,k,nil)
             out[#out+1]={key="o"..txt(r.auctionID,i),auctionID=r.auctionID,
                 name=txt(info.itemName,nil) or (id and txt(call(itemInfo,id))) or "...",
                 icon=info.iconFileID or (id and C_Item and call(C_Item.GetItemIconByID,id)),
                 quality=num(info.quality),count=num(r.quantity),sold=sold,dim=sold,
                 sub=(sold and "|cff60e080sold|r" or (buyout and money(buyout) or "bid only"))..(not sold and when~="" and ("  ·  "..when) or ""),
-                info=(sold and "Sold: the money comes by mail." or
-                    ((buyout and ("Buyout "..money(buyout)) or "No buyout")
-                    ..(num(r.bidAmount) and ("\nBid "..money(r.bidAmount)..(r.bidder and " (someone bid)" or "")) or "")
-                    ..(when~="" and ("\n"..when.." left") or "")))}
+                info=details and (mineInfo.."\n\n"..details) or mineInfo}
         end
     end
     return out
@@ -408,10 +617,74 @@ local page=C.listPage({
     status=function(p)
         if S.note and GetTime()-S.note[2]<6 then return S.note[1] end
         if not ready() then return "The house is busy..." end
-        if p.mode=="buy" and #S.browse==0 then return S.query~="" and ("Nothing found for \""..S.query.."\"") or "Type a name, then Search (empty: everything)" end
+        if p.mode=="buy" and #S.browse==0 then
+            local cat,sub=activeCategory()
+            local scope=sub and sub.name or (S.catIdx>1 and cat and cat.name)
+            if S.query~="" then return "Nothing found for \""..S.query.."\""..(scope and (" in "..scope) or "") end
+            return scope and ("Nothing found in "..scope) or "Pick a category or type a name, then Search"
+        end
         return "Your gold: "..money(GetMoney and GetMoney() or 0)
     end,
 })
+local function closeDrop(self)
+    self.openMenu=nil
+    if self.dropCatch then self.dropCatch:Hide() end
+    if self.dropMenu then self.dropMenu:Hide() end
+end
+local function openDrop(self,which,anchor,items,curIdx,onPick)
+    if self.openMenu==which then closeDrop(self); return end
+    self.openMenu=which
+    if not self.dropCatch then
+        local catch=CreateFrame("Button",nil,self.host)
+        catch:SetAllPoints(self.host); catch:SetFrameStrata("HIGH")
+        catch:SetScript("OnClick",function() closeDrop(self) end)
+        self.dropCatch=catch
+    end
+    if not self.dropMenu then
+        local menu=CreateFrame("Frame",nil,self.host)
+        menu:SetFrameStrata("DIALOG")
+        C.chromeFill(menu,"panel")
+        for _,e in ipairs({{"TOPLEFT","TOPRIGHT",true},{"BOTTOMLEFT","BOTTOMRIGHT",true},
+            {"TOPLEFT","BOTTOMLEFT",false},{"TOPRIGHT","BOTTOMRIGHT",false}}) do
+            local t=menu:CreateTexture(nil,"BORDER")
+            t:SetPoint(e[1]); t:SetPoint(e[2])
+            if e[3] then t:SetHeight(1) else t:SetWidth(1) end
+            t:SetColorTexture(.35,.48,.60,.95)
+        end
+        menu.items={}
+        self.dropMenu=menu
+    end
+    local menu=self.dropMenu
+    local cols=#items>20 and 3 or (#items>8 and 2 or 1)
+    local iw,ih,pad,gap=cols==3 and 112 or (cols==2 and 146 or 174),22,4,3
+    local rowsN=math.ceil(#items/cols)
+    menu:SetSize(cols*iw+(cols-1)*gap+pad*2,rowsN*ih+(rowsN-1)*gap+pad*2)
+    menu:ClearAllPoints()
+    menu:SetPoint("TOPLEFT",anchor,"BOTTOMLEFT",0,-2)
+    for i,item in ipairs(items) do
+        local it=menu.items[i]
+        if not it then
+            local b,bg,lab=C.button(menu,"",iw,ih)
+            lab:SetFont(STANDARD_TEXT_FONT,12,"")
+            it={b=b,bg=bg,lab=lab}
+            menu.items[i]=it
+        end
+        local col,rIdx=(i-1)%cols,math.floor((i-1)/cols)
+        it.b:SetSize(iw,ih); it.b:ClearAllPoints()
+        it.b:SetPoint("TOPLEFT",menu,"TOPLEFT",pad+col*(iw+gap),-pad-rIdx*(ih+gap))
+        it.lab:SetText(item.label)
+        C.chrome(it.bg,item.idx==curIdx and "active" or "button")
+        it.b:SetScript("OnClick",function() closeDrop(self); onPick(item.idx) end)
+        it.b:Show()
+    end
+    for i=#items+1,#menu.items do menu.items[i].b:Hide() end
+    self.dropCatch:Show(); menu:Show()
+end
+local function scrollDetailTo(self,v)
+    if not self.dScroll then return end
+    local maxScroll=math.max(0,(self.dContent:GetHeight() or 0)-(self.dScroll:GetHeight() or 0))
+    self.dScroll:SetVerticalScroll(math.max(0,math.min(maxScroll,v)))
+end
 -- (the selected row's prices are asked for as it's picked)
 local baseRefresh=page.refresh
 function page:refresh()
@@ -424,11 +697,58 @@ function page:refresh()
             x.b:ClearAllPoints(); x.b:SetPoint("BOTTOMLEFT",8,8+n*34); n=n+1
         end
     end
+    local buyMode=self.mode=="buy"
+    -- Adjust row positions for the Buy filter strip vs Sell/Yours
+    local cw=math.floor((372-6)/2)
+    local rowH=buyMode and 40 or 44
+    local rowGap=buyMode and 3 or 4
+    local topY=buyMode and -58 or -32
+    for i,r in ipairs(self.rows or {}) do
+        local col,row=(i-1)%2,math.floor((i-1)/2)
+        r:SetSize(cw,rowH)
+        r:ClearAllPoints()
+        r:SetPoint("TOPLEFT",col*(cw+6),topY-row*(rowH+rowGap))
+        r.icon:SetSize(buyMode and 32 or 36,buyMode and 32 or 36)
+        r.sub:ClearAllPoints()
+        r.sub:SetPoint("TOPLEFT",46,buyMode and -22 or -24)
+    end
+    -- Size and scroll-fit the detail text above only the actually shown buttons
+    if self.dScroll then
+        local availH=math.max(40,288-56-10-n*34)
+        self.dScroll:SetHeight(availH)
+        local sh=(self.dInfo.GetStringHeight and num(self.dInfo:GetStringHeight()) or 0)+6
+        local ch=math.max(availH,sh)
+        self.dInfo:SetHeight(ch)
+        self.dContent:SetHeight(ch)
+        if self.dScroll.UpdateScrollChildRect then self.dScroll:UpdateScrollChildRect() end
+        local e=self:current()
+        local curKey=e and e.key or ""
+        if curKey~=self.lastDetailKey then
+            self.lastDetailKey=curKey
+            scrollDetailTo(self,0)
+        else
+            scrollDetailTo(self,self.dScroll:GetVerticalScroll() or 0)
+        end
+    end
     if self.mode~=self.lastMode then
         self.lastMode=self.mode
+        closeDrop(self)
         S.armed=nil; S.post=nil
         if self.mode=="mine" then queryOwned() end
-        if self.search then self.search:SetShown(self.mode=="buy"); self.go:SetShown(self.mode=="buy") end
+        if self.search then self.search:SetShown(buyMode); self.go:SetShown(buyMode) end
+        if self.catBtn then
+            self.catBtn:SetShown(buyMode)
+            self.subBtn:SetShown(buyMode)
+            if self.usableBtn then self.usableBtn:SetShown(buyMode and usableFilterEnum()~=nil) end
+        end
+    end
+    if buyMode and self.catLab then
+        local cat,sub=activeCategory()
+        self.catLab:SetText("Cat: "..(cat and cat.name or "All").." v")
+        local hasSubs=cat and #(cat.subs or {})>0
+        self.subBtn:SetAlpha(hasSubs and 1 or .45)
+        self.subLab:SetText(sub and (sub.name.." v") or (hasSubs and "All sub v" or "All"))
+        if self.usableBg then C.chrome(self.usableBg,S.usable and "active" or "button") end
     end
     local e=self:current()
     local k=e and e.itemKey and keyString(e.itemKey)
@@ -439,7 +759,7 @@ function page:refresh()
         C_Timer.After(0,C.refresh)
     end
     -- the house has more results: asked for as you page down to them
-    if self.mode=="buy" and self.offset+12>=#(self.entries or {}) and #S.browse>0
+    if buyMode and self.offset+12>=#(self.entries or {}) and #S.browse>0
         and AH and AH.HasFullBrowseResults and not ah("HasFullBrowseResults") and S.moreAsked~=#S.browse then
         S.moreAsked=#S.browse
         send(function() ah("RequestMoreBrowseResults") end)
@@ -448,13 +768,47 @@ end
 local baseBuild=page.build
 function page:build(frame)
     baseBuild(self,frame)
-    -- the search box and its button, in the top row after the modes
+    self.host=frame
+    -- Slim down mode tabs so Search & Prev/Next have plenty of room
+    for idx,m in ipairs({"buy","sell","mine"}) do
+        local bg=self.modeBtns and self.modeBtns[m]
+        local b=bg and bg:GetParent()
+        if b then
+            b:SetSize(72,26); b:ClearAllPoints(); b:SetPoint("TOPLEFT",(idx-1)*76,0)
+        end
+    end
+    -- Wrap dInfo in a scrollable area above the detail action buttons
+    local detail=self.dInfo:GetParent()
+    local sf=CreateFrame("ScrollFrame",nil,detail)
+    sf:SetPoint("TOPLEFT",8,-56); sf:SetSize(180,180)
+    if sf.SetClipsChildren then sf:SetClipsChildren(true) end
+    local content=CreateFrame("Frame",nil,sf)
+    content:SetSize(180,180)
+    sf:SetScrollChild(content)
+    self.dInfo:SetParent(content)
+    self.dInfo:ClearAllPoints(); self.dInfo:SetPoint("TOPLEFT",0,0); self.dInfo:SetWidth(180)
+    sf:EnableMouse(true)
+    if sf.EnableMouseWheel then sf:EnableMouseWheel(true) end
+    sf:SetScript("OnMouseWheel",function(_,d) scrollDetailTo(self,(sf:GetVerticalScroll() or 0)-d*24) end)
+    local dragY,startScroll
+    sf:SetScript("OnMouseDown",function()
+        local _,y=GetCursorPosition(); dragY=y/(sf:GetEffectiveScale() or 1); startScroll=sf:GetVerticalScroll() or 0
+    end)
+    sf:SetScript("OnMouseUp",function() dragY=nil end)
+    sf:SetScript("OnUpdate",function()
+        if not dragY then return end
+        local _,y=GetCursorPosition(); y=y/(sf:GetEffectiveScale() or 1)
+        scrollDetailTo(self,startScroll+(y-dragY))
+    end)
+    self.dScroll,self.dContent=sf,content
+    -- Search box and Search button cleanly placed between tabs and Prev/Next
     local box=CreateFrame("EditBox",nil,frame,"InputBoxTemplate")
-    box:SetSize(92,24); box:SetPoint("TOPLEFT",308,-1)
+    box:SetSize(148,24); box:SetPoint("TOPLEFT",232,-1)
     box:SetAutoFocus(false)
     box:SetFont(STANDARD_TEXT_FONT,13,"")
     local function go()
         box:ClearFocus(); C.hideKeyboard()
+        closeDrop(self)
         page.offset=0; page.sel=nil; S.searched=nil
         browse(C.text(box:GetText()))
         C.refresh()
@@ -464,10 +818,42 @@ function page:build(frame)
         C.showKeyboard(f,{word="Search",done=go,label=function() return "Search:" end})
     end)
     box:SetScript("OnEscapePressed",function(f) f:ClearFocus() end)
-    local b,_,l=C.button(frame,"Search",56,26,go)
-    b:SetPoint("TOPLEFT",404,0)
+    local b,_,l=C.button(frame,"Search",62,26,go)
+    b:SetPoint("TOPLEFT",386,0)
     l:SetFont(STANDARD_TEXT_FONT,12,"")
     self.search,self.go=box,b
+    -- Category, Subcategory, and Usable filter strip (Buy mode)
+    local cb,_,cl=C.button(frame,"Cat: All v",160,24,function()
+        local items={}
+        for idx,c in ipairs(getCategories()) do items[#items+1]={idx=idx,label=c.name} end
+        openDrop(self,"cat",self.catBtn,items,S.catIdx,function(idx)
+            S.catIdx=idx; S.subIdx=0; page.offset=0; page.sel=nil; S.searched=nil
+            browse(C.text(box:GetText())); C.refresh()
+        end)
+    end)
+    cb:SetPoint("TOPLEFT",0,-30)
+    cl:ClearAllPoints(); cl:SetPoint("LEFT",6,0); cl:SetPoint("RIGHT",-6,0); cl:SetJustifyH("LEFT"); cl:SetFont(STANDARD_TEXT_FONT,11,"")
+    local sb,_,sl=C.button(frame,"All",116,24,function()
+        local cat=activeCategory()
+        local subs=cat and cat.subs or {}
+        if #subs==0 then return end
+        local items={{idx=0,label="All "..cat.name}}
+        for idx,s in ipairs(subs) do items[#items+1]={idx=idx,label=s.name} end
+        openDrop(self,"sub",self.subBtn,items,S.subIdx,function(idx)
+            S.subIdx=idx; page.offset=0; page.sel=nil; S.searched=nil
+            browse(C.text(box:GetText())); C.refresh()
+        end)
+    end)
+    sb:SetPoint("TOPLEFT",164,-30)
+    sl:ClearAllPoints(); sl:SetPoint("LEFT",6,0); sl:SetPoint("RIGHT",-6,0); sl:SetJustifyH("LEFT"); sl:SetFont(STANDARD_TEXT_FONT,11,"")
+    local ub,ubg,ul=C.button(frame,"Usable",88,24,function()
+        S.usable=not S.usable; page.offset=0; page.sel=nil; S.searched=nil
+        browse(C.text(box:GetText())); C.refresh()
+    end)
+    ub:SetPoint("TOPLEFT",284,-30)
+    ul:SetFont(STANDARD_TEXT_FONT,11,"")
+    frame:HookScript("OnHide",function() closeDrop(self) end)
+    self.catBtn,self.catLab,self.subBtn,self.subLab,self.usableBtn,self.usableBg=cb,cl,sb,sl,ub,ubg
 end
 C.register("auction","Auction House",page,true)
 C.auctionPage=page
@@ -482,7 +868,7 @@ for _,e in ipairs({"AUCTION_HOUSE_SHOW","AUCTION_HOUSE_CLOSED","AUCTION_HOUSE_TH
     "ITEM_SEARCH_RESULTS_UPDATED","ITEM_SEARCH_RESULTS_ADDED","COMMODITY_SEARCH_RESULTS_UPDATED","COMMODITY_SEARCH_RESULTS_ADDED",
     "COMMODITY_PRICE_UPDATED","COMMODITY_PRICE_UNAVAILABLE","COMMODITY_PURCHASE_SUCCEEDED","COMMODITY_PURCHASE_FAILED",
     "AUCTION_HOUSE_PURCHASE_COMPLETED","OWNED_AUCTIONS_UPDATED","AUCTION_CANCELED","AUCTION_HOUSE_AUCTION_CREATED",
-    "AUCTION_HOUSE_SHOW_ERROR","ITEM_KEY_ITEM_INFO_RECEIVED","AUCTION_HOUSE_POST_ERROR","AUCTION_HOUSE_DISABLED","BAG_UPDATE_DELAYED","PLAYER_MONEY"}) do
+    "AUCTION_HOUSE_SHOW_ERROR","ITEM_KEY_ITEM_INFO_RECEIVED","GET_ITEM_INFO_RECEIVED","AUCTION_HOUSE_POST_ERROR","AUCTION_HOUSE_DISABLED","BAG_UPDATE_DELAYED","PLAYER_MONEY"}) do
     pcall(ev.RegisterEvent,ev,e)
 end
 local function again()
@@ -492,7 +878,8 @@ local function again()
 end
 ev:SetScript("OnEvent",function(_,event,a1,a2)
     if event=="AUCTION_HOUSE_SHOW" then
-        S.open=true; S.browse={}; S.searched=nil; S.buy=nil; S.armed=nil; S.post=nil; S.prices={}
+        S.open=true; S.browse={}; S.searched=nil; S.buy=nil; S.armed=nil; S.post=nil; S.prices={}; S.upCache={}; S.categories=nil
+        S.catIdx=1; S.subIdx=0; S.usable=false
         local cur=C.currentPage and C.currentPage()
         if cur~="auction" and cur~="bags" then back=cur end
         page.offset=0; page.sel=nil; page.mode="buy"; page.lastMode=nil

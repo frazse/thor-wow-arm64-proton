@@ -233,7 +233,7 @@ local function extras()
     local out={}
     out[#out+1]=smartAttack()
     local R=C.radar
-    for _,w in ipairs({"rez","dispel","quest"}) do
+    for _,w in ipairs({"rez","dispel","quest","bestfood","bestdrink"}) do
         local a=R and R.action(w)
         if a then out[#out+1]=a end
     end
@@ -270,6 +270,7 @@ local function titleOf(a)
         local sub=rankText(a.v)
         return (spellName(a.v) or "Spell")..(sub~="" and (" ("..sub..")") or "")
     end
+    if a.radar=="bestfood" or a.radar=="bestdrink" then return a.name or (a.radar=="bestfood" and "Best Food" or "Best Drink") end
     if C.padTitle then local ok,t=pcall(C.padTitle,a); if ok and t and t~="" then return t end end
     if a.name then return a.name end
     if a.t=="spell" then return spellName(a.v) or "Spell" end
@@ -312,9 +313,76 @@ local SHOULDERS={"L3","LB","SE","ST","RB","R3"}
 ---------------------------------------------------------------------------
 -- Panel: main view (sets, controller, the button's card) and the picker
 ---------------------------------------------------------------------------
+local function buildGridView(parent,onBack,onGroup,onPick,onPage)
+    local g={}
+    g.back=textButton(parent,"< Back",76,24,onBack); g.back:SetPoint("TOPLEFT",0,0)
+    g.groupRows={}
+    for i=1,11 do
+        local idx=i
+        local b,bg,l=textButton(parent,"",112,22,function()
+            local name=g.groupData and g.groupData[idx]
+            if name then onGroup(name) end
+        end)
+        b:SetPoint("TOPLEFT",0,-30-(i-1)*24)
+        l:SetFont(STANDARD_TEXT_FONT,11,"")
+        g.groupRows[i]={b=b,bg=bg,l=l}
+    end
+    g.cells={}
+    local CW,CH=64,62
+    for i=1,28 do
+        local col,row=(i-1)%7,math.floor((i-1)/7)
+        local b=iconButton(parent,40,false)
+        b:SetPoint("TOPLEFT",120+col*CW+12,-30-row*CH)
+        b.name=C.label(parent,10,{.86,.9,.93}); b.name:SetPoint("TOP",b,"BOTTOM",0,-2); b.name:SetWidth(CW-2)
+        if b.name.SetMaxLines then b.name:SetMaxLines(1) end
+        local idx=i
+        b:SetScript("OnClick",function() onPick(idx) end)
+        g.cells[i]=b
+    end
+    g.prev=textButton(parent,"Prev",60,24,function() onPage(-28) end)
+    g.prev:SetPoint("BOTTOMLEFT",120,0)
+    g.next=textButton(parent,"Next",60,24,function() onPage(28) end)
+    g.next:SetPoint("BOTTOMLEFT",184,0)
+    g.msg=C.label(parent,11,{.75,.8,.84}); g.msg:SetPoint("BOTTOMLEFT",252,6); g.msg:SetWidth(320); g.msg:SetJustifyH("LEFT")
+    return g
+end
+local function refreshGridView(g,all,activeGroup,offset,msg,allowAll,noGroups)
+    local groups,seen={},{}
+    if not noGroups then
+        for _,a in ipairs(all) do
+            if a.group and not seen[a.group] then seen[a.group]=true; groups[#groups+1]=a.group end
+        end
+    end
+    if activeGroup and not seen[activeGroup] then activeGroup=nil end
+    if allowAll and #groups>1 then table.insert(groups,1,"All") end
+    g.groupData=groups
+    local selected=activeGroup or (allowAll and #groups>1 and "All" or nil)
+    for i,r in ipairs(g.groupRows) do
+        local name=groups[i]
+        if name then r.l:SetText(name); lit(r.bg,name==selected); r.b:Show() else r.b:Hide() end
+    end
+    local entries={}
+    for _,a in ipairs(all) do
+        if not activeGroup or a.group==activeGroup or a.t=="back" then entries[#entries+1]=a end
+    end
+    if (offset or 0)>=#entries then offset=0 end
+    for i,b in ipairs(g.cells) do
+        local a=entries[offset+i]
+        if a then
+            b.icon:SetTexture(iconOf(a) or "Interface/Icons/INV_Misc_QuestionMark")
+            b.name:SetText(titleOf(a)); b:Show(); b.name:Show()
+        else b:Hide(); b.name:Hide() end
+    end
+    g.prev:SetShown(offset>0)
+    g.next:SetShown(offset+#g.cells<#entries)
+    g.msg:SetText(msg or "")
+    return entries,offset,activeGroup
+end
+
 function binds:build(frame)
     self.main=CreateFrame("Frame",nil,frame); self.main:SetAllPoints(frame)
     self.picker=CreateFrame("Frame",nil,frame); self.picker:SetAllPoints(frame); self.picker:Hide()
+    self.unbound=CreateFrame("Frame",nil,frame); self.unbound:SetAllPoints(frame); self.unbound:Hide()
     self.undo={}
     local m=self.main
     -- sets down the left, with how many binds each has
@@ -329,8 +397,14 @@ function binds:build(frame)
     self.undoBtn=textButton(m,"Undo",128,24,function() self:undoLast() end)
     self.undoBtn:SetPoint("TOPLEFT",0,-12*24-4)
     -- the binds every character shares
-    self.shareBtn=textButton(m,"Shared setup",128,24,function() self.sharing=true; self.sure=nil; C.refresh() end)
+    self.shareBtn=textButton(m,"Shared setup",128,24,function() self.sharing=true; self.unbinding=false; self.sure=nil; C.refresh() end)
     self.shareBtn:SetPoint("TOPLEFT",0,-13*24-8)
+    -- spells/skills from your spellbook not currently bound anywhere on the pad
+    local ub,_,ul=textButton(m,"Not on pad",128,24,function() self.unbinding=true; self.sharing=false; self.uGroup=nil; self.uOffset=0; C.refresh() end)
+    ub:SetPoint("TOPLEFT",0,-14*24-12)
+    ul:ClearAllPoints(); ul:SetPoint("LEFT",6,0); ul:SetJustifyH("LEFT"); ul:SetFont(STANDARD_TEXT_FONT,11,"")
+    ub.count=C.label(ub,11,{.88,.75,.35}); ub.count:SetPoint("RIGHT",-6,0)
+    self.unboundBtn=ub
     self:buildShare(frame)
     -- layers along the top
     self.layerBtns={}
@@ -377,7 +451,10 @@ function binds:build(frame)
     end
     -- the picker: categories, groups, a grid of icons with names
     local p=self.picker
-    self.back=textButton(p,"< Back",76,24,function() self:closePicker() end); self.back:SetPoint("TOPLEFT",0,0)
+    self.pickerGrid=buildGridView(p,function() self:closePicker() end,
+        function(g) self.group=g; self.offset=0; C.refresh() end,
+        function(index) self:pick(index) end,
+        function(delta) self.offset=math.max(0,(self.offset or 0)+delta); C.refresh() end)
     self.catBtns={}
     for i,c in ipairs(CATS) do
         local b,bg=textButton(p,c[2],78,24,function() self.cat=c[1]; self.group=nil; self.offset=0; self.rankOf=nil; C.refresh() end)
@@ -385,30 +462,13 @@ function binds:build(frame)
         self.catBtns[c[1]]=bg
     end
     self.pTitle=C.label(p,12,{.88,.75,.35}); self.pTitle:SetPoint("TOPLEFT",416,-6); self.pTitle:SetWidth(160); self.pTitle:SetJustifyH("LEFT")
-    self.groupRows={}
-    for i=1,11 do
-        local b,bg,l=textButton(p,"",112,22,function() local g=self.groupData and self.groupData[i]; if g then self.group=g; self.offset=0; C.refresh() end end)
-        b:SetPoint("TOPLEFT",0,-30-(i-1)*24)
-        l:SetFont(STANDARD_TEXT_FONT,11,"")
-        self.groupRows[i]={b=b,bg=bg,l=l}
-    end
-    self.cells={}
-    local CW,CH=64,62
-    for i=1,28 do
-        local col,row=(i-1)%7,math.floor((i-1)/7)
-        local b=iconButton(p,40,false)
-        b:SetPoint("TOPLEFT",120+col*CW+12,-30-row*CH)
-        b.name=C.label(p,10,{.86,.9,.93}); b.name:SetPoint("TOP",b,"BOTTOM",0,-2); b.name:SetWidth(CW-2)
-        if b.name.SetMaxLines then b.name:SetMaxLines(1) end
-        local index=i
-        b:SetScript("OnClick",function() self:pick(index) end)
-        self.cells[i]=b
-    end
-    self.pPrev=textButton(p,"Prev",60,24,function() self.offset=math.max(0,(self.offset or 0)-28); C.refresh() end)
-    self.pPrev:SetPoint("BOTTOMLEFT",120,0)
-    self.pNext=textButton(p,"Next",60,24,function() self.offset=(self.offset or 0)+28; C.refresh() end)
-    self.pNext:SetPoint("BOTTOMLEFT",184,0)
-    self.pMsg=C.label(p,11,{.75,.8,.84}); self.pMsg:SetPoint("BOTTOMLEFT",252,6); self.pMsg:SetWidth(320); self.pMsg:SetJustifyH("LEFT")
+    -- unbound spells/skills section
+    local u=self.unbound
+    self.unboundGrid=buildGridView(u,function() self.unbinding=false; C.refresh() end,
+        function(g) self.uGroup=(g=="All") and nil or g; self.uOffset=0; C.refresh() end,
+        function(index) self:pickUnbound(index) end,
+        function(delta) self.uOffset=math.max(0,(self.uOffset or 0)+delta); C.refresh() end)
+    self.uTitle=C.label(u,13,{.88,.75,.35}); self.uTitle:SetPoint("TOPLEFT",88,-5); self.uTitle:SetWidth(480); self.uTitle:SetJustifyH("LEFT")
 end
 
 -- Shared binds: what this character would share, saving it, and taking it
@@ -502,6 +562,94 @@ local function behind(p,set,key,layer)
     end
     local ok,a=pcall(C.gameAction,key,layer,form)
     return ok and a or nil,"game"
+end
+local RADAR_SPELLS={
+    rez={2006,7328,2008,50769,20484},
+    dispel={4987,1152,527,552,528,2782,2893,8946,526,2870,475},
+}
+-- Spellbook spells/skills that are not bound on any pad set, layer, or game bar slot.
+local function unboundSpells()
+    local P=C.pad
+    local p=P and P.profile and P.profile()
+    local bound={}
+    local function markSpell(id,name)
+        id=C.number(id)
+        if id then
+            bound["id:"..id]=true
+            local n=spellName(id)
+            if type(n)=="string" and n~="" then bound[n:lower()]=true end
+        end
+        if type(name)=="string" then
+            name=name:gsub("%s*%b()$",""):gsub("^%s+",""):gsub("%s+$","")
+            if name~="" then bound[name:lower()]=true end
+        end
+    end
+    local function stripConds(s)
+        while true do
+            local next=s:gsub("^%s*%b[]%s*","")
+            if next==s then return s end
+            s=next
+        end
+    end
+    local function markMacro(body)
+        if type(body)~="string" then return end
+        for line in body:gmatch("[^\r\n]+") do
+            local low=line:gsub("^%s+",""):lower()
+            if low:match("^/startattack") then
+                markSpell(6603)
+            else
+                local cmd,rest=line:match("^%s*/(%a+)%s+(.+)$")
+                cmd=cmd and cmd:lower()
+                if cmd=="cast" or cmd=="castrandom" or cmd=="use" or cmd=="castsequence" then
+                    if cmd=="castsequence" then
+                        rest=stripConds(rest):gsub("^%s*reset=[^%s]+%s*","")
+                    end
+                    for raw in rest:gmatch(cmd=="castsequence" and "[^,;]+" or "[^;]+") do
+                        local part=stripConds(raw):gsub("^[%s!?]+",""):gsub("%s+$","")
+                        if part~="" and not part:match("^item:") and not part:match("^%d+$") then markSpell(nil,part) end
+                    end
+                end
+            end
+        end
+    end
+    local function markAction(a)
+        if not a or a.t=="clear" then return end
+        if a.t=="spell" then markSpell(tonumber(a.v))
+        elseif a.t=="macro" then
+            if (a.smart or a.name=="Smart attack") then markMacro(smartAttack().v)
+            else markMacro(a.v) end
+            if a.radar and RADAR_SPELLS[a.radar] then
+                for _,id in ipairs(RADAR_SPELLS[a.radar]) do markSpell(id) end
+            end
+        end
+    end
+    for _,set in ipairs(setList()) do
+        for _,key in ipairs(KEYORDER) do
+            for _,l in ipairs(LAYERS) do
+                local a=p and P and P.get and P.get(p,set,key,l[1])
+                if a then markAction(a)
+                else
+                    local g,where=behind(p,set,key,l[1])
+                    if where=="game" and g then
+                        if g.spell then markSpell(g.spell)
+                        elseif g.slot and GetActionInfo then
+                            local kind,id=GetActionInfo(g.slot)
+                            if kind=="spell" then markSpell(id)
+                            elseif kind=="macro" and GetMacroInfo then
+                                local _,_,body=GetMacroInfo(id)
+                                if body then markMacro(body) end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    local out={}
+    for _,s in ipairs(spells()) do
+        if not (bound["id:"..s.v] or bound[(s.name or ""):lower()]) then out[#out+1]=s end
+    end
+    return out
 end
 local function draw(tex,a)
     tex:SetTexCoord(.08,.92,.08,.92)
@@ -660,6 +808,7 @@ end
 function binds:openPicker(rank)
     if not self.key then notice("Tap a button first.") C.refresh() return end
     self.picking=true
+    self.unbinding=false
     self.cat=self.cat or "spells"
     self.offset=0
     self.rankOf=nil
@@ -703,12 +852,16 @@ function binds:refresh()
     local known=false
     for _,s in ipairs(list) do if s==self.set then known=true end end
     if not known then self.set="base" end
-    if self.pending then self.sharing=false end
+    if self.pending then self.sharing=false; self.unbinding=false end
     local sharing=self.sharing and P and P.defaultInfo and true or false
+    local unbinding=not sharing and not self.picking and self.unbinding and true or false
     self.share:SetShown(sharing)
-    self.main:SetShown(not self.picking and not sharing); self.picker:SetShown(self.picking and not sharing and true or false)
+    self.unbound:SetShown(unbinding)
+    self.main:SetShown(not self.picking and not sharing and not unbinding)
+    self.picker:SetShown(self.picking and not sharing and not unbinding and true or false)
     if sharing then return self:refreshShare() end
     if self.picking then return self:refreshPicker() end
+    if unbinding then return self:refreshUnbound() end
     -- sets with their bind counts
     self.setRowsData=list
     for i,r in ipairs(self.setRows) do
@@ -719,6 +872,10 @@ function binds:refresh()
             r.l:SetText(setName(s)); r.b.count:SetText(n>0 and n or "")
             lit(r.bg,s==self.set); r.b:Show()
         else r.b:Hide() end
+    end
+    if self.unboundBtn and self.unboundBtn.count then
+        local ok,u=pcall(unboundSpells)
+        self.unboundBtn.count:SetText(ok and type(u)=="table" and #u or "")
     end
     local layer=self:shownLayer()
     for l,bg in pairs(self.layerBtns) do lit(bg,l==layer) end
@@ -769,34 +926,26 @@ function binds:refreshPicker()
     local all
     if self.rankOf then all=rankChoices(self.rankOf)
     else local ok,e=pcall(SOURCES[self.cat]); all=ok and e or {} end
-    -- groups: the spellbook's lines (spells), account / character (macros)
-    local groups,seen={},{}
-    if not self.rankOf then
-        for _,a in ipairs(all) do
-            if a.group and not seen[a.group] then seen[a.group]=true; groups[#groups+1]=a.group end
-        end
-    end
-    self.groupData=groups
-    if self.group and not seen[self.group] then self.group=nil end
-    for i,r in ipairs(self.groupRows) do
-        local g=groups[i]
-        if g then r.l:SetText(g); lit(r.bg,g==self.group); r.b:Show() else r.b:Hide() end
-    end
-    local entries={}
-    for _,a in ipairs(all) do if not self.group or a.group==self.group or a.t=="back" then entries[#entries+1]=a end end
-    self.entries=entries
-    if (self.offset or 0)>=#entries then self.offset=0 end
-    for i,b in ipairs(self.cells) do
-        local a=entries[(self.offset or 0)+i]
-        if a then
-            b.icon:SetTexture(iconOf(a) or "Interface/Icons/INV_Misc_QuestionMark")
-            b.name:SetText(titleOf(a)); b:Show(); b.name:Show()
-        else b:Hide(); b.name:Hide() end
-    end
-    self.pPrev:SetShown((self.offset or 0)>0)
-    self.pNext:SetShown((self.offset or 0)+#self.cells<#entries)
-    self.pMsg:SetText(self.pMsgText or (self.rankOf and "Highest follows new ranks; a rank stays fixed." or ""))
+    local entries,off,grp=refreshGridView(self.pickerGrid,all,self.group,self.offset or 0,
+        self.pMsgText or (self.rankOf and "Highest follows new ranks; a rank stays fixed." or ""),false,self.rankOf~=nil)
+    self.entries=entries; self.offset=off; self.group=grp
     self.pMsgText=nil
+end
+function binds:refreshUnbound()
+    local ok,all=pcall(unboundSpells); all=ok and type(all)=="table" and all or {}
+    self.uTitle:SetText(#all>0 and (("%d spell%s not on the pad  ·  tap one to bind"):format(#all,#all==1 and "" or "s"))
+        or "All your spells and skills are already on the pad.")
+    local entries,off,grp=refreshGridView(self.unboundGrid,all,self.uGroup,self.uOffset or 0,
+        "Checks all pad sets, triggers, and game bar slots.",true,false)
+    self.uEntries=entries; self.uOffset=off; self.uGroup=grp
+end
+function binds:pickUnbound(i)
+    local a=self.uEntries and self.uEntries[(self.uOffset or 0)+i]
+    if not a then return end
+    self.pending={t=a.t,v=a.v,name=a.name,icon=a.icon}
+    self.unbinding=false
+    notice("Tap the button to put "..a.name.." on.")
+    C.refresh()
 end
 
 ---------------------------------------------------------------------------
@@ -878,6 +1027,7 @@ C.bindsSpells=spells
 function C.bindSpell(a)
     binds.pending=a
     binds.picking=false
+    binds.unbinding=false
     if C.settingsPanel then C.settingsPanel.view="binds" end
     if C.selectPage then C.selectPage("settings") end
 end

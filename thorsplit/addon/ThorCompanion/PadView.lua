@@ -98,7 +98,10 @@ local function slot(parent,size,label)
     local top=CreateFrame("Frame",nil,f)
     top:SetAllPoints(f); top:SetFrameLevel(cd:GetFrameLevel()+2)
     key:SetParent(top)
-    return {f=f,icon=icon,cd=cd,name=name,hp=hp,flash=flash,on=on,onRim=onRim}
+    local count=C.label(top,10,{1,1,1})
+    count:SetFont(STANDARD_TEXT_FONT,10,"OUTLINE")
+    count:SetPoint("BOTTOMRIGHT",f,"BOTTOMRIGHT",-1,1)
+    return {f=f,icon=icon,cd=cd,name=name,hp=hp,flash=flash,on=on,onRim=onRim,count=count}
 end
 
 function C.newPadView(dock,row)
@@ -197,7 +200,7 @@ local kind=b:GetAttribute("r:"..layer..":k")
 local val=b:GetAttribute("r:"..layer..":v")
 if kind=="spell" or kind=="item" or kind=="macro" then
     self:SetAttribute("type",kind)
-    if kind=="macro" and val=="/click ThorRadar_quest" then
+    if kind=="macro" and val=="/click ThorRadar_quest" and button=="RightButton" then
         val="/click ThorRadar_quest RightButton"
     end
     self:SetAttribute(kind=="macro" and "macrotext" or kind,val)
@@ -486,13 +489,31 @@ local WHITE,RED
 local function grey(s,on)
     if (s.grey or false)~=on then s.grey=on; s.icon:SetDesaturated(on) end
 end
+local function itemCount(id)
+    if not id then return nil end
+    local c=(C_Item and C_Item.GetItemCount and C_Item.GetItemCount(id)) or (GetItemCount and GetItemCount(id))
+    return number(c)
+end
+local function setSlotCount(s,n)
+    if not s.count then return end
+    local t=(n and n>0) and tostring(n) or ""
+    if s.countText~=t then s.countText=t; s.count:SetText(t) end
+end
 local function tint(s)
     local range,usable,noPower,raw
     local unit=s.spellUnit or "target"
     if s.gslot then range,usable,noPower,raw=slotState(s.gslot)
     elseif s.spell then range,usable,noPower,raw=spellState(s.spell,unit)
     elseif s.act and s.act.t=="spell" then range,usable,noPower,raw=spellState(s.act.v)
+    elseif s.act and s.act.t=="item" then
+        local empty=(itemCount(s.act.v) or 0)<=0
+        grey(s,empty); s.icon:SetVertexColor(empty and .45 or 1,empty and .45 or 1,empty and .45 or 1); return
     elseif s.act and s.act.t=="macro" then
+        if s.act.radar and (s.act.radar=="bestfood" or s.act.radar=="bestdrink" or s.act.radar=="quest") then
+            local empty=true
+            if C.radar then local _,_,_,itemID=C.radar.info(s.act.radar); empty=itemID==nil end
+            grey(s,empty); s.icon:SetVertexColor(empty and .45 or 1,empty and .45 or 1,empty and .45 or 1); return
+        end
         local sp=(s.act.smart or s.act.name=="Smart attack") and select(3,smartIcon()) or macroSpell(s.act)
         if sp then range,usable,noPower,raw=spellState(sp)
         else s.grey=nil; s.icon:SetVertexColor(1,1,1) return end
@@ -594,6 +615,12 @@ local function cooldown(s,a)
     end
     if a and a.t=="spell" then
         C.spellCooldown(s.cd,a.v,true) return
+    elseif a and a.t=="macro" and a.radar and C.radar then
+        local _,_,_,itemID=C.radar.info(a.radar)
+        if itemID then
+            local fn=(C_Container and C_Container.GetItemCooldown) or GetItemCooldown
+            if fn then start,dur=fn(itemID) end
+        end
     elseif a and a.t=="macro" and not a.radar and macroSpell(a) then
         C.spellCooldown(s.cd,macroSpell(a),true) return
     elseif a and a.t=="item" then
@@ -745,6 +772,7 @@ local function fill(s,a,combo,key,layer)
         s.name:SetText(a.name or "")
         if s.text then s.text:SetText(a.name or "") end
         s.f:SetAlpha(.75)
+        setSlotCount(s,nil)
         if a.slot then C.slotCooldown(s.cd,a.slot,true)
         elseif a.spell then C.spellCooldown(s.cd,a.spell,true)
         else s.cd:Clear() end
@@ -761,6 +789,7 @@ local function fill(s,a,combo,key,layer)
         s.icon:SetVertexColor(1,1,1,1)
         if s.flash then s.flash:Hide() end
         s.name:SetText(""); if s.text then s.text:SetText("") end
+        setSlotCount(s,nil)
         s.cd:Clear(); setOn(s,false); s.act,s.gslot=nil,nil
         return
     end
@@ -792,6 +821,7 @@ local function fill(s,a,combo,key,layer)
             s.name:SetText(""); s.icon:SetDesaturated(false)
         end
         if s.text then s.text:SetText(UnitName(unit) or "") end
+        setSlotCount(s,nil)
         s.cd:Clear(); setOn(s,false); s.act,s.gslot=nil,nil
         return
     end
@@ -801,6 +831,11 @@ local function fill(s,a,combo,key,layer)
     s.name:SetTextColor(.92,.94,.82)
     s.name:SetText(titleOf(a))
     if s.text then s.text:SetText(titleOf(a)) end
+    if a.t=="item" then setSlotCount(s,itemCount(a.v))
+    elseif a.radar and C.radar then
+        local _,_,_,itemID,cnt=C.radar.info(a.radar)
+        setSlotCount(s,itemID and cnt or nil)
+    else setSlotCount(s,nil) end
     cooldown(s,a)
 end
 
@@ -875,6 +910,18 @@ function view:update(force)
                     if sl.name then sl.name:SetText(label) end
                     if sl.text then sl.text:SetText(label) end
                 end
+            elseif a and a.t=="item" then
+                setSlotCount(sl,itemCount(a.v))
+            elseif a and a.radar and C.radar then
+                local tex,label,target,itemID,cnt=C.radar.info(a.radar)
+                local title=target or label or a.name or ""
+                if tex and sl.icon and tex~=sl.radarTex then sl.radarTex=tex; sl.icon:SetTexture(tex) end
+                if title~=sl.radarTitle then
+                    sl.radarTitle=title
+                    if sl.name then sl.name:SetText(title) end
+                    if sl.text then sl.text:SetText(title) end
+                end
+                setSlotCount(sl,itemID and cnt or nil)
             end
         end
     end

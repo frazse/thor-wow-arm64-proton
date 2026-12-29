@@ -23,7 +23,7 @@ local CITY_AREA=30   -- zones smaller than this (percent^2 of continent) draw ab
 local MARGIN=48      -- screen units kept clear around player and goal
 local SPEED=3        -- higher: the view catches up faster
 local ZOOM_SPEED=14  -- snappy log-space glide for wheel / +/- zoom
-local ZOOM_MAX=160   -- 1 = whole continent width in the box
+local ZOOM_MAX=220   -- 1 = whole continent width in the box
 local HAND=4         -- seconds a touch or +/- holds the view
 local TILE_YARDS=1600/3
 local CONT_INST={[1415]=0,[1414]=1}
@@ -163,7 +163,7 @@ function C.redrawWorldMaps()
     end
 end
 function C.newWorldCanvas(parent,w,h)
-    local self=setmetatable({w=w,h=h,cx=50,cy=50,z=1,zones={},basePool={},miniPool={},dirty=true,arrow={}},canvas)
+    local self=setmetatable({w=w,h=h,cx=50,cy=50,z=1,zones={},basePool={},miniPool={},indoorPool={},dirty=true,arrow={}},canvas)
     all[#all+1]=self
     local art=CreateFrame("Frame",nil,parent)
     self.art=art
@@ -171,6 +171,10 @@ function C.newWorldCanvas(parent,w,h)
     art:SetSize(w,h)
     if art.SetClipsChildren then pcall(art.SetClipsChildren,art,true) end
     C.fill(art,.075,.08,.09)
+    self.caveDim=art:CreateTexture(nil,"ARTWORK",nil,4)
+    self.caveDim:SetColorTexture(.05,.035,.02,1)
+    self.caveDim:SetAllPoints(art)
+    self.caveDim:Hide()
     self.note=C.label(art,15)
     self.note:SetPoint("CENTER")
     self.note:SetText("Map unavailable")
@@ -321,9 +325,9 @@ end
 local function miniGrid(cid)
     local inst=CONT_INST[cid]
     local tiles=inst and C.MINIMAP_TILES and C.MINIMAP_TILES[inst]
-    if not tiles then return nil end
-    local fn=C_Map and C_Map.GetMapPosFromWorldPos
-    if not (fn and CreateVector2D) then return nil end
+    if not (inst and C_Map and C_Map.GetMapPosFromWorldPos and CreateVector2D) then return nil end
+    if not tiles and not (C.CAVE_MINIMAP and C.CAVE_MINIMAP[inst]) and not C.CITY_MINIMAP then return nil end
+    local fn=C_Map.GetMapPosFromWorldPos
     local ok0,_,p0=pcall(fn,inst,CreateVector2D(0,0),cid)
     local ok1,_,p1=pcall(fn,inst,CreateVector2D(-TILE_YARDS,-TILE_YARDS),cid)
     if not (ok0 and ok1 and p0 and p1 and p0.GetXY and p1.GetXY) then return nil end
@@ -333,7 +337,83 @@ local function miniGrid(cid)
     if not (u0 and v0 and u1 and v1) then return nil end
     local tw,th=(u1-u0)*100,(v1-v0)*100
     if tw<=0 or th<=0 then return nil end
-    return {tiles=tiles,ox=u0*100,oy=v0*100,tw=tw,th=th}
+    return {inst=inst,tiles=tiles,ox=u0*100,oy=v0*100,tw=tw,th=th,ku=tw/TILE_YARDS,kv=th/TILE_YARDS}
+end
+local function convertPics(mg,pics)
+    if type(pics)~="table" then return {} end
+    local out={}
+    for i=1,#pics,7 do
+        local file,cx,cy,side,rot,u1,v0=pics[i],pics[i+1],pics[i+2],pics[i+3],pics[i+4],pics[i+5],pics[i+6]
+        if file and cx and cy and side and side>0 then
+            out[#out+1]={
+                file=file,
+                cu=mg.ox-cy*mg.ku,
+                cv=mg.oy-cx*mg.kv,
+                hu=(side/2)*mg.ku,
+                hv=(side/2)*mg.kv,
+                rot=rot or 0,
+                u1=u1 or 1,
+                v0=v0 or 0,
+            }
+        end
+    end
+    return out
+end
+local function buildGroups(mg,list)
+    if type(list)~="table" then return nil end
+    local out={}
+    for _,e in ipairs(list) do
+        local x0,x1=mg.ox-e[4]*mg.ku,mg.ox-e[2]*mg.ku
+        local y0,y1=mg.oy-e[3]*mg.kv,mg.oy-e[1]*mg.kv
+        if x1>x0 and y1>y0 then
+            out[#out+1]={x0=x0,x1=x1,y0=y0,y1=y1,pics=convertPics(mg,e[5])}
+        end
+    end
+    return out
+end
+local function buildIndoor(mg)
+    if not mg then return nil,nil,nil end
+    local caves=buildGroups(mg,C.CAVE_MINIMAP and C.CAVE_MINIMAP[mg.inst])
+    local buildings=buildGroups(mg,C.BUILDING_MINIMAP and C.BUILDING_MINIMAP[mg.inst])
+    local cities
+    if type(C.CITY_MINIMAP)=="table" then
+        for mapID,e in pairs(C.CITY_MINIMAP) do
+            if e[1]==mg.inst then
+                cities=cities or {}
+                local x0,x1=mg.ox-e[5]*mg.ku,mg.ox-e[3]*mg.ku
+                local y0,y1=mg.oy-e[4]*mg.kv,mg.oy-e[2]*mg.kv
+                cities[mapID]={x0=x0,x1=x1,y0=y0,y1=y1,pics=convertPics(mg,e[6])}
+            end
+        end
+    end
+    return caves,buildings,cities
+end
+local function indoorHit(b,px,py,pad)
+    if not (px and py) or px<b.x0-pad or px>b.x1+pad or py<b.y0-pad or py>b.y1+pad then return nil end
+    local bestD2
+    for _,p in ipairs(b.pics) do
+        local dx,dy=px-p.cu,py-p.cv
+        local rx,ry=p.hu*1.05+pad,p.hv*1.05+pad
+        if math.abs(dx)<=rx and math.abs(dy)<=ry then
+            local d2=dx*dx+dy*dy
+            if not bestD2 or d2<bestD2 then bestD2=d2 end
+        end
+    end
+    return bestD2
+end
+local function matchIndoor(self,px,py)
+    if not (px and py and self.mini) then return nil end
+    local pad=4*self.mini.ku
+    local best,bestD2
+    for _,list in ipairs({self.caves,self.buildings}) do
+        if list then
+            for _,b in ipairs(list) do
+                local d2=indoorHit(b,px,py,pad)
+                if d2 and (not bestD2 or d2<bestD2) then best,bestD2=b,d2 end
+            end
+        end
+    end
+    return best
 end
 function canvas:setMap(cid)
     if cid==self.cid and self.explorationRevision==C.explorationRevision then return end
@@ -342,6 +422,9 @@ function canvas:setMap(cid)
         self.cid=cid
         self.base=cid and baseArt(cid)
         self.mini=cid and miniGrid(cid)
+        self.caves,self.buildings,self.cityMinimap=buildIndoor(self.mini)
+        self.activeIndoor=nil
+        self.lastIndoors=nil
         self.zones={}
         local kids=cid and C_Map.GetMapChildrenInfo and C_Map.GetMapChildrenInfo(cid,ZONE,false)
         for _,kid in ipairs(type(kids)=="table" and kids or {}) do
@@ -540,6 +623,28 @@ local function texture(self,pool,i)
     end
     return t
 end
+local function placeIndoor(self,tex,p,l,t,sx,sy,alpha,sub,tint)
+    local pad=1.45
+    local rpu,rpv=p.hu*pad,p.hv*pad
+    if p.cu+rpu<=l or p.cu-rpu>=l+sx or p.cv+rpv<=t or p.cv-rpv>=t+sy then return false end
+    if tex.file~=p.file then
+        tex:SetTexture(p.file,"CLAMPTOBLACKADDITIVE","CLAMPTOBLACKADDITIVE","TRILINEAR")
+        tex.file=p.file
+    end
+    tex:SetTexCoord(0,p.u1,p.v0,1)
+    if tex.SetRotation then tex:SetRotation(p.rot) end
+    if tex.SetDesaturation then tex:SetDesaturation(.1) end
+    tex:SetDrawLayer("ARTWORK",sub)
+    local W,H=self.w,self.h
+    tex:ClearAllPoints()
+    tex:SetPoint("CENTER",self.art,"TOPLEFT",(p.cu-l)/sx*W,-(p.cv-t)/sy*H)
+    tex:SetSize((p.hu*2)/sx*W,(p.hv*2)/sy*H)
+    tex:SetAlpha(alpha)
+    if tint then tex:SetVertexColor(tint[1],tint[2],tint[3],1)
+    else tex:SetVertexColor(1,1,1,1) end
+    tex:Show()
+    return true
+end
 -- A city's own map also covers land around it, so from a neighbouring zone
 -- it would hide the ground you stand on. It shows while you're in the city,
 -- or when you look at it from outside its rectangle.
@@ -580,6 +685,8 @@ function canvas:draw()
     if not b then
         for _,t in ipairs(self.basePool) do t:Hide() end
         for _,t in ipairs(self.miniPool) do t:Hide() end
+        for _,t in ipairs(self.indoorPool) do t:Hide() end
+        if self.caveDim then self.caveDim:Hide() end
         for _,zone in ipairs(self.zones) do self:hideZone(zone) end
         self.note:SetText(self.cid and "Map artwork unavailable" or "Map unavailable")
         self.name:SetText(""); self.nameBg:Hide()
@@ -639,8 +746,9 @@ function canvas:draw()
     end
     local mk=0
     local mg=self.mini
-    local miniAlpha=(mg and not (named and UNDERGROUND[named.id])) and C.worldDetailAlpha(self) or 0
-    if mg and miniAlpha>.01 then
+    local detailAlpha=C.worldDetailAlpha(self)
+    local miniAlpha=(mg and mg.tiles and not (named and UNDERGROUND[named.id])) and detailAlpha or 0
+    if mg and mg.tiles and miniAlpha>.01 then
         local tx0=math.max(0,math.floor((l-mg.ox)/mg.tw)+32)
         local tx1=math.min(63,math.floor((l+sx-mg.ox)/mg.tw)+32)
         local ty0=math.max(0,math.floor((t-mg.oy)/mg.th)+32)
@@ -661,6 +769,46 @@ function canvas:draw()
         end
     end
     for i=mk+1,#self.miniPool do self.miniPool[i]:Hide() end
+    local ik,focus=0,0
+    local detailOn=C.db and C.db.detailMap~=false
+    local function drawIndoorPics(pics,alpha)
+        local n=#pics
+        for idx,p in ipairs(pics) do
+            local sub=math.min(7,math.max(5,5+math.floor((idx-1)*3/math.max(1,n))))
+            local tex=texture(self,self.indoorPool,ik+1)
+            if placeIndoor(self,tex,p,l,t,sx,sy,alpha,sub,MINI_TINT) then ik=ik+1 end
+        end
+    end
+    local indoors=IsIndoors and IsIndoors() and true or false
+    self.lastIndoors=indoors
+    if detailOn and mg then
+        local cityID=(named and UNDERGROUND[named.id] and named.id)
+            or (self.playerZone and UNDERGROUND[self.playerZone.id] and self:showsZone(self.playerZone) and self.playerZone.id)
+        local city=cityID and self.cityMinimap and self.cityMinimap[cityID]
+        if city and detailAlpha>.01 and city.x1>l and city.x0<l+sx and city.y1>t and city.y0<t+sy then
+            drawIndoorPics(city.pics,detailAlpha)
+        end
+        local px,py
+        if indoors then px,py=C.playerPosition(self.cid) end
+        local active=indoors and px and py and matchIndoor(self,px,py) or nil
+        self.activeIndoor=active
+        if active and active.x1>l and active.x0<l+sx and active.y1>t and active.y0<t+sy then
+            local fill=math.min(sx/(active.x1-active.x0),sy/(active.y1-active.y0))
+            if fill<=14 then
+                local tz=clamp((15-fill)/3,.82,1)
+                focus=math.max(focus,tz)
+                drawIndoorPics(active.pics,tz*.96)
+            end
+        end
+    else
+        self.activeIndoor=nil
+    end
+    self.indoorCaveActive=focus>.01
+    if self.caveDim then
+        if focus>.01 then self.caveDim:SetAlpha(.55*focus); self.caveDim:Show()
+        else self.caveDim:Hide() end
+    end
+    for i=ik+1,#self.indoorPool do self.indoorPool[i]:Hide() end
     local info=not named and C_Map.GetMapInfo and C_Map.GetMapInfo(self.cid)
     local text=not self.noName and (named and named.name or (info and C.text(info.name))) or ""
     self.name:SetText(text)
@@ -668,17 +816,26 @@ function canvas:draw()
     self.drawn=true
 end
 function canvas:player()
-    if C.mapPlayer then C.mapPlayer(self,C.playerPosition(self.cid)) end
+    local px,py=C.playerPosition(self.cid)
+    local indoors=IsIndoors and IsIndoors() and true or false
+    if self.drawn and self.mini then
+        if indoors~=self.lastIndoors or (indoors and matchIndoor(self,px,py)~=self.activeIndoor) then
+            self.dirty=true
+        end
+    end
+    if C.mapPlayer then C.mapPlayer(self,px,py) end
 end
 -- Redraw the art and the Guide's overlays (cached, viewport only).
 function canvas:paint()
-    if self.dirty or self.drawnZone~=self.playerZone then self:draw() end
+    local indoors=IsIndoors and IsIndoors() and true or false
+    if self.dirty or self.drawnZone~=self.playerZone or indoors~=self.lastIndoors then self:draw() end
     if C.renderMapOverlays then C.renderMapOverlays(self,self.cid,true) end
     self.markerState=nil
     self:player()
 end
 function canvas:update()
-    if self.dirty or self.drawnZone~=self.playerZone then self:draw() end
+    local indoors=IsIndoors and IsIndoors() and true or false
+    if self.dirty or self.drawnZone~=self.playerZone or indoors~=self.lastIndoors then self:draw() end
     self:player()
 end
 function canvas:live(dt)

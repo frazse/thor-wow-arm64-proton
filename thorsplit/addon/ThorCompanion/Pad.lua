@@ -375,7 +375,7 @@ for i=1,(self:GetAttribute("count") or 0) do
                 if any then need[plain]=true end
             else
                 local bk=b:GetAttribute("r:bare:k")
-                need[plain]=(bk and bk~="bind") and true or nil
+                need[plain]=((bk and bk~="bind") or b:GetAttribute("hold:bare")) and true or nil
             end
         end
         for c=1,(b:GetAttribute("combos") or 0) do
@@ -444,7 +444,7 @@ local layer=(lt and rt) and "ltrt" or lt and "lt" or rt and "rt" or "bare"
 local kind,val
 -- (with LT / RT held, LB / RB are plain keys of that layer: no hold set)
 local hold=layer=="bare" and ((lb and rb) and "lbrb" or lb and "holdlb" or rb and "holdrb") or nil
-if hold then
+if hold and not own then
     kind=self:GetAttribute("k:"..hold..":"..layer)
     val=self:GetAttribute("v:"..hold..":"..layer)
     if hold=="lbrb" and (not kind or kind=="clear") then return false end
@@ -456,11 +456,46 @@ if not kind then
 end
 owner:SetAttribute("lastpress",(self:GetAttribute("bname") or "?").." "..layer.." hold="..tostring(hold).." pad="..(pad and "yes" or "no").." kind="..tostring(kind).." down="..tostring(down))
 if not own then
-    -- (pressed while LB / RB is held: nothing extra to note)
+    if down then
+        if lb then owner:SetAttribute("lb-used",1) end
+        if rb then owner:SetAttribute("rb-used",1) end
+    end
 else
-    -- (no clock in secure code, so LB / RB alone run their bind on the
-    -- press: the stick picking or a party target after it simply replaces
-    -- that target)
+    -- Wait for release on plain LB / RB: only fire target/action if no
+    -- chord button, LB+RB zoom, or right-stick targeting happened while held.
+    local tk=self:GetAttribute("tapkey")
+    local pfx=tk=="LB" and "lb-" or tk=="RB" and "rb-" or nil
+    if pfx and layer=="bare" then
+        local s2=pad and pad.sticks and pad.sticks[2]
+        if down then
+            owner:SetAttribute(pfx.."down",1)
+            owner:SetAttribute(pfx.."used",(lb and rb) and 1 or nil)
+            if lb and rb then owner:SetAttribute((tk=="LB" and "rb-" or "lb-").."used",1) end
+            owner:SetAttribute(pfx.."sx",s2 and s2.x or 0)
+            owner:SetAttribute(pfx.."sy",s2 and s2.y or 0)
+            return false
+        end
+        local wasDown=owner:GetAttribute(pfx.."down")
+        local usedChord=owner:GetAttribute(pfx.."used")
+        owner:SetAttribute(pfx.."down",nil)
+        owner:SetAttribute(pfx.."used",nil)
+        if s2 and not usedChord then
+            local dx=(s2.x or 0)-(owner:GetAttribute(pfx.."sx") or 0)
+            local dy=(s2.y or 0)-(owner:GetAttribute(pfx.."sy") or 0)
+            if dx*dx+dy*dy>.0025 then usedChord=1 end
+        end
+        if not wasDown or usedChord or kind=="clear" then return false end
+        self:SetAttribute("useOnKeyDown",false)
+        if kind=="spell" or kind=="item" or kind=="macro" then
+            self:SetAttribute("type",kind)
+            self:SetAttribute(kind=="macro" and "macrotext" or kind,val)
+            return
+        end
+        self:SetAttribute("type","macro")
+        self:SetAttribute("macrotext",tk=="LB" and "/targetfriend" or "/targetenemy")
+        return
+    end
+    if pfx then owner:SetAttribute(pfx.."down",nil) end
     local acts=kind=="spell" or kind=="item" or kind=="macro"
     if acts then
         if not down then return false end
@@ -470,7 +505,8 @@ else
         return
     end
     -- nothing of ours here: Start / Select press the game's own button
-    -- down and up with the key (its Start menu); LB / RB do nothing
+    -- down and up with the key (its Start menu); trigger+shoulder forwards
+    -- to the game's input button.
     local ib=self:GetAttribute("inputbtn") or (layer~="bare" and self:GetAttribute("inputbtnmod")) or nil
     if ib then
         self:SetAttribute("useOnKeyDown",down and true or false)
@@ -900,7 +936,7 @@ function P.apply()
             end
         end
         local smartKey=key=="X"
-        local used=nativeRun or smartKey or not shoulder
+        local used=true
         for _,keys in pairs(bleed) do if keys[key] then used=true end end
         for name in pairs(p.sets) do
             for _,layer in ipairs(P.LAYERS) do
@@ -1064,7 +1100,42 @@ function P.apply()
     if C.refresh then C.refresh() end
     return true
 end
+local CAM_SPEED_CVARS={"GamePadCameraYawSpeed","GamePadCameraPitchSpeed","cameraYawMoveSpeed","cameraPitchMoveSpeed"}
+local CAM_LOCK_VALS={"0","0.001","0.01","0.05","0.1"}
+local savedCamCvars={}
+local zoomCamLocked=false
+local function setZoomCamLock(on)
+    on=not not on
+    if on==zoomCamLocked then return end
+    local get=C_CVar and C_CVar.GetCVar or GetCVar
+    local set=C_CVar and C_CVar.SetCVar or SetCVar
+    if not (get and set) then zoomCamLocked=on return end
+    if on then
+        for _,k in ipairs(CAM_SPEED_CVARS) do
+            local ok,v=pcall(get,k)
+            local n0=ok and tonumber(v)
+            if n0 and n0>0 then
+                for _,tryVal in ipairs(CAM_LOCK_VALS) do
+                    pcall(set,k,tryVal)
+                    local ok2,v2=pcall(get,k)
+                    local n2=ok2 and tonumber(v2)
+                    if n2 and n2<n0 then
+                        savedCamCvars[k]=v
+                        break
+                    end
+                end
+            end
+        end
+    else
+        for k,v in pairs(savedCamCvars) do
+            pcall(set,k,v)
+            savedCamCvars[k]=nil
+        end
+    end
+    zoomCamLocked=on
+end
 function P.disable()
+    setZoomCamLock(false)
     if combat() then pending=true; return end
     if header then UnregisterStateDriver(header,"pad"); ClearOverrideBindings(header) end
     P.applied=nil
@@ -1097,6 +1168,8 @@ local function cfAction(slot,report)
     local n=text:match("ControllerForeverHealPickParty(%d)")
     if n then return {t="macro",v="/target party"..n,name="Party "..n} end
     if text:find("ControllerForeverHealPickYou",1,true) then return {t="macro",v="/target player",name="Target self"} end
+    if text:find("ControllerForeverBestFood",1,true) and C.radar then return C.radar.action("bestfood") end
+    if text:find("ControllerForeverBestWater",1,true) and C.radar then return C.radar.action("bestdrink") end
     if text:match("^/cr autorun") then return {t="bind",v="TOGGLEAUTORUN",name="Auto Run"} end
     -- The game's own face actions (Jump, Interact...) stay the game's.
     if text:find("GamepadMainActionBarFramePageUnitTopCentered",1,true) then return end
@@ -1278,6 +1351,7 @@ ev:RegisterEvent("ACTIONBAR_SLOT_CHANGED")
 ev:RegisterEvent("CVAR_UPDATE")
 ev:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
 ev:RegisterEvent("SPELLS_CHANGED")
+ev:RegisterEvent("PLAYER_LOGOUT")
 -- The game's own LT / RT buttons going down and up, watched by the header's
 -- secure code (in combat too): a trigger down points Start / Select, the
 -- sticks and LB / RB at our buttons straight away, before the next key
@@ -1458,10 +1532,10 @@ end
 swing:SetScript("OnUpdate",function(_,dt)
     local A=P.applied
     local api=C_GamePad
-    if not (A and api and api.GetDeviceMappedState and api.GetActiveDeviceID) then zoomCapture:Hide(); return end
+    if not (A and api and api.GetDeviceMappedState and api.GetActiveDeviceID) then setZoomCamLock(false); zoomCapture:Hide(); return end
     local ok,st=pcall(api.GetDeviceMappedState,api.GetActiveDeviceID())
     local b=ok and st and st.buttons
-    if not b then zoomCapture:Hide(); return end
+    if not b then setZoomCamLock(false); zoomCapture:Hide(); return end
     local lb=A.lb and b[A.lb]
     local rb=A.rb and b[A.rb]
     local trig=(A.lt and b[A.lt]) or (A.rt and b[A.rt]) or IsShiftKeyDown() or IsControlKeyDown() or IsAltKeyDown()
@@ -1475,11 +1549,14 @@ swing:SetScript("OnUpdate",function(_,dt)
         h:SetAttribute("pad-lbrb",state)
         h:Execute([[self:RunAttribute("resolve")]])
     end
-    local zoom=chord and h and h:GetAttribute("pad-ui")~="1" and math.abs(sy)>.25
+    local uiOpen=h and h:GetAttribute("pad-ui")=="1"
+    local zoom=chord and not uiOpen and math.abs(sy)>.25
     local move=st.sticks and st.sticks[1]
     local walking=move and ((move.x or 0)^2+(move.y or 0)^2)>.04
-    -- The stick-capture frame also receives movement input on some clients.
-    -- Release it while walking so the left stick keeps working.
+    -- While running, zoomCapture must stay hidden so Left stick keeps walking;
+    -- lock camera stick speed CVars for the whole LB+RB chord so the stick
+    -- ramp below the zoom threshold cannot tilt the camera a few degrees.
+    setZoomCamLock(chord and not uiOpen)
     zoomCapture:SetShown(zoom and not walking and zoomCapture.EnableGamePadStick~=nil or false)
     if zoom then
         local cameraZoom=sy>0 and CameraZoomIn or CameraZoomOut
@@ -1498,7 +1575,10 @@ swing:SetScript("OnUpdate",function(_,dt)
     if which~=nil and swingActive==nil and type(logic)=="table" then
         local dx,dy=sx-(swingBX or 0),sy-(swingBY or 0)
         if dx*dx+dy*dy>.0025 then
-            if pcall(logic.BeginTargeting,logic,which) then swingActive=which end
+            if pcall(logic.BeginTargeting,logic,which) then
+                swingActive=which
+                if h and not combat() then h:SetAttribute(which==1 and "lb-used" or "rb-used",1) end
+            end
         end
     end
 end)
@@ -1565,6 +1645,7 @@ ev:SetScript("OnEvent",function(_,event,arg)
     elseif event=="UPDATE_SHAPESHIFT_FORMS" then
         -- a new form learned: its index list changed
         if P.applied then local now=table.concat(P.forms(),",") if now~=table.concat(P.applied.forms,",") then P.apply() end end
+    elseif event=="PLAYER_LOGOUT" then setZoomCamLock(false)
     elseif event=="CVAR_UPDATE" and type(arg)=="string" and arg:match("^GamePadEmulate") then P.apply() end
 end)
 
@@ -1876,7 +1957,7 @@ function P.command(rest)
         if not (set and key and layer and layers[layer] and what) then
             say("Usage: /thorcompanion pad set <set> <key> <layer> <what>")
             say("  set: base, friendly, hostile, holdlb, holdrb, lbrb, form:<form>   key: A B X Y Up Down Left Right LB RB L3 R3 SE ST")
-            say("  layer: bare lt rt ltrt   what: rez, dispel, quest, clear (nothing, not even the game's), none (remove)")
+            say("  layer: bare lt rt ltrt   what: rez, dispel, quest, bestfood, bestdrink, clear (nothing, not even the game's), none (remove)")
             return
         end
         if combat() then say("Not in combat.") return end

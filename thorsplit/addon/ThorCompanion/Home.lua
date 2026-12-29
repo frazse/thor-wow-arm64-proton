@@ -496,14 +496,20 @@ local function spellSchoolColor(spellID,rawName)
     end
     return .75,.53,.2
 end
+local function softInteractObject()
+    if not (UnitExists and UnitExists("softinteract")) then return end
+    if call(UnitCanAttack,"player","softinteract") or call(UnitIsPlayer,"softinteract") or call(UnitIsFriend,"player","softinteract") then return end
+    local guid=C.text(call(UnitGUID,"softinteract"))
+    if guid~="" and not guid:match("^GameObject%-") then return end
+    local obj=C.text(call(UnitName,"softinteract"))
+    return obj~="" and obj or nil
+end
 local function castLabel(raw)
     local t=C.text(raw):gsub("%s*%-%s*[Nn][Oo]%s+[Tt][Ee][Xx][Tt]%s*$",""):gsub("%s+$","")
     local low=t:lower()
     if low=="opening" or low=="opening container" then
-        if UnitExists and UnitExists("softinteract") and not call(UnitCanAttack,"player","softinteract") then
-            local obj=C.text(call(UnitName,"softinteract"))
-            if obj~="" then return "Opening "..obj end
-        end
+        local obj=softInteractObject()
+        if obj then return "Opening "..obj end
         return "Opening"
     end
     return t~="" and t or C.text(raw)
@@ -535,6 +541,7 @@ function home:live(dt)
         local b=self.cast.f
         if self.castKey~=key then
             self.castKey,self.castEnd=key,finish
+            self.castTitle=castLabel(cast)
             b.appeared,b.ended=now*1000,nil
             local cr,cg,cb=spellSchoolColor(spellID,cast)
             b:SetStatusBarColor(cr,cg,cb,1)
@@ -545,13 +552,14 @@ function home:live(dt)
         b.start,b.finish,b.channel=start,finish,channel
         castStep(b)
         C.animate(b,castStep)
-        setText(self.cast.text,castLabel(cast))
+        setText(self.cast.text,self.castTitle or castLabel(cast))
         setText(self.castTime,string.format("%.1fs",math.max(0,finish-now*1000)/1000))
         if math.abs(moved)>=.05 then
             setText(self.castDelay,string.format("%+.1fs",moved))
         else setText(self.castDelay,"") end
     elseif self.castKey then
         self.castKey=false
+        self.castTitle=nil
         local b=self.cast.f
         local ended=GetTime()*1000
         if ended>=b.finish-45 then

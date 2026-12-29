@@ -278,6 +278,7 @@ local function selectPage(id,automatic)
         if buttons[name] then styleTab(name,buttons[name]) end
     end
     refresh()
+    if (toastDriver and toastDriver:IsShown()) or (upgradeBox and upgradeBox:IsShown()) then C.layoutToasts() end
     if C.syncMinimapDock then C.syncMinimapDock(true) end
     return true
 end
@@ -498,13 +499,22 @@ local PROMPT_H=56
 local function upgradeOffset()
     return (upgradeBox and upgradeBox:IsShown() and not upgradePendingHide) and (PROMPT_H+4) or 0
 end
+local function craftTopOffset()
+    local p=modules.professions
+    return (page=="professions" and p and p.progress and p.progress:IsShown()) and 28 or 0
+end
 local function layoutToasts()
     local now=GetTime()
     local kept=false
     for i=#toastFeed,1,-1 do
         if toastFeed[i].untilAt<=now then table.remove(toastFeed,i) else kept=true end
     end
-    local baseY=76+upgradeOffset()
+    local craftY=craftTopOffset()
+    if upgradeBox and upgradeBox:IsShown() and not (InCombatLockdown and InCombatLockdown()) then
+        upgradeBox:ClearAllPoints()
+        upgradeBox:SetPoint("BOTTOM",root,"BOTTOM",0,76+craftY)
+    end
+    local baseY=76+craftY+upgradeOffset()
     for i=1,MAX_TOASTS do
         local row=toastRows[i]
         local item=toastFeed[i]
@@ -526,6 +536,7 @@ local function layoutToasts()
     end
     if toastDriver and not kept then toastDriver:Hide() end
 end
+C.layoutToasts=layoutToasts
 function C.hideUpgradePrompt()
     if not upgradeBox then return end
     if InCombatLockdown and InCombatLockdown() then
@@ -735,7 +746,7 @@ local events=CreateFrame("Frame")
 events:RegisterEvent("ADDON_LOADED")
 events:RegisterEvent("PLAYER_LOGIN")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
-for _,e in ipairs({"QUEST_LOG_UPDATE","MINIMAP_UPDATE_TRACKING","BAG_UPDATE_DELAYED","PLAYER_EQUIPMENT_CHANGED","PLAYER_LEVEL_UP","ZONE_CHANGED_NEW_AREA","ZONE_CHANGED","PLAYER_MONEY","PLAYER_AVG_ITEM_LEVEL_UPDATE","MAP_EXPLORATION_UPDATED","GET_ITEM_INFO_RECEIVED","SKILL_LINES_CHANGED","SPELLS_CHANGED","ITEM_LOCK_CHANGED","CURSOR_CHANGED","PLAYER_REGEN_ENABLED","PLAYER_REGEN_DISABLED"}) do
+for _,e in ipairs({"QUEST_LOG_UPDATE","MINIMAP_UPDATE_TRACKING","BAG_UPDATE_DELAYED","PLAYER_EQUIPMENT_CHANGED","PLAYER_LEVEL_UP","ZONE_CHANGED_NEW_AREA","ZONE_CHANGED","ZONE_CHANGED_INDOORS","PLAYER_MONEY","PLAYER_AVG_ITEM_LEVEL_UPDATE","MAP_EXPLORATION_UPDATED","GET_ITEM_INFO_RECEIVED","SKILL_LINES_CHANGED","SPELLS_CHANGED","ITEM_LOCK_CHANGED","CURSOR_CHANGED","PLAYER_REGEN_ENABLED","PLAYER_REGEN_DISABLED"}) do
     -- Different client branches may not implement every event.
     pcall(events.RegisterEvent,events,e)
 end
@@ -790,7 +801,7 @@ local function hookTooltips()
 end
 -- The cards and screen settings every character shares (saved with the
 -- shared binds, Settings > Binds).
-local LOOK={"theme","cards","hideGame","minimapMode","gameCastbar","fog","guideMap","detailMap","homeMap","homeZoom","homeWorldZoom",
+local LOOK={"theme","cards","hideGame","minimapMode","gameCastbar","fog","guideMap","detailMap","bestFoodStatFirst","homeMap","homeZoom","homeWorldZoom",
     "worldMapFollow","worldMapMode","combatHome","tapCast","gameBags","window","windowPos","windowScale","mainCooldowns","mainProcs"}
 local function copied(v)
     if type(v)~="table" then return v end
@@ -943,6 +954,8 @@ SlashCmdList.THORCOMPANION=function(arg)
         C.pad.command((arg or ""):match("^%s*%S+%s*(.*)$"))
     elseif cmd=="guidedump" and C.dumpGuideStep then
         C.dumpGuideStep()
+    elseif cmd=="trainerdump" and C.dumpTrainerServices then
+        C.dumpTrainerServices()
     elseif cmd=="homemap" then
         local mode=(arg or ""):lower():match("^%s*%S+%s+(%S+)")
         if mode=="world" then db.homeMap="world" elseif mode=="native" then db.homeMap=nil end

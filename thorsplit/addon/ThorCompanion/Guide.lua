@@ -465,15 +465,19 @@ local function label(parent,x,y,w,font,color)
     l:SetWidth(w)
     return l
 end
+local NO_COUNT_GOAL={accept=true,turnin=true,complete=true,talk=true,["goto"]=true,fly=true,hearth=true,home=true,boat=true,train=true,buy=true}
 -- A quest goal's progress ("3/8") from the game's quest log, when Polestar
 -- gives no count of its own: the objective whose words the goal names,
 -- else the quest's only open objective, else every open one.
 local function questCount(goal)
+    local kind=C.text(goal and goal.t):lower():gsub("[%s_%-]+","")
+    if NO_COUNT_GOAL[kind] then return nil end
+    local said=C.text(goal and (goal.text or goal.t)):lower()
+    if said:match("^accept%s") or said:match("^turn%s*in%s") then return nil end
     local q=tonumber(goal and goal.quest)
     if not q or goal.status=="done" or not (C_QuestLog and C_QuestLog.GetQuestObjectives) then return nil end
     local ok,objs=pcall(C_QuestLog.GetQuestObjectives,q)
     if not ok or type(objs)~="table" or #objs==0 then return nil end
-    local said=C.text(goal.text or goal.t):lower()
     local function count(o)
         local have,need=tonumber(o.numFulfilled),tonumber(o.numRequired)
         if have and need and need>0 then return math.min(have,need).."/"..need end
@@ -614,33 +618,44 @@ function guide:build(frame)
         self.world.art:Hide()
     end
     C.createWorldMapDock(self.holder,self.map.art)
+    if C.createMinimapDock then
+        C.createMinimapDock(self.holder,function() return self.worldOn and self.world.art or self.map.art end,nil,"guide")
+    end
     self.legend=label(self.holder,6,8,180,14,{.67,.76,.82}); twoLines(self.legend)
     self.legend:SetFont(STANDARD_TEXT_FONT,13,"OUTLINE")
     local level=math.max(self.map.art:GetFrameLevel(),self.world and self.world.art:GetFrameLevel() or 1)+10
     local player,pbg,pl=C.overlayButton(self.holder,"Player",62,28,level,13,function()
-        self.follow=true; self.selectedGoal=nil; self.map:reset(); self.focusRevision=(self.focusRevision or 0)+1
+        self.follow=true; self.selectedGoal=nil; self.indoorOverride=nil; self.map:reset(); self.focusRevision=(self.focusRevision or 0)+1
         if self.world then self.world.handUntil=nil; self.world.zoomTo=nil end
         C.refresh()
     end)
     player:SetPoint("TOPRIGHT",self.holder,"TOPRIGHT",-91,-5)
     self.playerBtn,self.playerBg,self.playerLabel=player,pbg,pl
     local target,tbg,tl=C.overlayButton(self.holder,"Objective",82,28,level,13,function()
-        self.follow=false; self.selectedGoal=nil; self.map:reset(); self.focusRevision=(self.focusRevision or 0)+1
+        self.follow=false; self.selectedGoal=nil; self.indoorOverride=true; self.map:reset(); self.focusRevision=(self.focusRevision or 0)+1
         if self.world then self.world.handUntil=nil; self.world.zoomTo=nil end
         C.refresh()
     end)
     target:SetPoint("TOPRIGHT",self.holder,"TOPRIGHT",-5,-5)
     self.targetBtn,self.targetBg,self.targetLabel=target,tbg,tl
     local plus=C.overlayButton(self.holder,"+",28,28,level,20,function()
+        if self.indoorOn and C.zoomNativeMinimap and C.zoomNativeMinimap(1) then return end
         if self.worldOn then self.world:zoomBy(1.4) return end
         if not C.zoomNativeWorldMap(1) then self.map:changeZoom(1.4); C.refresh() end
     end,.7,.55)
     plus:SetPoint("TOPRIGHT",self.holder,"TOPRIGHT",-5,-38)
     local minus=C.overlayButton(self.holder,"-",28,28,level,20,function()
+        if self.indoorOn and C.zoomNativeMinimap and C.zoomNativeMinimap(-1) then return end
         if self.worldOn then self.world:zoomBy(1/1.4) return end
         if not C.zoomNativeWorldMap(-1) then self.map:changeZoom(1/1.4); C.refresh() end
     end,.7,.55)
     minus:SetPoint("TOPRIGHT",self.holder,"TOPRIGHT",-5,-70)
+    self.indoorBtn,self.indoorBg,self.indoorLabel=C.overlayButton(self.holder,"World",56,28,level,12,function()
+        self.indoorOverride=self.indoorOn and true or false
+        C.refresh()
+    end)
+    self.indoorBtn:SetPoint("TOPRIGHT",self.holder,"TOPRIGHT",-5,-102)
+    self.indoorBtn:Hide()
     self.mapControls={player,target,plus,minus}
     self.spotBtn,self.spotBg,self.spotLabel=C.overlayButton(self.holder,"Area",92,28,level,13,function()
         local p=ps()
@@ -847,8 +862,35 @@ function guide:refresh()
     target=self.selectedGoal or target or waypoint
     local id=self.follow and playerMap or (target and C.number(target.map)) or playerMap
     self:styleMode()
+    local indoors=IsIndoors and IsIndoors() and true or false
+    if not indoors then self.indoorOverride=nil end
+    self.lastIndoors=indoors
+    local wantIndoor=indoors and C.setGuideMinimap~=nil and C.db and C.db.minimapMode~="custom"
+        and self.indoorOverride==false
+    self.indoorOn=wantIndoor and true or false
+    if C.setGuideMinimap then C.setGuideMinimap(self.indoorOn) end
+    if self.indoorBtn then
+        self.indoorBtn:SetShown(indoors and C.setGuideMinimap~=nil and C.db and C.db.minimapMode~="custom" and true or false)
+        if self.indoorLabel then self.indoorLabel:SetText(self.indoorOn and "World" or "Indoor") end
+    end
     local info=id and C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(id)
     self.zone:SetText(info and C.text(info.name,"Map") or C.text(GetZoneText and GetZoneText(),"Map"))
+    if self.indoorOn then
+        if self.compactMap or not self.dockedMap then
+            self.compactMap=false; self.dockedMap=true
+            self:layout()
+        end
+        for _,button in ipairs(self.mapControls) do button:Show() end
+        if self.spotBtn then self.spotBtn:Hide() end
+        if self.world then self.world.art:Hide() end
+        self.map.art:Hide()
+        self.legend:SetText("")
+        if C.syncMinimapDock then C.syncMinimapDock(true) end
+        return
+    end
+    if C.guideMinimapActive and C.guideMinimapActive() and C.syncMinimapDock then
+        C.syncMinimapDock(true)
+    end
     -- The continent map (default; /thorcompanion mapsource native for the
     -- game's own map).
     if self.world and C.db and C.db.guideMap~="native" then
@@ -858,6 +900,8 @@ function guide:refresh()
     if self.worldOn then
         self.worldOn=false
         self.world.art:Hide()
+        self.map.art:Show()
+    elseif not self.map.art:IsShown() then
         self.map.art:Show()
     end
     -- Native canvas receives the same objective/player target. Only refocus
@@ -1041,6 +1085,9 @@ function guide:worldMap(playerMap,target)
         self.map.art:Hide()
         w.art:Show()
         w.snap=true
+    elseif not w.art:IsShown() then
+        self.map.art:Hide()
+        w.art:Show()
     end
     if self.compactMap or not self.dockedMap then
         self.compactMap=false; self.dockedMap=true
@@ -1091,6 +1138,15 @@ function guide:worldMap(playerMap,target)
     self.legend:SetText("")
 end
 function guide:live(dt)
+    local indoors=IsIndoors and IsIndoors() and true or false
+    if self.lastIndoors~=nil and indoors~=self.lastIndoors then
+        self.lastIndoors=indoors
+        if not indoors then self.indoorOverride=nil end
+        if self.world then self.world.dirty=true end
+        C.refresh()
+        return
+    end
+    if self.indoorOn then return end
     if self.worldOn then self.world:live(dt)
     elseif not C.nativeWorldMapActive() then self.map:live(dt,self.follow) end
 end

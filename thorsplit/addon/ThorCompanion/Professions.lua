@@ -46,17 +46,21 @@ local function professions()
             elseif inProf and name~="" then out[#out+1]={name=name,skill=num(rank),max=num(max)} end
         end
     end
-    if #out==0 and T and T.GetAllProfessionTradeSkillLines then
+    if T and T.GetAllProfessionTradeSkillLines then
         local seen={}
+        local byName={}
+        local allowNew=#out==0
+        for _,p in ipairs(out) do byName[p.name]=p end
         for _,line in ipairs(call(T.GetAllProfessionTradeSkillLines) or {}) do
             local info=call(T.GetProfessionInfoBySkillLineID,line)
             local skill=type(info)=="table" and num(info.skillLevel)
-            if skill and skill>0 then
-                local name=txt(info.parentProfessionName or info.professionName)
-                if name~="" and not seen[name] then
-                    seen[name]=true
-                    out[#out+1]={name=name,icon=call(T.GetTradeSkillTexture,line),skill=skill,max=num(info.maxSkillLevel),line=line}
-                end
+            local name=type(info)=="table" and txt(info.parentProfessionName or info.professionName) or ""
+            if name~="" and byName[name] then
+                byName[name].line=byName[name].line or line
+                byName[name].icon=byName[name].icon or call(T.GetTradeSkillTexture,line)
+            elseif allowNew and skill and skill>0 and name~="" and not seen[name] then
+                seen[name]=true
+                out[#out+1]={name=name,icon=call(T.GetTradeSkillTexture,line),skill=skill,max=num(info.maxSkillLevel),line=line}
             end
         end
     end
@@ -475,6 +479,7 @@ function prof:syncCraftProgress()
     progress.job=job
     progress:SetShown(job~=nil)
     self.status:SetShown(job==nil)
+    if C.layoutToasts then C.layoutToasts() end
     if not job then C.animate(progress,nil); return end
     progress.each:SetShown(job.count>1)
     tickCraft(progress)
@@ -506,7 +511,10 @@ function prof:build(frame)
             self.view=b.prof
             if b.line and not b.secureSpell and not GATHER[b.prof] and not combat() then
                 local live=craftingWindow() and readOpen()
-                if not live or live.name~=b.prof then call(T and T.OpenTradeSkill,b.line) end
+                if not live or live.name~=b.prof then
+                    self.keepSelection=b.prof
+                    call(T and T.OpenTradeSkill,b.line)
+                end
             end
             C.refresh()
         end)
@@ -684,6 +692,32 @@ function C.professionsOwnNative()
     return frame and frame:IsVisible() and not prof.native
         and (not craftingWindow() or prof.data and prof.data.live)
 end
+local function tradeSkillLine(plist,name,recipes,recipeID)
+    for _,p in ipairs(plist or {}) do
+        if p.name==name and p.line then return p.line end
+    end
+    local id=recipeID or (recipes and recipes[1] and recipes[1].id)
+    if id and T and T.GetTradeSkillLineForRecipe then
+        local recipeLine,_,parentLine=call(T.GetTradeSkillLineForRecipe,id)
+        return num(parentLine) or num(recipeLine)
+    end
+end
+function prof:runPendingCraft()
+    local p=self.pendingCraft
+    if not p then return false end
+    if (GetTime() or 0)>(p.untilAt or 0) then self.pendingCraft=nil; return false end
+    if combat() then return false end
+    local live=(self.open or craftingWindow()) and readOpen() or nil
+    if not (live and live.name==p.name) then return false end
+    for _,known in ipairs(live.recipes or {}) do
+        if known.id==p.id then
+            self.pendingCraft=nil
+            self:act(p.n,p.label)
+            return true
+        end
+    end
+    return false
+end
 function prof:act(n,label)
     local choice=self:current()
     if not choice then return end
@@ -703,23 +737,19 @@ function prof:act(n,label)
     end
     if not available then
         local name=self.data and self.data.name
-        local line
-        for _,button in ipairs(self.pbtn) do
-            if button.prof==name then line=button.line; break end
-        end
-        if not line and T then
-            local recipeLine,_,parentLine=call(T.GetTradeSkillLineForRecipe,r.id)
-            line=num(parentLine) or num(recipeLine)
-        end
+        local line=tradeSkillLine(professions(),name,self.data and self.data.recipes,r.id)
         if line and T and T.OpenTradeSkill and (not live or live.name~=name) then
+            self.pendingCraft={name=name,id=r.id,n=n,label=label,untilAt=(GetTime() or 0)+5}
+            self.keepSelection=name
             call(T.OpenTradeSkill,line)
-            self.msg="Opening "..name..". Tap Create once the recipes load."
+            self.msg="Opening "..name.."..."
         else
             self.msg="Open "..(name or "the profession").." to craft."
         end
         C.refresh()
         return
     end
+    self.pendingCraft=nil
     r=available
     if r.needsTarget then
         self.native=true
@@ -749,7 +779,7 @@ function prof:act(n,label)
 end
 -- A trainer can close the native trade skill window, leaving the companion
 -- with its old snapshot. Reopen the selected profession on the next visit.
-local trainerRefresh={}
+local trainerRefresh,autoOpened={},{}
 function C.refreshProfessionsAfterTrainer()
     for _,p in ipairs(professions()) do
         if not GATHER[p.name] then trainerRefresh[p.name]=true end
@@ -758,6 +788,7 @@ end
 
 function prof:refresh()
     if not C.db then return end
+    if C.currentPage and C.currentPage()~="professions" then autoOpened={} end
     -- professions on top
     local plist=professions()
     if not combat() then
@@ -794,14 +825,7 @@ function prof:refresh()
         if data.live then
             trainerRefresh[name]=nil
         elseif not combat() and T and T.OpenTradeSkill then
-            local line
-            for _,p in ipairs(plist) do
-                if p.name==name then line=p.line; break end
-            end
-            if not line and data.recipes[1] then
-                local recipeLine,_,parent=call(T.GetTradeSkillLineForRecipe,data.recipes[1].id)
-                line=num(parent) or num(recipeLine)
-            end
+            local line=tradeSkillLine(plist,name,data.recipes)
             if line then
                 trainerRefresh[name]=nil
                 C_Timer.After(0,function()
@@ -816,6 +840,20 @@ function prof:refresh()
                     end
                 end)
             end
+        end
+    elseif data and not data.live and not GATHER[data.name] and not autoOpened[data.name]
+        and not combat() and T and T.OpenTradeSkill and C.currentPage and C.currentPage()=="professions" then
+        local name=data.name
+        local line=tradeSkillLine(plist,name,data.recipes)
+        if line then
+            autoOpened[name]=true
+            C_Timer.After(0,function()
+                if C.currentPage and C.currentPage()=="professions" and self.data and self.data.name==name
+                    and not self.data.live and not combat() then
+                    self.keepSelection=name
+                    call(T.OpenTradeSkill,line)
+                end
+            end)
         end
     end
     for i,b in ipairs(self.pbtn) do
@@ -1081,18 +1119,28 @@ ev:SetScript("OnEvent",function(_,event,arg,castGUID,spellID)
         if not prof.native and C.beginNativeHandoff then C.beginNativeHandoff("professions") end
         prof.open=true
         prof.native=false
+        local live=readOpen()
         if prof.refreshingTrainerRecipeList then
             prof.cat=nil
             prof.refreshingTrainerRecipeList=nil
+        elseif prof.keepSelection and (not live or live.name==prof.keepSelection) then
+            prof.keepSelection=nil
         else
+            prof.keepSelection=nil
             prof.view,prof.sel,prof.cat,prof.offset=nil,nil,nil,0
         end
         rememberPage()
         returnPending=false
         prof.log={}
+        prof:runPendingCraft()
         C.openLater("professions")
+    elseif event=="TRADE_SKILL_LIST_UPDATE" or event=="TRADE_SKILL_DATA_SOURCE_CHANGED" then
+        prof:runPendingCraft()
+        if C.currentPage and C.currentPage()=="professions" and C.refresh then C.refresh() end
     elseif event=="TRADE_SKILL_CLOSE" then
         prof.open=false
+        prof.pendingCraft=nil
+        prof.keepSelection=nil
         if prof.batch then prof:endCraft(prof.batch) end
         prof.data=nil
         returnFromProfession()

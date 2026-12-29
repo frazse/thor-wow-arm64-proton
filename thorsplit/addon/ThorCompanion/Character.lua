@@ -22,6 +22,9 @@ local SLOTS={
     {10,"Hands"},{6,"Waist"},{7,"Legs"},{8,"Feet"},{11,"Ring"},{12,"Ring"},{13,"Trinket"},{14,"Trinket"},
     {16,"Main hand"},{17,"Off hand"},{18,"Ranged"},
 }
+local SLOT_LABEL={}
+for _,entry in ipairs(SLOTS) do SLOT_LABEL[entry[1]]=entry[2] end
+function C.slotLabel(slot) return SLOT_LABEL[slot] end
 local FITS={
     INVTYPE_HEAD={1},INVTYPE_NECK={2},INVTYPE_SHOULDER={3},INVTYPE_BODY={4},INVTYPE_CHEST={5},INVTYPE_ROBE={5},
     INVTYPE_WAIST={6},INVTYPE_LEGS={7},INVTYPE_FEET={8},INVTYPE_WRIST={9},INVTYPE_HAND={10},INVTYPE_FINGER={11,12},
@@ -761,6 +764,16 @@ function char:build(frame)
     self.status:SetPoint("BOTTOMLEFT",140,8); self.status:SetWidth(280)
 end
 
+local function sameItem(a,b)
+    return a~=nil and b~=nil and a.bag==b.bag and a.slot==b.slot and a.link==b.link
+end
+local function equipTarget(o)
+    local id=o and o.link and o.link:match("item:(%d+)")
+    if not id then return nil end
+    local suffix=o.link:match("item:%d+:[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:([^:]+)")
+    return (suffix and suffix~="" and suffix~="0" and o.name) or ("item:"..id)
+end
+
 function char:tapRow(i)
     local item=self.items and self.items[i]
     if not item then return end
@@ -772,7 +785,7 @@ function char:tapRow(i)
     -- picking: the first tap shows the item; the second is the row's own
     -- secure /equipslot (set on the row shown), which did the equipping
     if item.equipFrom then
-        if self.look~=item.equipFrom then
+        if not sameItem(self.look,item.equipFrom) then
             self.look=item.equipFrom
             C.refresh()
             return
@@ -848,10 +861,9 @@ function char:refresh()
         self.items[i]=it
         if not combat() then
             local o=it and it.equipFrom
-            local id=o and o.link and o.link:match("item:(%d+)")
-            local armed=id and self.pick and o==self.look
-            r:SetAttribute("type",armed and "macro" or nil)
-            r:SetAttribute("macrotext",armed and ("/equipslot "..self.pick.." item:"..id) or nil)
+            local target=self.pick and sameItem(o,self.look) and equipTarget(o) or nil
+            r:SetAttribute("type",target and "macro" or nil)
+            r:SetAttribute("macrotext",target and ("/equipslot "..self.pick.." "..target) or nil)
         end
         if it then
             r:Show()
@@ -871,7 +883,7 @@ function char:refresh()
             r.value:SetText(it.value or "")
             r.up:SetText(it.up or "")
             -- (the item tapped while picking: lit, a second tap equips it)
-            if it.equipFrom and it.equipFrom==self.look then r.bg:SetColorTexture(.13,.27,.35,1) end
+            if it.equipFrom and sameItem(it.equipFrom,self.look) then r.bg:SetColorTexture(.13,.27,.35,1) end
             if it.bar then
                 local c=it.color or {.3,.6,.9}
                 r.bar:SetColorTexture(c[1],c[2],c[3],.9)
@@ -891,7 +903,7 @@ function char:refresh()
         local parts={}
         -- (the tapped item still in the list: it may have gone)
         local look
-        for _,it in ipairs(items) do if it.equipFrom and it.equipFrom==self.look then look=it.equipFrom end end
+        for _,it in ipairs(items) do if it.equipFrom and sameItem(it.equipFrom,self.look) then look=it.equipFrom end end
         self.look=look
         if look then
             local wornLink=GetInventoryItemLink("player",self.pick)

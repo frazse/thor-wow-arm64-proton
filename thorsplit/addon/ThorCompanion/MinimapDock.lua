@@ -2,11 +2,15 @@
 -- try the ordinary map renderer alone if the cluster cannot be moved.
 local _, C = ...
 local holder,preview,tap,state,failure,box
+local slots={}
+local activeSlotName="home"
+local guideWanted=false
 local retryTicks,retries,styleBlocked
 local MAX_RETRIES=2
 local function combat() return InCombatLockdown and InCombatLockdown() end
 local function safe(f)
-    return f and not (f.IsForbidden and f:IsForbidden()) and not (f.IsProtected and f:IsProtected())
+    local t=type(f)
+    return (t=="table" or t=="userdata") and not (f.IsForbidden and f:IsForbidden()) and not (f.IsProtected and f:IsProtected())
 end
 local function ordinaryTree(f)
     local queue={f}
@@ -30,7 +34,8 @@ local function nativeMode(mode) return mode=="native" or mode=="fit" or mode=="p
 local function childOf(f,parent)
     for i=1,32 do
         if f==parent then return true end
-        if not (f and f.GetParent) then return false end
+        local t=type(f)
+        if (t~="table" and t~="userdata") or not f.GetParent then return false end
         f=f:GetParent()
     end
     return false
@@ -171,22 +176,112 @@ end
 -- The day/night badge and the game's small bar (zone, clock, calendar)
 -- would sit under Home's own zone text. Kept reversible and independent of
 -- the mask/style modes. The bar's tracking button stays.
+local function addBadge(list,seen,f)
+    if safe(f) and not seen[f] then seen[f]=true; list[#list+1]=f end
+end
 local function badges()
-    local cluster=_G.MinimapCluster
-    return {cluster and cluster.DielFrame or false,cluster and cluster.BorderTop or false,
-        cluster and cluster.ZoneTextButton or false,_G.TimeManagerClockButton or false,_G.GameTimeFrame or false}
+    local cluster,m,backdrop=_G.MinimapCluster,_G.Minimap,_G.MinimapBackdrop
+    local list,seen={},{}
+    for _,k in ipairs({"DielFrame","BorderTop","ZoneTextButton"}) do
+        addBadge(list,seen,cluster and cluster[k])
+    end
+    addBadge(list,seen,_G.TimeManagerClockButton)
+    addBadge(list,seen,_G.GameTimeFrame)
+    if activeSlotName=="guide" then
+        for _,k in ipairs({"Tracking","TrackingFrame","ZoomIn","ZoomOut","InstanceDifficulty"}) do
+            local obj=cluster and cluster[k]
+            addBadge(list,seen,obj)
+            if type(obj)=="table" and obj.Button then addBadge(list,seen,obj.Button) end
+            if cluster and type(cluster.MinimapContainer)=="table" then
+                local cobj=cluster.MinimapContainer[k]
+                addBadge(list,seen,cobj)
+                if type(cobj)=="table" and cobj.Button then addBadge(list,seen,cobj.Button) end
+            end
+        end
+        for _,k in ipairs({"ZoomIn","ZoomOut","Tracking"}) do
+            addBadge(list,seen,m and m[k])
+            addBadge(list,seen,backdrop and backdrop[k])
+        end
+        for _,g in ipairs({
+            "MiniMapTracking","MiniMapTrackingFrame","MiniMapTrackingButton","MiniMapTrackingIcon",
+            "MiniMapWorldMapButton","MinimapZoomIn","MinimapZoomOut",
+            "MiniMapMailFrame","MiniMapBattlefieldFrame","QueueStatusMinimapButton",
+            "AddonCompartmentFrame","ExpansionLandingPageMinimapButton","GarrisonLandingPageMinimapButton",
+            "MiniMapInstanceDifficulty","GuildInstanceDifficulty","MiniMapChallengeMode",
+            "MinimapCompassTexture","MinimapBorder","MinimapBorderTop","MinimapNorthTag",
+        }) do
+            addBadge(list,seen,_G[g])
+        end
+    end
+    return list
+end
+local function suppressBadgeObj(f,disableMouse)
+    if not (safe(f) and f.GetAlpha and f.SetAlpha) then return end
+    local alpha=C.number(f:GetAlpha())
+    if alpha then
+        state.badges=state.badges or {}
+        if state.badges[f]==nil or alpha~=0 then state.badges[f]=alpha end
+        if alpha~=0 then pcall(f.SetAlpha,f,0) end
+    end
+    if disableMouse and f.IsMouseEnabled and f.EnableMouse then
+        local ok,en=pcall(f.IsMouseEnabled,f)
+        if ok and en then
+            state.badgeMouse=state.badgeMouse or {}
+            if state.badgeMouse[f]==nil then state.badgeMouse[f]=true end
+            pcall(f.EnableMouse,f,false)
+        end
+    end
+end
+local function isCoordRegion(r)
+    if not (safe(r) and r.GetText) then return false end
+    local ok,t=pcall(r.GetText,r)
+    return ok and type(t)=="string" and t:match("^%s*%(?%s*%d+%.%d+%s*,%s*%d+%.%d+%s*%)?%s*$")~=nil
+end
+local function scanCoordRegions(f)
+    if not (safe(f) and f.GetRegions) then return end
+    for _,r in ipairs({f:GetRegions()}) do
+        if isCoordRegion(r) then suppressBadgeObj(r,false) end
+    end
 end
 local function suppressBadges()
     if not state or not holder:IsVisible() or combat() then return end
-    local tracking=_G.MinimapCluster and _G.MinimapCluster.Tracking
+    local cluster,m=_G.MinimapCluster,_G.Minimap
+    local tracking=cluster and cluster.Tracking
+    local guideMode=activeSlotName=="guide"
     for _,f in ipairs(badges()) do
-        if f and safe(f) and f.GetAlpha and childOf(f,state.f) and not childOf(_G.Minimap,f)
-            and not (tracking and childOf(tracking,f)) then
-            local alpha=C.number(f:GetAlpha())
-            if alpha then
-                state.badges=state.badges or {}
-                if state.badges[f]==nil or alpha~=0 then state.badges[f]=alpha end
-                if alpha~=0 then pcall(f.SetAlpha,f,0) end
+        if safe(f) and f.GetAlpha and childOf(f,state.f)
+            and (guideMode or (not childOf(m,f) and not (tracking and childOf(tracking,f)))) then
+            suppressBadgeObj(f,guideMode)
+        end
+    end
+    if guideMode then
+        local ldb=_G.LibStub and _G.LibStub("LibDBIcon-1.0",true)
+        if type(ldb)=="table" and type(ldb.objects)=="table" then
+            for _,btn in pairs(ldb.objects) do
+                if safe(btn) and childOf(btn,state.f) then suppressBadgeObj(btn,true) end
+            end
+        end
+        for _,container in ipairs({m or false,_G.MinimapBackdrop or false,cluster or false,(cluster and cluster.MinimapContainer) or false}) do
+            if safe(container) and childOf(container,state.f) then
+                scanCoordRegions(container)
+                if container.GetChildren then
+                    for _,child in ipairs({container:GetChildren()}) do
+                        if safe(child) and child~=state.f and child~=m and not childOf(m,child) then
+                            local cname=child.GetName and child:GetName() or ""
+                            local isPin=(type(child.pinTemplate)=="string") or
+                                (type(cname)=="string" and (cname:match("^Questie") or cname:match("^HBD") or cname:match("^HereBeDragons")))
+                            if not isPin and type(cname)=="string" and (
+                                cname:match("^LibDBIcon") or cname:match("Tracking")
+                                or cname:match("MinimapButton") or cname:match("MiniMapButton")
+                                or cname:match("MinimapIcon") or cname:match("Coord")
+                            ) then
+                                suppressBadgeObj(child,true)
+                            elseif not isPin then
+                                scanCoordRegions(child)
+                            end
+                        end
+                    end
+                end
             end
         end
     end
@@ -195,7 +290,11 @@ local function restoreBadges(old)
     for f,alpha in pairs(old.badges or {}) do
         if safe(f) then pcall(f.SetAlpha,f,alpha) end
     end
+    for f in pairs(old.badgeMouse or {}) do
+        if safe(f) and f.EnableMouse then pcall(f.EnableMouse,f,true) end
+    end
     old.badges=nil
+    old.badgeMouse=nil
 end
 local function restoreAppearance(old)
     local app=old.appearance
@@ -213,40 +312,61 @@ local function restoreAppearance(old)
     old.appearance=nil
     return true
 end
-local function presentation(active)
-    if not holder then return end
-    holder:SetShown(active)
-    preview:SetShown(not active)
-    tap:SetShown(not active)
+local function slotPreview(s)
+    if not s then return nil end
+    return type(s.preview)=="function" and s.preview() or s.preview
 end
-function C.createMinimapDock(parent,art,button)
-    preview,tap,box=art,button,parent
-    holder=CreateFrame("Frame",nil,parent)
-    -- Leave a touch-sized lane for Home's translucent zoom controls.
-    holder:SetSize(parent:GetWidth()-36,parent:GetHeight()-8)
-    holder:SetPoint("CENTER",parent,"CENTER",-14,0)
-    holder:SetFrameLevel(parent:GetFrameLevel()+1)
+local function presentation(active)
+    for name,s in pairs(slots) do
+        local on=active and name==activeSlotName
+        if s.holder then s.holder:SetShown(on) end
+        local p=slotPreview(s)
+        if p and p.SetShown then p:SetShown(not on) end
+        if s.tap and s.tap.SetShown then s.tap:SetShown(not on) end
+    end
+end
+local decorationsResolved=false
+function C.createMinimapDock(parent,art,button,slotName)
+    local name=slotName or "home"
+    local h=CreateFrame("Frame",nil,parent)
+    h:SetSize(math.max(1,parent:GetWidth()-(name=="guide" and 4 or 36)),math.max(1,parent:GetHeight()-(name=="guide" and 4 or 8)))
+    h:SetPoint("CENTER",parent,"CENTER",name=="guide" and 0 or -14,0)
+    h:SetFrameLevel(parent:GetFrameLevel()+1)
     -- Resolve stock file names to actual texture IDs on this client.
-    pcall(function()
-        local probe=holder:CreateTexture(nil,"ARTWORK")
-        probe:Hide()
-        for _,path in ipairs(decorationPaths) do
-            decorationIDs[path]=true
-            if pcall(probe.SetTexture,probe,path) then
-                local file=probe:GetTexture()
-                if C.readable(file) and file~=nil then decorationIDs[file]=true end
+    if not decorationsResolved then
+        decorationsResolved=true
+        pcall(function()
+            local probe=h:CreateTexture(nil,"ARTWORK")
+            probe:Hide()
+            for _,path in ipairs(decorationPaths) do
+                decorationIDs[path]=true
+                if pcall(probe.SetTexture,probe,path) then
+                    local file=probe:GetTexture()
+                    if C.readable(file) and file~=nil then decorationIDs[file]=true end
+                end
             end
-        end
-        probe:SetTexture(nil)
-    end)
-    holder:Hide()
+            probe:SetTexture(nil)
+        end)
+    end
+    h:Hide()
+    slots[name]={box=parent,preview=art,tap=button,holder=h}
+    if name=="home" or not holder then
+        preview,tap,box,holder=art,button,parent,h
+    end
 end
 -- Rectangular native mode uses the whole Home map box; the old
 -- aspect-preserving mode keeps its separate zoom lane as a fallback.
 local function layoutHolder(rectangle)
-    holder:SetSize(box:GetWidth()-(rectangle and 8 or 36),box:GetHeight()-8)
-    holder:ClearAllPoints()
-    holder:SetPoint("CENTER",box,"CENTER",rectangle and 0 or -14,0)
+    if not (holder and box) then return end
+    if activeSlotName=="guide" then
+        holder:SetSize(math.max(1,box:GetWidth()-4),math.max(1,box:GetHeight()-4))
+        holder:ClearAllPoints()
+        holder:SetPoint("CENTER",box,"CENTER",0,0)
+    else
+        holder:SetSize(box:GetWidth()-(rectangle and 8 or 36),box:GetHeight()-8)
+        holder:ClearAllPoints()
+        holder:SetPoint("CENTER",box,"CENTER",rectangle and 0 or -14,0)
+    end
     if holder.SetClipsChildren then pcall(holder.SetClipsChildren,holder,rectangle) end
 end
 local function restoreRenderer(old)
@@ -380,12 +500,16 @@ local function fitRectangle()
     if not safe(m) or not childOf(m,state.f) then return end
     local ms,hs=C.number(m:GetEffectiveScale()),C.number(holder:GetEffectiveScale())
     if not ms or not hs or ms<=0 or hs<=0 then return end
-    -- The renderer is not clipped by its parent: it must stay box-sized,
-    -- unless the wide mask cuts off what's above and below the box.
+    -- The renderer is not clipped by its parent: on Home it stays box-sized
+    -- (or uses WideMask for the wide band); on Guide it stays a centered
+    -- 1:1 square inside the panel so indoor walls never skew or bleed.
     local w,h=holder:GetWidth()*hs/ms,holder:GetHeight()*hs/ms
     local wide=state.appearance and state.appearance.wide
     local cut=wide and (w-h)/2 or 0
-    if wide then h=w end
+    if activeSlotName=="guide" then
+        local side=math.min(w,h)
+        w,h,cut=side,side,0
+    elseif wide then h=w end
     local mw,mh=C.number(m:GetWidth()),C.number(m:GetHeight())
     if not mw or not mh or mw<=0 or mh<=0 then return end
     local point,relative,rp,x,y=m:GetPoint()
@@ -470,7 +594,7 @@ local function applyFit(allowStyle)
             fitRectangle()
         end
     else fit() end
-    if allowStyle then pcall(suppressBadges) end
+    if allowStyle or activeSlotName=="guide" then pcall(suppressBadges) end
 end
 local function attempt(f,name)
     if not f then return false,name.." unavailable" end
@@ -486,7 +610,7 @@ local function attempt(f,name)
     if scale<.2 then return false,name..": cannot fit safely" end
     local points={}
     for i=1,f:GetNumPoints() do points[i]={f:GetPoint(i)} end
-    state={f=f,name=name,rectangle=rectangle,parent=f:GetParent(),points=points,scale=f:GetScale(),strata=f:GetFrameStrata(),
+    state={f=f,name=name,slot=activeSlotName,rectangle=rectangle,parent=f:GetParent(),points=points,scale=f:GetScale(),strata=f:GetFrameStrata(),
         level=f:GetFrameLevel(),shown=f:IsShown(),alpha=f:GetAlpha()}
     if f==_G.MinimapCluster then state.fade={externalAlpha=state.alpha} end
     if f.IsClampedToScreen and f.SetClampedToScreen then state.clamped=f:IsClampedToScreen() end
@@ -513,16 +637,35 @@ local function attempt(f,name)
     local restored=restore()
     return false,name..": docking rejected ("..tostring(err)..")"..(restored and "" or "; restore pending")
 end
+function C.setGuideMinimap(on)
+    guideWanted=not not on
+end
+function C.guideMinimapActive()
+    return state~=nil and state.slot=="guide"
+end
+local function pickSlot()
+    if not (C.db and nativeMode(C.db.minimapMode)) then return nil end
+    local gs=slots.guide
+    if gs and gs.box and gs.box:IsVisible() and guideWanted then return "guide",gs end
+    local hs=slots.home
+    if hs and hs.box and hs.box:IsVisible() and C.db.homeMap~="world" then return "home",hs end
+end
 function C.syncMinimapDock(enabled)
-    if not holder then return end
     -- (an old saved MiniMap mode becomes native)
     if C.db and C.db.minimapMode=="openmap" then C.db.minimapMode="native" end
-    -- With /thorcompanion homemap world Home uses the continent map instead.
-    local on=enabled and C.db and nativeMode(C.db.minimapMode) and C.db.homeMap~="world"
-    if not on then restore(); return end
+    local wantName,wantSlot
+    if enabled then wantName,wantSlot=pickSlot() end
+    if not wantSlot then restore(); return end
+    if state and state.slot~=wantName then
+        if not restore() then return end
+    end
+    activeSlotName=wantName
+    box,preview,tap,holder=wantSlot.box,wantSlot.preview,wantSlot.tap,wantSlot.holder
+    if not holder then return end
     if state and state.fade then maintainDockVisibility() end
     if combat() then return end
     if state then
+        layoutHolder(state.rectangle)
         local reason=invalidDock()
         if not holder:IsVisible() and reason~="parent changed" and reason~="anchor changed" and reason~="cluster hidden" then return end
         if (reason=="parent changed" or reason=="anchor changed" or reason=="cluster hidden") and safe(state.f) then

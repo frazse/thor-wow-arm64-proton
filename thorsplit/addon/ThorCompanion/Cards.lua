@@ -465,10 +465,6 @@ end
 local function targetLevelColor(level)
     if level==-1 then return 1,0,0 end
     if not level or level<1 then return 1,.82,0 end
-    if GetCreatureDifficultyColor then
-        local ok,c=pcall(GetCreatureDifficultyColor,level)
-        if ok and type(c)=="table" and c.r then return c.r,c.g,c.b end
-    end
     return difficulty(level)
 end
 -- (its cast bar runs on the game's clock, every frame)

@@ -894,7 +894,7 @@ function flights:place()
     for k=n+1,#self.lines do self.lines[k]:Hide() end
 end
 function C.flightsOwnNative()
-    return flights.open and flights.ready and flights.frame and flights.frame:IsVisible()
+    return flights.open and flights.frame and flights.frame:IsVisible()
 end
 function flights:refreshList()
     local entries=sorted()
@@ -998,6 +998,8 @@ function flights:refresh()
     self.status:SetText(self.msg or (tostring(#destinations).." reachable  ·  "..help))
     self.msg=nil
     self.ready=#destinations>0
+    if C.finishNativeHandoff then C.finishNativeHandoff("flights")
+    elseif C.hideGameFrames then C.hideGameFrames() end
 end
 function flights:live(dt)
     if self.classic or not (self.world and self.box:IsShown()) then return end
@@ -1020,7 +1022,8 @@ opener("flights",{"TAXIMAP_OPENED"},{"TAXIMAP_CLOSED"},function()
     if C.beginNativeHandoff then C.beginNativeHandoff("flights") end
 end,function()
     flights.open,flights.ready=false,false
-    if C.hideGameFrames then C_Timer.After(0,C.hideGameFrames) end
+    if C.finishNativeHandoff then C.finishNativeHandoff("flights")
+    elseif C.hideGameFrames then C_Timer.After(0,C.hideGameFrames) end
 end)
 -- Polestar marks its node a moment after the map opens
 do

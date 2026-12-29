@@ -7,3 +7,5 @@ World of Warcraft, Blizzard, Battle.net, AYN, ArmadaOS, Proton, and Steam are ma
 No Blizzard software, game data, artwork, credentials, or other Blizzard assets are distributed. Users must obtain Blizzard software from official sources and comply with applicable terms.
 
 The root MIT license covers only this project's own scripts and documentation. It does not relicense upstream code or patches: each patch is offered under the license of the files it modifies (LGPL-2.1-or-later for Wine, zlib/libpng for DXVK, MIT for dxbc-spirv and for the Mesa file). Retain the upstream notices and follow those terms. See `docs/LEGAL.md` and `licenses/README.md`.
+
+ThorCompanion's `MinimapTiles.lua` and `CaveTiles.lua` are map tables (file IDs and positions, no artwork) taken from [OpenMap](https://github.com/openmap-world/openmap), MIT, copyright 2026 OpenMap contributors. The licence is in `licenses/OpenMap-MIT.txt` and ships with the addon as `LICENSE-OpenMap.txt`.

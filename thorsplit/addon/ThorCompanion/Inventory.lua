@@ -931,6 +931,89 @@ function inv:build(frame)
     self:buildCarry(frame)
     self:buildBagSlots(frame)
 end
+local STAT_NAMES={
+    ITEM_MOD_STRENGTH_SHORT="Strength",
+    ITEM_MOD_AGILITY_SHORT="Agility",
+    ITEM_MOD_STAMINA_SHORT="Stamina",
+    ITEM_MOD_INTELLECT_SHORT="Intellect",
+    ITEM_MOD_SPIRIT_SHORT="Spirit",
+    ITEM_MOD_HEALTH_SHORT="Health",
+    ITEM_MOD_MANA_SHORT="Mana",
+    ITEM_MOD_ARMOR_SHORT="Armor",
+    ITEM_MOD_BLOCK_VALUE_SHORT="Block Value",
+    ITEM_MOD_BLOCK_RATING_SHORT="Block Rating",
+    ITEM_MOD_DEFENSE_SKILL_RATING_SHORT="Defense",
+    ITEM_MOD_DODGE_RATING_SHORT="Dodge",
+    ITEM_MOD_PARRY_RATING_SHORT="Parry",
+    ITEM_MOD_RESILIENCE_RATING_SHORT="Resilience",
+    ITEM_MOD_CRIT_RATING_SHORT="Critical Strike",
+    ITEM_MOD_CRIT_MELEE_RATING_SHORT="Melee Critical Strike",
+    ITEM_MOD_CRIT_RANGED_RATING_SHORT="Ranged Critical Strike",
+    ITEM_MOD_CRIT_SPELL_RATING_SHORT="Spell Critical Strike",
+    ITEM_MOD_SPELL_CRIT_RATING_SHORT="Spell Critical Strike",
+    ITEM_MOD_HIT_RATING_SHORT="Hit",
+    ITEM_MOD_HIT_MELEE_RATING_SHORT="Melee Hit",
+    ITEM_MOD_HIT_RANGED_RATING_SHORT="Ranged Hit",
+    ITEM_MOD_HIT_SPELL_RATING_SHORT="Spell Hit",
+    ITEM_MOD_SPELL_HIT_RATING_SHORT="Spell Hit",
+    ITEM_MOD_HASTE_RATING_SHORT="Haste",
+    ITEM_MOD_HASTE_SPELL_RATING_SHORT="Spell Haste",
+    ITEM_MOD_SPELL_HASTE_RATING_SHORT="Spell Haste",
+    ITEM_MOD_EXPERTISE_RATING_SHORT="Expertise",
+    ITEM_MOD_ATTACK_POWER_SHORT="Attack Power",
+    ITEM_MOD_RANGED_ATTACK_POWER_SHORT="Ranged Attack Power",
+    ITEM_MOD_FERAL_ATTACK_POWER_SHORT="Feral Attack Power",
+    ITEM_MOD_SPELL_POWER_SHORT="Spell Power",
+    ITEM_MOD_SPELL_DAMAGE_DONE_SHORT="Spell Damage",
+    ITEM_MOD_SPELL_HEALING_DONE_SHORT="Healing Power",
+    ITEM_MOD_SPELL_PENETRATION_SHORT="Spell Penetration",
+    ITEM_MOD_ARMOR_PENETRATION_RATING_SHORT="Armor Penetration",
+    ITEM_MOD_MANA_REGENERATION_SHORT="Mana per 5 Sec",
+    ITEM_MOD_HEALTH_REGEN_SHORT="Health per 5 Sec",
+    ITEM_MOD_DAMAGE_PER_SECOND_SHORT="Damage Per Second",
+    ITEM_MOD_HOLY_RESISTANCE_SHORT="Holy Resistance",
+    ITEM_MOD_FIRE_RESISTANCE_SHORT="Fire Resistance",
+    ITEM_MOD_NATURE_RESISTANCE_SHORT="Nature Resistance",
+    ITEM_MOD_FROST_RESISTANCE_SHORT="Frost Resistance",
+    ITEM_MOD_SHADOW_RESISTANCE_SHORT="Shadow Resistance",
+    ITEM_MOD_ARCANE_RESISTANCE_SHORT="Arcane Resistance",
+    RESISTANCE0_NAME="Armor",
+    RESISTANCE1_NAME="Holy Resistance",
+    RESISTANCE2_NAME="Fire Resistance",
+    RESISTANCE3_NAME="Nature Resistance",
+    RESISTANCE4_NAME="Frost Resistance",
+    RESISTANCE5_NAME="Shadow Resistance",
+    RESISTANCE6_NAME="Arcane Resistance",
+    EMPTY_SOCKET_RED="Red Socket",
+    EMPTY_SOCKET_BLUE="Blue Socket",
+    EMPTY_SOCKET_YELLOW="Yellow Socket",
+    EMPTY_SOCKET_META="Meta Socket",
+}
+function C.statName(key)
+    local k=tostring(key or "")
+    local g=rawget(_G,k)
+    if type(g)=="string" and g~="" then return g end
+    if STAT_NAMES[k] then return STAT_NAMES[k] end
+    local clean=k:gsub("^ITEM_MOD_",""):gsub("^EMPTY_",""):gsub("_SHORT$",""):gsub("_"," "):lower()
+    clean=clean:gsub("(%a)([%w']*)",function(a,b) return a:upper()..b end)
+    return clean~="" and clean or k
+end
+function C.normalizedStats(t)
+    local vals,labels={},{}
+    if type(t)~="table" then return vals,labels end
+    local keys={}
+    for k in pairs(t) do keys[#keys+1]=k end
+    table.sort(keys,function(a,b) return tostring(a)<tostring(b) end)
+    for _,k in ipairs(keys) do
+        local v=C.number(t[k])
+        if v and v~=0 then
+            local name=C.statName(k)
+            local id=name:lower()
+            if vals[id]==nil then vals[id]=v; labels[id]=name end
+        end
+    end
+    return vals,labels
+end
 -- One item against another (what you wear): item levels, Polestar's score
 -- for your spec where it gives one, and the stat differences (the game's
 -- own item stats), biggest first. -> text, item level difference
@@ -947,16 +1030,17 @@ function C.compareLines(link,cur,most)
         lines[#lines+1]=col.."Score "..C.gearPointsText(delta,pct).."|r"
     end
     if stats then
-        local okA,a=pcall(stats,link)
-        local okB,b=pcall(stats,cur)
-        a=okA and a or {}; b=okB and b or {}
+        local okA,rawA=pcall(stats,link)
+        local okB,rawB=pcall(stats,cur)
+        local a,labA=C.normalizedStats(okA and rawA or nil)
+        local b,labB=C.normalizedStats(okB and rawB or nil)
         local diffs={}
         local seen={}
-        for k in pairs(a) do seen[k]=true end
-        for k in pairs(b) do seen[k]=true end
-        for k in pairs(seen) do
-            local d=(C.number(a[k]) or 0)-(C.number(b[k]) or 0)
-            if d~=0 then diffs[#diffs+1]={name=_G[k] or k,d=d} end
+        for id in pairs(a) do seen[id]=true end
+        for id in pairs(b) do seen[id]=true end
+        for id in pairs(seen) do
+            local d=(a[id] or 0)-(b[id] or 0)
+            if d~=0 then diffs[#diffs+1]={name=labA[id] or labB[id] or id,d=d} end
         end
         table.sort(diffs,function(x,y) return math.abs(x.d)>math.abs(y.d) end)
         for n=1,math.min(most or 5,#diffs) do
@@ -1413,6 +1497,9 @@ do
     local STEP,RETRY=0.4,{20,120,600}
     local WINDOWS={"MerchantFrame","MailFrame","BankFrame","GuildBankFrame","AuctionHouseFrame",
         "AuctionFrame","TradeFrame","GossipFrame","QuestFrame","ClassTrainerFrame"}
+    local BUSY_FRAMES={vendor={"MerchantFrame"},mail={"MailFrame"},bank={"BankFrame"},
+        guildbank={"GuildBankFrame"},auction={"AuctionHouseFrame","AuctionFrame"},
+        trade={"TradeFrame"},gossip={"GossipFrame"},quest={"QuestFrame"}}
     local BUSY_OPEN={MERCHANT_SHOW="vendor",MAIL_SHOW="mail",BANKFRAME_OPENED="bank",
         GUILDBANKFRAME_OPENED="guildbank",AUCTION_HOUSE_SHOW="auction",TRADE_SHOW="trade",
         GOSSIP_SHOW="gossip",QUEST_DETAIL="quest",QUEST_GREETING="quest",
@@ -1435,10 +1522,11 @@ do
         {"YOU_LOOT_MONEY","^You loot (.+)$"},
         {"LOOT_MONEY_SPLIT","^Your share of the loot is (.+)$"},
     }
-    local busy,lootOpen,blocked={},false,false
+    local busy,lootOpen,lootOpenAt,blocked={},false,0,false
     local skip,rounds,tipOpen,dead={},{},{},{}
     local queued,using,lastKey,tries,lastUse=false,false,nil,0,nil
     local pendingOpens,pendingGear,upgradeQueue,promptedLinks,activeUpgrade={},{},{},{},nil
+    local equippedBySlot,equippedReady={},false
     local schedule,selfLootPats,selfMoneyPats,pumpUpgradePrompt,scanLootedGear
     local function clear(t) for k in pairs(t) do t[k]=nil end end
     local function alertsMode()
@@ -1506,6 +1594,28 @@ do
         local c=q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
         if c and C.number(c.r) then return icon,c.r,c.g,c.b,q end
         return icon,nil,nil,nil,q
+    end
+    local function snapshotEquipped()
+        for slot=1,19 do
+            local link=GetInventoryItemLink and C.text(GetInventoryItemLink("player",slot)) or ""
+            equippedBySlot[slot]=link~="" and link or nil
+        end
+        equippedReady=true
+    end
+    local function checkEquippedToast(slotArg)
+        if not equippedReady then snapshotEquipped(); return end
+        if type(slotArg)=="number" and (slotArg<1 or slotArg>19) then return end
+        local lo,hi=type(slotArg)=="number" and slotArg or 1,type(slotArg)=="number" and slotArg or 19
+        for slot=lo,hi do
+            local cur=GetInventoryItemLink and C.text(GetInventoryItemLink("player",slot)) or ""
+            local prev=equippedBySlot[slot]
+            equippedBySlot[slot]=cur~="" and cur or nil
+            if cur~="" and cur~=prev and alertsMode()=="all" and C.toast then
+                local icon,r,g,b=itemVisual(cur)
+                local slotName=C.slotLabel and C.slotLabel(slot)
+                C.toast("Equipped "..cur..(slotName and ("  |cff9fb3c4("..slotName..")|r") or ""),icon,r,g,b)
+            end
+        end
     end
     local function isQuestLoot(linkOrId)
         local id=type(linkOrId)=="number" and linkOrId or tonumber(C.text(linkOrId):match("item:(%d+)"))
@@ -1600,15 +1710,32 @@ do
     local function autoOpenOn()
         return C.db and C.db.autoOpen==true and not blocked
     end
-    local function windowOpen()
-        for _,name in ipairs(WINDOWS) do
+    local function anyFrameShown(names)
+        for _,name in ipairs(names) do
             local w=_G[name]
             if type(w)=="table" and w.IsShown then
                 local ok,shown=pcall(w.IsShown,w)
-                if ok and shown then return true end
+                if ok and shown then return name end
             end
         end
-        return false
+        return nil
+    end
+    local function windowOpen()
+        return anyFrameShown(WINDOWS)~=nil
+    end
+    local function pruneStaleState()
+        local now=GetTime()
+        for k,at in pairs(busy) do
+            local frames=BUSY_FRAMES[k]
+            if frames and (type(at)~="number" or now-at>1.5) and not anyFrameShown(frames) then
+                busy[k]=nil
+            end
+        end
+        if lootOpen and now-lootOpenAt>1.0 then
+            local n=GetNumLootItems and (C.number(GetNumLootItems()) or 0) or 0
+            local lfShown=LootFrame and LootFrame.IsShown and select(2,pcall(LootFrame.IsShown,LootFrame))
+            if n==0 and not lfShown then lootOpen=false end
+        end
     end
     local function freeBagSlots()
         local api=C_Container
@@ -1622,6 +1749,7 @@ do
     end
     local function canOpenNow()
         if not autoOpenOn() then return false end
+        pruneStaleState()
         if InCombatLockdown and InCombatLockdown() then return false end
         if UnitAffectingCombat and UnitAffectingCombat("player") then return false end
         if UnitIsDeadOrGhost and UnitIsDeadOrGhost("player") then return false end
@@ -1630,16 +1758,23 @@ do
         if (CursorHasItem and CursorHasItem()) or (SpellIsTargeting and SpellIsTargeting()) then return false end
         return freeBagSlots()>=1
     end
-    local function tipHas(bag,slot,needle)
-        if type(needle)~="string" or needle=="" or not (C_TooltipInfo and C_TooltipInfo.GetBagItem) then return false end
-        local ok,found=pcall(function()
+    local function cleanTipText(s)
+        if type(s)~="string" then return "" end
+        return s:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|cn[^:]+:",""):gsub("|r",""):match("^%s*(.-)%s*$") or ""
+    end
+    local function tipScan(bag,slot,needle)
+        if type(needle)~="string" or needle=="" or not (C_TooltipInfo and C_TooltipInfo.GetBagItem) then return false,false end
+        local ok,found,hasLines=pcall(function()
             local data=C_TooltipInfo.GetBagItem(bag,slot)
-            for _,line in ipairs(data and data.lines or {}) do
-                if line.leftText==needle then return true end
+            local lines=type(data)=="table" and C.readable(data) and C.readable(data.lines) and data.lines
+            if type(lines)~="table" or #lines==0 then return false,false end
+            for _,line in ipairs(lines) do
+                local txt=cleanTipText(line and line.leftText)
+                if txt==needle then return true,true end
             end
-            return false
+            return false,true
         end)
-        return ok and found or false
+        return ok and found or false, ok and hasLines or false
     end
     local function isOpenable(bag,slot)
         local api=C_Container
@@ -1652,15 +1787,25 @@ do
             local ok,_,_,_,_,_,classID=pcall(inst,id)
             if ok and classID==12 then return nil end -- quest item
         end
-        if type(LOCKED)=="string" and LOCKED~="" and tipHas(bag,slot,LOCKED) then return nil end
-        if type(ITEM_OPENABLE)=="string" and ITEM_OPENABLE~="" and C_TooltipInfo and C_TooltipInfo.GetBagItem then
-            if tipOpen[id]==false then return nil end
-            if tipHas(bag,slot,ITEM_OPENABLE) then
+        local hasTipApi=C_TooltipInfo and C_TooltipInfo.GetBagItem~=nil
+        local locked,hasLines=false,false
+        if type(LOCKED)=="string" and LOCKED~="" and hasTipApi then
+            locked,hasLines=tipScan(bag,slot,LOCKED)
+            if locked then return nil end
+        end
+        if type(ITEM_OPENABLE)=="string" and ITEM_OPENABLE~="" and hasTipApi then
+            if tipOpen[id]==false and not info.hasLoot then return nil end
+            local openText,linesReady=tipScan(bag,slot,ITEM_OPENABLE)
+            hasLines=hasLines or linesReady
+            if openText then
                 tipOpen[id]=true
                 return info
             end
+            if info.hasLoot and hasLines then
+                return info
+            end
             local cached=not (C_Item and C_Item.IsItemDataCachedByID) or C_Item.IsItemDataCachedByID(id)
-            if cached then tipOpen[id]=false end
+            if hasLines and cached and not info.hasLoot then tipOpen[id]=false end
             return nil
         end
         return info.hasLoot and info or nil
@@ -1832,11 +1977,26 @@ do
     C.syncEquipPrompt=pumpUpgradePrompt
 
     function C.syncAutoOpen()
-        clear(skip); clear(rounds); lastKey,tries,lastUse=nil,0,nil
+        clear(skip); clear(rounds); clear(tipOpen); clear(busy)
+        lootOpen,lootOpenAt,queued,lastKey,tries,lastUse=false,0,false,nil,0,nil
         if C.db and C.db.autoOpen then blocked=false; schedule() end
     end
     function C.autoOpenCommand(mode)
         if not C.db then return end
+        if mode=="status" then
+            pruneStaleState()
+            local bkeys={}
+            for k in pairs(busy) do bkeys[#bkeys+1]=k end
+            local win=anyFrameShown(WINDOWS)
+            local nb,ns,ni=findNext()
+            local nextStr=ni and (tostring(ni.itemID).." ("..nb..":"..ns..")") or "none"
+            if DEFAULT_CHAT_FRAME then
+                DEFAULT_CHAT_FRAME:AddMessage(("|cff7fd4f5ThorCompanion|r Auto-open: %s | blocked=%s | loot=%s | busy=%s | win=%s | free=%d | next=%s")
+                    :format(C.db.autoOpen and "on" or "off",tostring(blocked),tostring(lootOpen),
+                        #bkeys>0 and table.concat(bkeys,",") or "none",tostring(win or "none"),freeBagSlots(),nextStr))
+            end
+            return
+        end
         if mode=="on" then C.db.autoOpen=true elseif mode=="off" then C.db.autoOpen=false
         else C.db.autoOpen=not C.db.autoOpen end
         C.syncAutoOpen()
@@ -1847,8 +2007,8 @@ do
     local f=CreateFrame("Frame")
     for _,e in ipairs({"BAG_UPDATE_DELAYED","LOOT_READY","LOOT_OPENED","LOOT_CLOSED","CHAT_MSG_LOOT",
         "CHAT_MSG_MONEY","PLAYER_REGEN_ENABLED","PLAYER_EQUIPMENT_CHANGED","GET_ITEM_INFO_RECEIVED",
-        "PLAYER_ENTERING_WORLD","PLAYER_LEVEL_UP","SPELLS_CHANGED","SKILL_LINES_CHANGED","QUEST_LOG_UPDATE",
-        "UNIT_SPELLCAST_STOP","UPDATE_SHAPESHIFT_FORM",
+        "PLAYER_ENTERING_WORLD","PLAYER_ALIVE","PLAYER_UNGHOST","PLAYER_LEVEL_UP","SPELLS_CHANGED",
+        "SKILL_LINES_CHANGED","QUEST_LOG_UPDATE","UNIT_SPELLCAST_STOP","UPDATE_SHAPESHIFT_FORM",
         "ADDON_ACTION_BLOCKED","ADDON_ACTION_FORBIDDEN"}) do
         pcall(f.RegisterEvent,f,e)
     end
@@ -1856,10 +2016,13 @@ do
     for e in pairs(BUSY_CLOSE) do pcall(f.RegisterEvent,f,e) end
     f:SetScript("OnEvent",function(_,event,arg1)
         if (event=="ADDON_ACTION_BLOCKED" or event=="ADDON_ACTION_FORBIDDEN") and using then
-            blocked=true; using=false
+            using=false
             if #pendingOpens>0 then table.remove(pendingOpens) end
-            if DEFAULT_CHAT_FRAME then
-                DEFAULT_CHAT_FRAME:AddMessage("|cff7fd4f5ThorCompanion|r Auto-open containers was blocked by the client.")
+            if not (InCombatLockdown and InCombatLockdown()) then
+                blocked=true
+                if DEFAULT_CHAT_FRAME then
+                    DEFAULT_CHAT_FRAME:AddMessage("|cff7fd4f5ThorCompanion|r Auto-open containers was blocked by the client.")
+                end
             end
             return
         elseif event=="QUEST_LOG_UPDATE" then
@@ -1868,16 +2031,17 @@ do
         elseif event=="PLAYER_LEVEL_UP" or event=="SPELLS_CHANGED" or event=="SKILL_LINES_CHANGED" then
             if C.clearInventoryUsableCache then C.clearInventoryUsableCache() end
             return
-        elseif BUSY_OPEN[event] then busy[BUSY_OPEN[event]]=true; return
+        elseif BUSY_OPEN[event] then busy[BUSY_OPEN[event]]=GetTime(); return
         elseif BUSY_CLOSE[event] then busy[BUSY_CLOSE[event]]=nil
         elseif event=="BAG_UPDATE_DELAYED" or event=="GET_ITEM_INFO_RECEIVED" then
             if event=="BAG_UPDATE_DELAYED" then confirmPendingOpens() end
             scanLootedGear()
         elseif event=="PLAYER_EQUIPMENT_CHANGED" then
+            checkEquippedToast(arg1)
             pumpUpgradePrompt()
             return
         elseif event=="LOOT_READY" or event=="LOOT_OPENED" then
-            if event=="LOOT_OPENED" then lootOpen=true end
+            if event=="LOOT_OPENED" then lootOpen=true; lootOpenAt=GetTime() end
             local cur=activeOpen()
             if cur and not cur.flushed and GetTime()-cur.at<2.5 then
                 cur.confirmed=true
@@ -1927,7 +2091,8 @@ do
                 C.toast("Looted "..coin,"Interface/Icons/INV_Misc_Coin_01",.95,.82,.25)
             end
             return
-        elseif event=="PLAYER_ENTERING_WORLD" then clear(busy); lootOpen=false; clear(pendingOpens); clear(pendingGear); clear(upgradeQueue); activeUpgrade=nil
+        elseif event=="PLAYER_ENTERING_WORLD" then clear(busy); lootOpen=false; blocked=false; clear(pendingOpens); clear(pendingGear); clear(upgradeQueue); activeUpgrade=nil; snapshotEquipped()
+        elseif event=="PLAYER_ALIVE" or event=="PLAYER_UNGHOST" then clear(busy); lootOpen=false; clear(skip); clear(rounds)
         elseif event=="PLAYER_REGEN_ENABLED" then clear(skip); clear(rounds); scanLootedGear()
         elseif event=="UPDATE_SHAPESHIFT_FORM" then clear(skip); clear(rounds)
         elseif event=="UNIT_SPELLCAST_STOP" and arg1~="player" then return end
