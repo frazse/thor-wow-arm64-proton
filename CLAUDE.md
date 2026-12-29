@@ -152,6 +152,9 @@ Forever Leveling BiS (FLB).
 
 ## Waiting for the user to test
 
+- alpha.378: Junk has two steps: once (`"once"`, silver coin, ours only, gone when
+  the last one leaves the bags) and always (`true`, gold coin, shared with
+  Polestar).
 - alpha.377: Junk mark in Bags beside Keep (`db.junkItems`, by item id and
   suffix), sold when a vendor opens (Settings > Sell junk: by hand, marked,
   marked + grey). `UseContainerItem` uses the item without a vendor, so

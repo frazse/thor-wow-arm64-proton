@@ -165,17 +165,45 @@ local function junkKey(o)
     if suffix and suffix~="0" then return o.id..":"..suffix,true end
     return tostring(o.id),false
 end
-local function isMarked(o)
-    if not o.id then return false end
-    local s=C.db and C.db.junkItems
-    return s and s[(junkKey(o))]==true or polestar("Marks","Get",o.id)=="junk"
+-- nil, "once" (what's in the bags now: the mark goes with the last of it) or
+-- "always" (new ones too). Polestar's own junk mark is an "always".
+local function markOf(o)
+    if not o.id then return nil end
+    local v=C.db and C.db.junkItems and C.db.junkItems[(junkKey(o))]
+    if v==true or polestar("Marks","Get",o.id)=="junk" then return "always" end
+    return v=="once" and "once" or nil
 end
-local function setMarked(o,on)
+local function isMarked(o) return markOf(o)~=nil end
+local function setMarked(o,mode)
     C.db.junkItems=C.db.junkItems or {}
     local key,suffixed=junkKey(o)
-    C.db.junkItems[key]=on and true or nil
+    local on=mode=="always"
+    C.db.junkItems[key]=on and true or mode=="once" and "once" or nil
     if on and not suffixed then polestar("Marks","Set",o.id,"junk")
     elseif not on and polestar("Marks","Get",o.id)=="junk" then polestar("Marks","Set",o.id,nil) end
+end
+-- "Once" marks whose items have left the bags, however they went. (Not
+-- while nothing can be read: the bags are empty for a moment at login.)
+local bagsReady=false
+local function dropSpentMarks()
+    local marks=C.db and C.db.junkItems
+    local any=false
+    for _,v in pairs(marks or {}) do if v=="once" then any=true break end end
+    local api=C_Container
+    if not (any and bagsReady and api and api.GetContainerItemInfo) then return end
+    local have,seen={},false
+    for bag=0,(NUM_BAG_SLOTS or 4)+(NUM_REAGENTBAG_SLOTS or 0) do
+        for slot=1,(C.number(api.GetContainerNumSlots(bag)) or 0) do
+            local info=api.GetContainerItemInfo(bag,slot)
+            if info then
+                seen=true
+                local id=C.number(info.itemID)
+                if id then have[(junkKey({id=id,link=C.text(info.hyperlink)}))]=true end
+            end
+        end
+    end
+    if not seen then return end
+    for key,v in pairs(marks) do if v=="once" and not have[key] then marks[key]=nil end end
 end
 -- a later step of Polestar's guide needs it
 local function guideNeeds(id) return polestar("Marks","Protected",id)==true end
@@ -185,8 +213,8 @@ local function shareMarks()
     for id in pairs(C.db.keepItems or {}) do
         if polestar("Marks","Get",id)==nil then polestar("Marks","Set",id,"keep") end
     end
-    for key in pairs(C.db.junkItems or {}) do
-        local id=tonumber(key)
+    for key,v in pairs(C.db.junkItems or {}) do
+        local id=v==true and tonumber(key)
         if id and polestar("Marks","Get",id)==nil then polestar("Marks","Set",id,"junk") end
     end
 end
@@ -928,22 +956,26 @@ function inv:build(frame)
         local o=self.selected
         if self.carrying or not (o and o.occupied and o.id) then return end
         local on=toggleKeep(o)
-        if on then setMarked(o,false) end
+        if on then setMarked(o,nil) end
         notice(self,on and "Kept: won't be sold." or "Not kept any more.")
     end)
     self.keepLabel:SetFont(STANDARD_TEXT_FONT,12,"")
     self.junkBtn,self.junkMark=control(detail,"Junk",77,22,88,-183,function()
         local o=self.selected
         if self.carrying or not (o and o.occupied and o.id) then return end
-        if isMarked(o) then setMarked(o,false); return notice(self,"Not junk any more.") end
+        -- once, always, not
+        local mark=markOf(o)
+        if mark=="once" then setMarked(o,"always"); return notice(self,"Always junk, new ones too.") end
+        if mark then setMarked(o,nil); return notice(self,"Not junk any more.") end
         if category(o)==4 then return notice(self,"Quest items can't be junk.") end
         if not isKeep(o.id) and guideNeeds(o.id) then return notice(self,"Your guide needs this.") end
         if o.quality==0 and not isKeep(o.id) then return notice(self,"Grey: already junk.") end
         local info=C_Container.GetContainerItemInfo(o.bag,o.slot)
         if info and info.hasNoValue then return notice(self,"Vendors don't buy this.") end
         if isKeep(o.id) then toggleKeep(o) end
-        if o.quality~=0 then setMarked(o,true) end
-        notice(self,C.junkMode()=="off" and "Marked as junk." or "Junk: sold at a vendor.")
+        if o.quality==0 then return notice(self,"Grey: junk again.") end
+        setMarked(o,"once")
+        notice(self,"Junk once: only these.")
     end)
     self.junkMark:SetFont(STANDARD_TEXT_FONT,12,"")
     self.status=text(detail,7,-210,158,12)
@@ -1365,7 +1397,9 @@ function inv:refresh()
         end
         r.questMark:SetShown(o.questIcon==true and not o.up and not o.unusable)
         r.keepMark:SetShown(o.occupied==true and isKeep(o.id))
-        r.junkMark:SetShown(o.occupied==true and not isKeep(o.id) and isMarked(o))
+        local mark=o.occupied==true and not isKeep(o.id) and markOf(o)
+        r.junkMark:SetShown(mark and true or false)
+        if mark then r.junkMark:SetTexture(mark=="once" and "Interface/MoneyFrame/UI-SilverIcon" or "Interface/MoneyFrame/UI-GoldIcon") end
         r.up:SetShown(o.up==true)
         r.unusable:SetShown(o.unusable==true)
         r.count:SetText(o.occupied and o.count>1 and tostring(o.count) or "")
@@ -1446,6 +1480,8 @@ function inv:refresh()
     self.junkBtn:SetShown(self.keepBtn:IsShown())
     self.keepLabel:SetText(kept and "Kept" or "Keep")
     local junked=o and o.occupied and not kept and category(o)==6 or false
+    local mark=junked and markOf(o)
+    self.junkMark:SetText(mark=="once" and "Junk once" or mark and "Junk always" or "Junk")
     C.chrome(self.keepBtn.face,kept and "active" or "choice")
     C.chrome(self.junkBtn.face,junked and "active" or "choice")
     self.pick:SetShown(not not enabled)
@@ -1611,9 +1647,10 @@ function C.junkMode() return C.db and C.db.sellJunk or "marked" end
 do
     local visit=0
     local vendor=CreateFrame("Frame")
-    vendor:RegisterEvent("MERCHANT_SHOW"); vendor:RegisterEvent("MERCHANT_CLOSED"); vendor:RegisterEvent("PLAYER_ENTERING_WORLD")
+    vendor:RegisterEvent("MERCHANT_SHOW"); vendor:RegisterEvent("MERCHANT_CLOSED"); vendor:RegisterEvent("PLAYER_ENTERING_WORLD"); vendor:RegisterEvent("BAG_UPDATE_DELAYED")
     vendor:SetScript("OnEvent",function(_,event)
-        if event=="PLAYER_ENTERING_WORLD" then C_Timer.After(5,shareMarks) return end
+        if event=="PLAYER_ENTERING_WORLD" then C_Timer.After(5,function() bagsReady=true; shareMarks(); dropSpentMarks() end) return end
+        if event=="BAG_UPDATE_DELAYED" then dropSpentMarks() return end
         merchantOpen=event=="MERCHANT_SHOW"
         visit=visit+1
         local this=visit
