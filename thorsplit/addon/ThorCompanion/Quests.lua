@@ -150,15 +150,7 @@ local function rewards(q)
     if best and bestGain and bestGain>0 then best.best=true end
     return out
 end
-local function money(c)
-    c=c or 0
-    local g,s,k=math.floor(c/10000),math.floor(c/100)%100,c%100
-    local parts={}
-    if g>0 then parts[#parts+1]=g.."g" end
-    if s>0 then parts[#parts+1]=s.."s" end
-    if k>0 or #parts==0 then parts[#parts+1]=k.."c" end
-    return table.concat(parts," ")
-end
+local money=C.money
 local function watched(q)
     if QL and QL.GetQuestWatchType and q.id then return call(QL.GetQuestWatchType,q.id)~=nil end
     if IsQuestWatched then return call(IsQuestWatched,q.index) and true or false end

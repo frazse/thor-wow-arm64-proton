@@ -673,7 +673,7 @@ local function openDrop(self,which,anchor,items,curIdx,onPick)
         it.b:SetSize(iw,ih); it.b:ClearAllPoints()
         it.b:SetPoint("TOPLEFT",menu,"TOPLEFT",pad+col*(iw+gap),-pad-rIdx*(ih+gap))
         it.lab:SetText(item.label)
-        C.chrome(it.bg,item.idx==curIdx and "active" or "button")
+        C.chrome(it.bg,item.idx==curIdx and "active" or "choice")
         it.b:SetScript("OnClick",function() closeDrop(self); onPick(item.idx) end)
         it.b:Show()
     end
@@ -748,7 +748,7 @@ function page:refresh()
         local hasSubs=cat and #(cat.subs or {})>0
         self.subBtn:SetAlpha(hasSubs and 1 or .45)
         self.subLab:SetText(sub and (sub.name.." v") or (hasSubs and "All sub v" or "All"))
-        if self.usableBg then C.chrome(self.usableBg,S.usable and "active" or "button") end
+        if self.usableBg then C.chrome(self.usableBg,S.usable and "active" or "choice") end
     end
     local e=self:current()
     local k=e and e.itemKey and keyString(e.itemKey)

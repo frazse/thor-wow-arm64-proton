@@ -108,6 +108,7 @@ function kb:build(parent)
     local function key(title,w,x,y,fn,onUp)
         local b,bg,l=C.button(f,title,w,KEYH,fn)
         b:SetPoint("TOPLEFT",x,-36-(y-1)*(KEYH+GAP))
+        C.chrome(bg,"key")
         -- letters on the touch, not on the lift: quick typing loses none
         if not onUp then b:RegisterForClicks("LeftButtonDown") end
         return b,bg,l

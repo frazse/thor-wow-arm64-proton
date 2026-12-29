@@ -94,6 +94,25 @@ local function slot(parent,size,label)
     onRim:SetVertexColor(1,.8,.2)
     onRim:SetBlendMode("ADD")
     onRim:Hide()
+    -- pressed: the icon shrinks a little under a bright rim and glow
+    -- (view:pressTick), while the controller's button is down
+    local press=f:CreateTexture(nil,"OVERLAY",nil,4)
+    press:SetAllPoints(f)
+    press:SetColorTexture(.75,.93,1,.38)
+    press:SetBlendMode("ADD")
+    if f.CreateMaskTexture and press.AddMaskTexture then
+        local m=f:CreateMaskTexture()
+        m:SetTexture("Interface/CharacterFrame/TempPortraitAlphaMask","CLAMPTOBLACKADDITIVE","CLAMPTOBLACKADDITIVE")
+        m:SetAllPoints(f); press:AddMaskTexture(m)
+    end
+    press:Hide()
+    local pressRim=f:CreateTexture(nil,"OVERLAY",nil,5)
+    pressRim:SetPoint("TOPLEFT",-5,5); pressRim:SetPoint("BOTTOMRIGHT",5,-5)
+    pressRim:SetTexture("Interface/Buttons/UI-Quickslot2")
+    pressRim:SetTexCoord(.2,.8,.2,.8)
+    pressRim:SetVertexColor(.55,.9,1)
+    pressRim:SetBlendMode("ADD")
+    pressRim:Hide()
     -- (the badge above the cooldown swipe and glows)
     local top=CreateFrame("Frame",nil,f)
     top:SetAllPoints(f); top:SetFrameLevel(cd:GetFrameLevel()+2)
@@ -101,7 +120,7 @@ local function slot(parent,size,label)
     local count=C.label(top,10,{1,1,1})
     count:SetFont(STANDARD_TEXT_FONT,10,"OUTLINE")
     count:SetPoint("BOTTOMRIGHT",f,"BOTTOMRIGHT",-1,1)
-    return {f=f,icon=icon,cd=cd,name=name,hp=hp,flash=flash,on=on,onRim=onRim,count=count}
+    return {f=f,icon=icon,cd=cd,name=name,hp=hp,flash=flash,on=on,onRim=onRim,count=count,press=press,pressRim=pressRim}
 end
 
 function C.newPadView(dock,row)
@@ -301,13 +320,7 @@ function view:SetShown(on)
     self.sig=nil
 end
 
--- The layer held now: the game's own trigger state (as the bar's secure
--- press code reads it), or LT / RT as emulated modifiers.
-local function heldLayer(applied)
-    local function down(m) return m=="SHIFT" and IsShiftKeyDown() or m=="CTRL" and IsControlKeyDown() or m=="ALT" and IsAltKeyDown() end
-    local mods=applied.mods or {}
-    local lt=mods.lt and down(mods.lt) or false
-    local rt=mods.rt and down(mods.rt) or false
+local function padState()
     -- (GetGamePadState reads nothing held outside secure code here)
     local pad
     local G=C_GamePad
@@ -315,7 +328,50 @@ local function heldLayer(applied)
         local ok,id=pcall(G.GetActiveDeviceID)
         if ok and id then local ok2,st=pcall(G.GetDeviceMappedState,id); if ok2 then pad=st end end
     end
-    pad=pad or (GetGamePadState and GetGamePadState())
+    return pad or (GetGamePadState and GetGamePadState())
+end
+-- Buttons held on the controller (or tapped on this screen) look pressed;
+-- the glow fades over FADE seconds so a quick press is seen too.
+local FADE=.18
+local padIndex={}
+function view:pressTick(now)
+    local P=C.pad
+    local pad=padState()
+    local held=pad and pad.buttons
+    local toIndex=C_GamePad and C_GamePad.ButtonBindingToIndex
+    for key,s in pairs(self.slots) do
+        local i=padIndex[key]
+        if not i and toIndex and P.KEYS[key] then
+            local ok,n=pcall(toIndex,P.KEYS[key])
+            if ok and type(n)=="number" then i=n+1; padIndex[key]=i end
+        end
+        local tap=self.taps and self.taps[key]
+        local down=held and i and held[i] or false
+        if not down and tap and tap.GetButtonState then down=tap:GetButtonState()=="PUSHED" end
+        if down then s.pressAt=now end
+        if down~=s.pressed then
+            s.pressed=down
+            s.icon:ClearAllPoints()
+            if down then s.icon:SetPoint("TOPLEFT",3,-3); s.icon:SetPoint("BOTTOMRIGHT",-3,3)
+            else s.icon:SetAllPoints(s.f) end
+        end
+        local a=s.pressAt and (down and 1 or 1-(now-s.pressAt)/FADE) or 0
+        if a>0 then
+            s.press:SetAlpha(a); s.pressRim:SetAlpha(a)
+            s.press:Show(); s.pressRim:Show()
+        elseif s.pressAt then
+            s.pressAt=nil; s.press:Hide(); s.pressRim:Hide()
+        end
+    end
+end
+-- The layer held now: the game's own trigger state (as the bar's secure
+-- press code reads it), or LT / RT as emulated modifiers.
+local function heldLayer(applied)
+    local function down(m) return m=="SHIFT" and IsShiftKeyDown() or m=="CTRL" and IsControlKeyDown() or m=="ALT" and IsAltKeyDown() end
+    local mods=applied.mods or {}
+    local lt=mods.lt and down(mods.lt) or false
+    local rt=mods.rt and down(mods.rt) or false
+    local pad=padState()
     if pad and pad.buttons then
         lt=lt or (applied.lt and pad.buttons[applied.lt]) or false
         rt=rt or (applied.rt and pad.buttons[applied.rt]) or false
@@ -850,6 +906,7 @@ function view:update(force)
     if C.cardsTick then C.cardsTick(self) end
     local P=C.pad
     if not (P and P.applied) then return end
+    self:pressTick(now)
     local p=P.profile()
     local layer,hold=heldLayer(P.applied)
     -- A single shoulder often arrives just before the second half of a chord.
@@ -939,6 +996,7 @@ function view:update(force)
                 a={native=true,art={atlas="gamepad-targeting-friendly"},name="Target friend"}
             end
             fill(s,a or false,nil,key,l)
+            if s.icon then tint(s) end
         elseif key=="X" and smartX then
             if smartX=="shoot" then
                 local id=P.applied.rangedSpell

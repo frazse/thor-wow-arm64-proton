@@ -917,7 +917,7 @@ function flights:refreshList()
             row.name:SetTextColor(marked and 1 or .92,marked and .82 or .95,marked and .35 or .98)
             local state=money(e.cost)
             row.detail:SetText(marked and ("|cffffd659Polestar|r  ·  "..state) or state)
-            C.chrome(row.bg,e.slot==self.sel and "active" or "button")
+            C.chrome(row.bg,e.slot==self.sel and "active" or "choice")
         end
     end
     self.prevList:SetShown(offset>0)

@@ -1449,10 +1449,9 @@ register("status",{title="Status",
             if C.number(n) and n>0 then extraName="Ammo"; extra=n end
         end
         local money=GetMoney and GetMoney() or 0
-        local g,sv=math.floor(money/10000),math.floor(money/100)%100
         local data={{"Bags",free.." free"},{"Durability",low and (math.floor(low*100+.5).."%") or "-"}}
         if extraName then data[#data+1]={extraName,tostring(extra)} end
-        data[#data+1]={"Gold",g.."g "..sv.."s"}
+        data[#data+1]={"Gold",C.money(money>=100 and money-money%100 or money)}
         for i,r in ipairs(o.rows) do
             local d=data[i]
             r[1]:SetText(d and d[1] or ""); r[2]:SetText(d and d[2] or "")

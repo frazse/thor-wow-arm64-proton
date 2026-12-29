@@ -153,7 +153,6 @@ local pinArt={
     ["quests.turnin"]="Interface/GossipFrame/ActiveQuestIcon",
     ["maps.taxi"]="Interface/TaxiFrame/UI-Taxi-Icon-Green",
     ["rares.rare"]="Interface/TargetingFrame/UI-TargetingFrame-Skull",
-    ["nav.target"]="Interface/Minimap/Ping/ping5",
 }
 local PIN_LIMIT=3000
 -- Collect one pin (and its area). True when a pin was kept.
@@ -219,15 +218,15 @@ local function paintPin(m,p)
         atlasOK=ok and result~=false
     end
     if not atlasOK then
-        -- A generic location dot when the provider supplies only a color.
-        t:SetTexture(p.texture or "Interface/Minimap/Ping/ping5")
+        -- A plain round dot when the provider supplies only a color.
+        t:SetTexture(p.texture or "Interface/CharacterFrame/TempPortraitAlphaMask")
         t:SetTexCoord(unpack(p.texture and p.uv or {0,1,0,1}))
     end
     t:SetVertexColor(p.r,p.g,p.b,p.a)
     if t.SetDrawLayer then t:SetDrawLayer("OVERLAY",p.sub) end
     -- Keep icon edges inside the image.
     local w,h=m.art:GetWidth(),m.art:GetHeight()
-    local size=p.size
+    local size=(atlasOK or p.texture) and p.size or p.size*.6
     t:SetSize(size,size)
     t:ClearAllPoints()
     t:SetPoint("CENTER",m.art,"TOPLEFT",math.max(size/2,math.min(w-size/2,x*w/100)),
@@ -550,11 +549,13 @@ end
 function guide:styleMode()
     if not (self.playerBtn and self.targetBtn) then return end
     local f=self.follow
-    self.playerBtn:SetAlpha(f and .92 or .68)
-    self.playerBg:SetAlpha(f and .82 or .52)
+    self.playerBtn:SetAlpha(f and 1 or .92)
+    C.chrome(self.playerBg,f and "active" or "choice")
+    C.chrome(self.targetBg,f and "choice" or "active")
+    self.playerBg:SetAlpha(f and .92 or .74)
     self.playerLabel:SetTextColor(f and .49 or .88,f and .84 or .91,f and .96 or .94)
-    self.targetBtn:SetAlpha((not f) and .92 or .68)
-    self.targetBg:SetAlpha((not f) and .82 or .52)
+    self.targetBtn:SetAlpha((not f) and 1 or .92)
+    self.targetBg:SetAlpha((not f) and .92 or .74)
     self.targetLabel:SetTextColor((not f) and .49 or .88,(not f) and .84 or .91,(not f) and .96 or .94)
 end
 function guide:build(frame)
@@ -588,7 +589,7 @@ function guide:build(frame)
     self.track:SetPoint("TOPRIGHT",-4,-LIST_TOP); self.track:SetSize(4,listHeight())
     C.fill(self.track,.12,.13,.15)
     self.thumb=self.track:CreateTexture(nil,"ARTWORK")
-    self.thumb:SetColorTexture(.45,.62,.72,1); self.thumb:SetWidth(4)
+    C.chrome(self.thumb,"thumb"); self.thumb:SetWidth(4)
     self.scroll:EnableMouseWheel(true)
     self.scroll:SetScript("OnMouseWheel",function(_,d) self:scrollTo(self.offset-d*48) end)
     self.scroll:EnableMouse(true)

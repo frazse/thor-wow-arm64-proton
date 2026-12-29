@@ -1498,9 +1498,10 @@ function C.windowButtons(frame)
         local b,_,l=C.button(frame,d[1],i==1 and 104 or 96,26,function()
             local cur=C.currentPage and C.currentPage()
             if cur~=d[2] then back[d[2]]=cur end
-            if C.selectPage then C.selectPage(d[2],true) end
+            if d[2]=="professions" and C.openProfession then C.openProfession()
+            elseif C.selectPage then C.selectPage(d[2],true) end
         end)
-        b:SetPoint("BOTTOMRIGHT",frame,"TOPRIGHT",-(3-i)*100-50,14)
+        b:SetPoint("BOTTOMRIGHT",frame,"TOPRIGHT",-(3-i)*100-10,14)
         l:SetFont(STANDARD_TEXT_FONT,13,"")
     end
 end

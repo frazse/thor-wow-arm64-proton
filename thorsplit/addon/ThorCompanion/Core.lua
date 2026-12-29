@@ -60,42 +60,301 @@ function C.label(parent,size,color)
     f:SetJustifyV("TOP")
     return f
 end
+-- An amount of money, each coin in its own colour. full: smaller coins are
+-- written even when there are none (1g 0s 5c).
+function C.money(c,full)
+    c=math.floor(C.number(c) or 0)
+    local g,s,k=math.floor(c/10000),math.floor(c/100)%100,c%100
+    local parts={}
+    if g>0 then parts[#parts+1]="|cffffd24a"..g.."g|r" end
+    if s>0 or full and g>0 then parts[#parts+1]="|cffd3d7de"..s.."s|r" end
+    if k>0 or full or #parts==0 then parts[#parts+1]="|cffe28c50"..k.."c|r" end
+    return table.concat(parts," ")
+end
+-- Panels, rows and bar backs are written in the Thor theme's dark blue
+-- greys. The Warcraft theme turns those into its browns; every other colour
+-- (red, green, gold, black, mana's blue) means something and stays.
+local function warmTone(r,g,b)
+    if b<=r or b<g*.95 or b>.36 or b>r*2.75 then return r,g,b end
+    if b>=.25 and b-r>.1 then return .35,.235,.105 end -- the chosen row
+    local l=(r+g+b)/3
+    if l<.043 then return .075,.055,.04 end -- (the backdrop)
+    return l*1.42,l*1.02,l*.68
+end
+-- ... and the Celestial theme into navy
+local function nightTone(r,g,b)
+    if b<=r or b<g*.95 or b>.36 or b>r*2.75 then return r,g,b end
+    if b>=.25 and b-r>.1 then return .2,.175,.135 end
+    local l=(r+g+b)/3
+    if l<.043 then return .04,.052,.1 end
+    return l*.68,l*.86,l*1.6
+end
+local tones=setmetatable({},{__mode="k"})
+local function paintTone(t)
+    local s=tones[t]
+    local r,g,b=s[1],s[2],s[3]
+    if db and db.theme=="warm" then r,g,b=warmTone(r,g,b)
+    elseif db and db.theme=="night" then r,g,b=nightTone(r,g,b) end
+    s.raw(t,r,g,b,s[4])
+end
 function C.fill(parent,r,g,b,a)
     local t=parent:CreateTexture(nil,"BACKGROUND")
     t:SetAllPoints(parent)
+    local s={raw=t.SetColorTexture}
+    tones[t]=s
+    t.SetColorTexture=function(_,r2,g2,b2,a2)
+        s[1],s[2],s[3],s[4]=r2,g2,b2,a2 or 1
+        paintTone(t)
+    end
     t:SetColorTexture(r,g,b,a or 1)
     return t
 end
 -- Dashboard chrome only. Item quality, craft difficulty and combat colors
--- are owned by their respective panels.
+-- are owned by their respective panels. Each: Thor, Warcraft, Celestial.
 local chrome={
-    backdrop={{.035,.04,.05},{.075,.055,.04}},
-    panel={{.07,.1,.125},{.135,.098,.065}},
-    row={{.08,.11,.14},{.17,.12,.075}},
-    rowSelected={{.12,.21,.27},{.35,.235,.105}},
-    button={{.105,.13,.16},{.21,.145,.09}},
-    hover={{.19,.28,.34},{.34,.235,.12}},
-    active={{.13,.27,.35},{.39,.245,.09}},
-    craft={{.16,.36,.2},{.16,.36,.2}},
-    bevel={{0,0,0,0},{.57,.41,.23,1}},
-    shadow={{0,0,0,0},{.055,.035,.022,1}},
-    titleBar={{0,0,0,0},{.22,.13,.073,1}},
-    titleInset={{0,0,0,0},{.155,.085,.045,1}},
-    well={{0,0,0,0},{.093,.065,.044,1}},
-    stud={{0,0,0,0},{.77,.57,.32,1}},
-    tabRail={{0,0,0,0},{.30,.19,.09,1}},
+    backdrop={{.035,.04,.05},{.075,.055,.04},{.04,.052,.1}},
+    panel={{.07,.1,.125},{.135,.098,.065},{.067,.085,.155}},
+    row={{.08,.11,.14},{.17,.12,.075},{.075,.095,.175}},
+    rowSelected={{.12,.21,.27},{.35,.235,.105},{.2,.175,.135}},
+    button={{.105,.13,.16},{.21,.145,.09},{.085,.108,.2}},
+    hover={{.19,.28,.34},{.34,.235,.12},{.13,.155,.26}},
+    active={{.13,.27,.35},{.39,.245,.09},{.2,.175,.135}},
+    craft={{.16,.36,.2},{.16,.36,.2},{.27,.215,.11}},
+    press={{.27,.44,.54},{.5,.34,.15},{.36,.3,.18}},
+    danger={{.27,.1,.1},{.36,.1,.07},{.26,.08,.1}}, -- what can't be undone
+    tabOn={{.1,.2,.265},{.39,.245,.09},{.2,.175,.135}},
+    choice={{.105,.13,.16},{.21,.145,.09},{.085,.108,.2}},
+    key={{.105,.13,.16},{.21,.145,.09},{.085,.108,.2}}, -- the touch keyboard's
+    accent={{.49,.84,.96},{1,.82,.46},{.92,.75,.4}},
+    bevel={{0,0,0,0},{.57,.41,.23,1},{.5,.41,.23,1}},
+    shadow={{0,0,0,0},{.055,.035,.022,1},{.32,.27,.17,1}},
+    titleBar={{0,0,0,0},{.22,.13,.073,1},{.055,.072,.14,1}},
+    titleInset={{0,0,0,0},{.155,.085,.045,1},{.06,.08,.16,1}},
+    well={{0,0,0,0},{.093,.065,.044,1},{.04,.052,.1,1}},
+    stud={{0,0,0,0},{.77,.57,.32,1},{.92,.75,.4,1}},
+    sill={{0,0,0,0},{.055,.035,.022,1},{.16,.145,.125,1}}, -- above the tabs
+    rail={{0,0,0,0},{.30,.19,.09,1},{.055,.072,.14,1}}, -- behind them
+    thumb={{.45,.62,.72},{.62,.46,.26},{.62,.52,.32}}, -- scroll markers
+    tabRail={{0,0,0,0},{.30,.19,.09,1},{.32,.27,.17,1}},
 }
 local surfaces=setmetatable({},{__mode="k"})
 local function themeIndex()
-    return db and db.theme=="warm" and 2 or 1
+    return db and (db.theme=="warm" and 2 or db.theme=="night" and 3) or 1
+end
+-- The Warcraft theme's buttons wear the game's own art, taken from its
+-- atlases by name: the red button for what does something, the dark one
+-- for tabs, choices, menus and keys (gold-edged when chosen). Each is drawn
+-- as two ends and a middle, scaled by the button's height. Pages go on
+-- setting plain colours; here a colour is read for what it means.
+-- box: the art's visible part (left, top, right, bottom) in its own size;
+-- keep: how much of the shadow around it is drawn; cap: an end's width.
+local ART={
+    red={w=292,h=128,box={10,10,282,118},keep=4,cap=36,
+        left={w=114,"128-redbutton-left"},mid={w=292,"128-redbutton-right"},right={w=292,"128-redbutton-right"},
+        looks={normal="",press="-pressed",off="-disabled"}},
+    dark={w=78,h=78,box={14,15,64,63},keep=5,cap=15,
+        left={w=78,"common-dropdown-c-button"},mid={w=78,"common-dropdown-c-button"},right={w=78,"common-dropdown-c-button"},
+        looks={normal="",hover="-hover-2",press="-pressed-2",on="-hover-1",off="-disabled"}},
+}
+local atlasSeen={}
+local function atlasInfo(name)
+    if atlasSeen[name]==nil then
+        local get=C_Texture and C_Texture.GetAtlasInfo
+        local found=false
+        for _,n in ipairs({name.."-c60",name}) do -- (c60: this client's own version)
+            local ok,info
+            if get then ok,info=pcall(get,n) end
+            if ok and info and info.leftTexCoord and (info.file or info.filename) then found=info; break end
+        end
+        atlasSeen[name]=found
+    end
+    return atlasSeen[name]
+end
+local skins=setmetatable({},{__mode="k"})
+local ROLE_LOOK={button="base",choice="dark",key="dark",row="dark",hover="hover",press="press",active="on",
+    rowSelected="on",tabOn="on",craft="go",danger="go"}
+local function near(a,b) return math.abs(a-b)<.006 end
+local function colourLook(r,g,b)
+    if near(r,.19) and near(g,.28) or near(r,.17) and near(g,.38) then return "hover" end
+    if g>r and g>b or r>g*1.6 then return "go" end
+    if r>b or b>=.25 then return "on" end
+    return "dark"
+end
+local function skinPlace(s)
+    local art,parts=ART[s.shown],s.parts
+    local w,h=C.number(s.frame:GetWidth()) or 0,C.number(s.frame:GetHeight()) or 0
+    if not art or not parts or w<=0 or h<=0 then return end
+    local box=art.box
+    local k=h/(box[4]-box[2])
+    local out=art.keep*k
+    local cap=math.min(art.cap*k,w/2)
+    parts.left:ClearAllPoints(); parts.mid:ClearAllPoints(); parts.right:ClearAllPoints()
+    parts.left:SetPoint("TOPLEFT",s.frame,"TOPLEFT",-out,out)
+    parts.left:SetPoint("BOTTOMRIGHT",s.frame,"BOTTOMLEFT",cap,-out)
+    parts.right:SetPoint("TOPRIGHT",s.frame,"TOPRIGHT",out,out)
+    parts.right:SetPoint("BOTTOMLEFT",s.frame,"BOTTOMRIGHT",-cap,-out)
+    parts.mid:SetPoint("TOPLEFT",parts.left,"TOPRIGHT")
+    parts.mid:SetPoint("BOTTOMRIGHT",parts.right,"BOTTOMLEFT")
+end
+local function skinPart(t,piece,look,art,x1,x2)
+    local info=atlasInfo(piece[1]..look)
+    if not info then return false end
+    local l,r,top,bottom=info.leftTexCoord,info.rightTexCoord,info.topTexCoord,info.bottomTexCoord
+    t:SetTexture(info.file or info.filename)
+    t:SetTexCoord(l+(r-l)*x1/piece.w,l+(r-l)*x2/piece.w,
+        top+(bottom-top)*(art.box[2]-art.keep)/art.h,top+(bottom-top)*(art.box[4]+art.keep)/art.h)
+    return true
+end
+-- the text: gold on red, and on what's chosen; the page's own colour is
+-- kept for the other theme, and where it means something (dimmed text)
+local function skinText(s,set,look)
+    local l=s.label
+    if not l then return end
+    local c=s.ink
+    local night=themeIndex()==3
+    if set and c then
+        local dim=c[1]<.65 and c[2]<.7 and c[3]<.78
+        local plain=math.min(c[1],c[2],c[3])>.8 and math.max(c[1],c[2],c[3])-math.min(c[1],c[2],c[3])<.12
+            or near(c[1],.49) and near(c[2],.84) -- (the other theme's lit text)
+        if look=="off" then c={.5,.5,.5}
+        elseif night then
+            if set=="gold" and not dim or look=="on" and plain then c={1,.85,.52}
+            elseif plain then c={.86,.89,.96} end
+        elseif set=="red" and not dim then c={1,.82,0}
+        elseif plain then c=look=="on" and {1,.82,0} or {.93,.88,.78} end
+    end
+    if c then s.rawInk(l,c[1],c[2],c[3],c[4] or 1) end
+end
+local function skinPaint(s,look)
+    local warm=themeIndex()==2
+    local set,state
+    if warm then
+        if look=="press" or look=="hover" then
+            set=s.set or s.kind; state=look
+            if look=="hover" and s.state=="on" then state="on" end
+        elseif look=="base" then set,state=s.kind,"normal"
+        elseif look=="go" then set,state="red","normal"
+        elseif look=="on" then set,state="dark","on"
+        else set,state="dark","normal" end
+        if s.frame.IsEnabled and not s.frame:IsEnabled() then state="off" end
+        local art=ART[set]
+        if not art.looks[state] then state="normal" end
+        if not s.parts then
+            s.parts={}
+            for _,k in ipairs({"left","mid","right"}) do
+                s.parts[k]=s.frame:CreateTexture(nil,"BACKGROUND",nil,1)
+            end
+        end
+        local suffix,box=art.looks[state],art.box
+        local ok=skinPart(s.parts.left,art.left,suffix,art,box[1]-art.keep,box[1]+art.cap)
+            and skinPart(s.parts.mid,art.mid,suffix,art,set=="red" and 0 or box[1]+art.cap,box[3]-art.cap)
+            and skinPart(s.parts.right,art.right,suffix,art,box[3]-art.cap,box[3]+art.keep)
+        if ok then
+            if look~="press" and look~="hover" then s.set,s.state=set,state end
+            s.shown=set
+            skinPlace(s)
+        else set=nil end
+    end
+    s.dressed=set
+    s.look=state
+    if s.parts then for _,t in pairs(s.parts) do t:SetShown(set~=nil) end end
+    skinText(s,set,state)
+    return set~=nil
+end
+-- The Celestial theme's buttons: flat navy inside a thin line, dim gold at
+-- rest and bright where something is chosen or is the thing to press. Our
+-- own drawing of the look of Polestar's theme of that name.
+local LINE={rest={.33,.3,.25},on={.92,.75,.4},danger={.75,.28,.28},off={.17,.18,.23}}
+local function nightEdges(s,kind)
+    if not kind then
+        if s.edges then for _,t in ipairs(s.edges) do t:Hide() end end
+        return
+    end
+    if not s.edges then
+        s.edges={}
+        for i,p in ipairs({{"TOPLEFT","TOPRIGHT"},{"BOTTOMLEFT","BOTTOMRIGHT"},{"TOPLEFT","BOTTOMLEFT"},{"TOPRIGHT","BOTTOMRIGHT"}}) do
+            local t=s.frame:CreateTexture(nil,"BACKGROUND",nil,2)
+            t:SetPoint(p[1],s.frame,p[1]); t:SetPoint(p[2],s.frame,p[2])
+            if i<3 then t:SetHeight(1) else t:SetWidth(1) end
+            s.edges[i]=t
+        end
+    end
+    local c=LINE[kind]
+    for _,t in ipairs(s.edges) do t:SetColorTexture(c[1],c[2],c[3],1); t:Show() end
+end
+-- role: what to paint; colours: a page's own, when it gave one
+local function nightPaint(texture,s,role)
+    local off=s.frame.IsEnabled and not s.frame:IsEnabled()
+    local on=role=="active" or role=="tabOn" or role=="rowSelected"
+    if role~="press" and role~="hover" then s.nightOn=on; s.nightRole=role end
+    local c=chrome[off and "choice" or role][3]
+    s.raw(texture,c[1],c[2],c[3],1)
+    local kept=s.nightRole
+    nightEdges(s,off and "off" or kept=="danger" and "danger" or (s.nightOn or kept=="craft") and "on" or "rest")
+    s.dressed=kept=="craft" and "gold" or "night"
+    s.look=off and "off" or s.nightOn and "on" or "normal"
+    skinText(s,s.dressed,s.look)
+end
+local function flatRole(r,g,b)
+    local look=colourLook(r,g,b)
+    if look=="go" then return r>g and "danger" or "craft" end
+    return look=="on" and "active" or look=="hover" and "hover" or "choice"
 end
 local function paintChrome(texture,role)
-    local color=chrome[role][themeIndex()]
+    local color,s=chrome[role][themeIndex()],skins[texture]
+    if s then
+        local art=skinPaint(s,ROLE_LOOK[role] or "base")
+        if themeIndex()==3 then return nightPaint(texture,s,role) end
+        nightEdges(s)
+        if art then s.raw(texture,0,0,0,0)
+        else s.raw(texture,color[1],color[2],color[3],color[4] or 1) end
+        return
+    end
     texture:SetColorTexture(color[1],color[2],color[3],color[4] or 1)
 end
 function C.chrome(texture,role)
     surfaces[texture]=role
+    if skins[texture] then skins[texture].flat=nil end
     paintChrome(texture,role)
+end
+-- a page's own colour on a dressed button
+local function paintFlat(texture,r,g,b,a)
+    local s=skins[texture]
+    local art=skinPaint(s,colourLook(r,g,b))
+    if themeIndex()==3 then return nightPaint(texture,s,flatRole(r,g,b)) end
+    nightEdges(s)
+    if art then s.raw(texture,0,0,0,0) else s.raw(texture,r,g,b,a or 1) end
+end
+-- back to how the page last left it
+local function paintRest(texture)
+    local s=skins[texture]
+    if s and s.flat then paintFlat(texture,unpack(s.flat)) else paintChrome(texture,surfaces[texture] or "button") end
+end
+-- Lets a button's background (our own texture) wear the art. kind: "red"
+-- or "dark", what it is while its page says nothing else.
+function C.dress(texture,kind,label)
+    local frame=texture:GetParent()
+    local s={kind=kind,frame=frame,label=label,raw=texture.SetColorTexture}
+    skins[texture]=s
+    texture.SetColorTexture=function(t,r,g,b,a)
+        if colourLook(r,g,b)~="hover" then s.flat={r,g,b,a} end
+        paintFlat(t,r,g,b,a)
+    end
+    if label then
+        s.rawInk=label.SetTextColor
+        s.ink={label:GetTextColor()}
+        label.SetTextColor=function(_,r,g,b,a)
+            s.ink={r,g,b,a}
+            skinText(s,s.dressed,s.look)
+        end
+    end
+    frame:HookScript("OnSizeChanged",function() if s.parts and s.dressed then skinPlace(s) end end)
+    if frame.IsEnabled then
+        frame:HookScript("OnEnable",function() paintRest(texture) end)
+        frame:HookScript("OnDisable",function() paintRest(texture) end)
+        frame:HookScript("OnMouseDown",function() if frame:IsEnabled() then paintChrome(texture,"press") end end)
+        frame:HookScript("OnMouseUp",function() paintRest(texture) end)
+    end
 end
 function C.chromeFill(parent,role)
     local texture=parent:CreateTexture(nil,"BACKGROUND")
@@ -108,6 +367,15 @@ local function band(parent,role,left,top,right,bottom)
     texture:SetPoint("TOPLEFT",parent,"TOPLEFT",left,top)
     texture:SetPoint("BOTTOMRIGHT",parent,"TOPRIGHT",right,bottom)
     C.chrome(texture,role)
+    return texture
+end
+-- the window's title bar and edges: not on Home, which fills the screen
+local trim={}
+local stars
+local function showTrim()
+    local shown=page~="home"
+    for _,t in ipairs(trim) do t:SetShown(shown) end
+    if stars then stars:SetShown(shown and themeIndex()==3) end
 end
 
 -- Original raised frame built from light and shadow edges; all pieces
@@ -139,37 +407,51 @@ end
 
 local function styleTab(name,tab)
     local active=name==page
+    if tab.line then tab.line:SetShown(active and themeIndex()~=2) end
+    C.chrome(tab[2],active and "tabOn" or "choice")
     if themeIndex()==2 then
-        C.chrome(tab[2],active and "active" or "button")
         if active then tab[3]:SetTextColor(1,.82,.46)
         else tab[3]:SetTextColor(.95,.88,.76) end
+    elseif themeIndex()==3 then
+        if active then tab[3]:SetTextColor(1,.85,.52)
+        else tab[3]:SetTextColor(.86,.89,.96) end
     else
-        C.chrome(tab[2],"button")
         tab[3]:SetTextColor(active and .49 or .89,active and .84 or .93,.96)
     end
 end
 local function applyTheme()
-    for texture,role in pairs(surfaces) do paintChrome(texture,role) end
+    for texture in pairs(tones) do paintTone(texture) end
+    for texture,role in pairs(surfaces) do
+        if not skins[texture] then paintChrome(texture,role) end
+    end
+    for texture in pairs(skins) do paintRest(texture) end
     for name,tab in pairs(buttons or {}) do styleTab(name,tab) end
     if heading then
         if themeIndex()==2 then heading:SetTextColor(1,.82,.46)
+        elseif themeIndex()==3 then heading:SetTextColor(1,.85,.52)
         else heading:SetTextColor(.49,.84,.96) end
     end
 end
 function C.setTheme(theme)
-    db.theme=theme=="warm" and "warm" or nil
+    db.theme=(theme=="warm" or theme=="night") and theme or nil
     applyTheme()
+    showTrim()
 end
 local function button(parent,title,w,h,callback)
     local b=CreateFrame("Button",nil,parent)
     b:SetSize(w,h)
     local bg=C.chromeFill(b,"button")
-    local label=C.label(b,18)
+    b.face=bg
+    -- the text follows the button's height; a lone + - < > stays large
+    local size=(h>=40 or #tostring(title)==1) and 18 or h>=34 and 16 or 14
+    local label=C.label(b,size)
     label:SetPoint("CENTER")
     label:SetText(title)
     b:SetScript("OnClick",callback)
+    C.dress(bg,title=="" and "dark" or "red",label)
+    paintRest(bg)
     b:SetScript("OnEnter",function() paintChrome(bg,"hover") end)
-    b:SetScript("OnLeave",function() paintChrome(bg,surfaces[bg]) end)
+    b:SetScript("OnLeave",function() paintRest(bg) end)
     return b,bg,label
 end
 C.button=button
@@ -177,8 +459,8 @@ function C.overlayButton(parent,title,w,h,level,size,callback,alpha,bgAlpha)
     local b,bg,l=button(parent,title,w,h,callback)
     b:SetFrameStrata("HIGH")
     b:SetFrameLevel(level)
-    b:SetAlpha(alpha or .78)
-    bg:SetAlpha(bgAlpha or .58)
+    b:SetAlpha(alpha or .94)
+    bg:SetAlpha(bgAlpha or .8)
     l:SetFont(STANDARD_TEXT_FONT,size or 13,"OUTLINE")
     return b,bg,l
 end
@@ -271,8 +553,9 @@ local function selectPage(id,automatic)
     -- Both bodies have fixed geometry; combat only switches ordinary panels.
     local isHome=id=="home"
     heading:SetShown(not isHome)
+    showTrim()
     close:Hide()
-    nativeButton:SetShown(not isHome and nativeFrame~=nil)
+    nativeButton:SetShown(id=="guide" and nativeFrame~=nil)
     for name,p in pairs(modules) do
         setShown(p.frame,name==page)
         if buttons[name] then styleTab(name,buttons[name]) end
@@ -353,7 +636,7 @@ local function updateNative()
         if nativeButton then nativeButton:Hide() end
         return
     end
-    nativeButton:SetShown(page~="home")
+    nativeButton:SetShown(page=="guide")
     if nativeFrame~=f and canChange(f) then
         nativeFrame,nativeWasShown,nativeWanted=f,f:IsShown(),false
     end
@@ -376,13 +659,29 @@ local function updateNative()
     if nativeFrame==f and canChange(f) and not nativeWanted and f:IsShown() then f:Hide() end
     nativeLabel(nativeWanted)
 end
--- Map pages put their buttons in the title row: left of "Show PS" when
--- it shows, else left of "Hide". Pages may also use the space down to
--- C.PAGE_H (eight units above the tabs), past the body's own 360.
+-- Pages may use the space down to C.PAGE_H (eight units above the tabs),
+-- past the body's own 360.
 C.PAGE_H=396
-function C.headerAnchor()
-    if nativeButton and nativeButton:IsShown() then return nativeButton end
-    return close
+-- The tabs share the row by the length of their names, so the long ones
+-- fit; equal widths while the names can't be measured.
+local TAB_GAP=6
+local function layoutTabs()
+    local room,sum=W-(#order-1)*TAB_GAP,0
+    local names={}
+    for i,id in ipairs(order) do
+        names[i]=C.number(buttons[id][3]:GetStringWidth()) or 0
+        if names[i]<=0 then sum=nil break end
+        sum=sum+names[i]
+    end
+    local pad=sum and (room-sum)/#order
+    local x=0
+    for i,id in ipairs(order) do
+        local w=pad and pad>=4 and names[i]+pad or room/#order
+        local b=buttons[id][1]
+        b:SetWidth(w)
+        b:ClearAllPoints(); b:SetPoint("BOTTOMLEFT",x,0)
+        x=x+w+TAB_GAP
+    end
 end
 local function build()
     root=CreateFrame("Frame","ThorCompanionDashboard",host)
@@ -392,20 +691,30 @@ local function build()
     root:EnableMouse(true)
     root:Hide()
     C.chromeFill(root,"backdrop")
-    band(root,"titleBar",2,-2,-2,-49)
-    band(root,"titleInset",7,-7,-7,-44)
-    band(root,"bevel",2,-49,-2,-51)
-    band(root,"well",2,-51,-2,-447)
-    band(root,"shadow",2,-447,-2,-451)
-    band(root,"tabRail",2,-451,-2,-462)
-    C.windowFrame(root,1,2)
+    trim[#trim+1]=band(root,"titleBar",2,-2,-2,-49)
+    trim[#trim+1]=band(root,"titleInset",7,-7,-7,-44)
+    trim[#trim+1]=band(root,"bevel",2,-49,-2,-51)
+    trim[#trim+1]=band(root,"well",2,-51,-2,-447)
+    trim[#trim+1]=band(root,"sill",2,-447,-2,-451)
+    trim[#trim+1]=band(root,"rail",2,-451,-2,-462)
+    -- (a line along the top only: the pages reach the screen's sides)
+    trim[#trim+1]=band(root,"bevel",1,-1,-1,-3)
     for _,corner in ipairs({"TOPLEFT","TOPRIGHT"}) do
         local stud=root:CreateTexture(nil,"ARTWORK")
         stud:SetSize(5,5)
         stud:SetPoint(corner,root,corner,corner=="TOPLEFT" and 5 or -5,-5)
         stud:SetRotation(math.pi/4)
         C.chrome(stud,"stud")
+        trim[#trim+1]=stud
     end
+    -- Celestial: the installed Polestar's own stars behind the title, by path
+    -- (without Polestar there are none)
+    stars=root:CreateTexture(nil,"BACKGROUND",nil,3)
+    stars:SetPoint("TOPLEFT",root,"TOPLEFT",2,-3)
+    stars:SetPoint("BOTTOMRIGHT",root,"TOPRIGHT",-2,-49)
+    stars:SetTexture("Interface\\AddOns\\Polestar\\Media\\UI\\band-stars")
+    stars:SetTexCoord(0,1,0,.66)
+    stars:Hide()
     heading=C.label(root,26,{.49,.84,.96})
     applyTheme()
     heading:SetPoint("TOPLEFT",16,-10)
@@ -416,7 +725,7 @@ local function build()
     close=button(root,"Hide",80,36,function() db.enabled=false; root:Hide(); releaseNative() end)
     close:SetPoint("TOPRIGHT",-12,-9)
     close:Hide()
-    -- Polestar's own window: its logo in the top-right corner, a tap shows
+    -- Polestar's own window: its logo in Guide's top-right corner, a tap shows
     -- or hides it (the logo is the installed Polestar's own texture)
     nativeButton=CreateFrame("Button",nil,root)
     nativeButton:SetSize(40,40)
@@ -452,12 +761,14 @@ local function build()
         p.frame:SetAllPoints(container)
         p:build(p.frame)
         p.frame:Hide()
-        local w=(W-(#order-1)*6)/#order
-        local b,bg,l=button(root,p.tabTitle,w,48,function() selectPage(id) end)
-        b:SetPoint("BOTTOMLEFT",(i-1)*(w+6),0)
+        local b,bg,l=button(root,p.tabTitle,60,48,function() selectPage(id) end)
+        l:SetFont(STANDARD_TEXT_FONT,16,"")
         b:SetFrameLevel(root:GetFrameLevel()+80) -- (over Home's minimap marks)
-        C.windowFrame(b,1,2)
-        buttons[id]={b,bg,l}
+        -- the open page: a bright line along the tab's top
+        local line=b:CreateTexture(nil,"OVERLAY")
+        line:SetPoint("TOPLEFT"); line:SetPoint("TOPRIGHT"); line:SetHeight(3)
+        C.chrome(line,"accent"); line:Hide()
+        buttons[id]={b,bg,l,line=line}
         if id=="bags" and p.capacity then
             local capacity=C.label(b,12,{.71,.78,.85})
             capacity:SetPoint("TOP",l,"BOTTOM",0,-1)
@@ -465,6 +776,7 @@ local function build()
             updateBagTab()
         end
     end
+    layoutTabs()
     for _,id in ipairs(extra) do
         local p=modules[id]
         p.frame=CreateFrame("Frame",nil,body)
@@ -631,7 +943,10 @@ function C.toast(msg,icon,r,g,b,opts)
         toastDriver:Hide()
     end
     while #toastRows<MAX_TOASTS do toastRows[#toastRows+1]=makeToastRow() end
-    table.insert(toastFeed,1,{msg=msg,icon=icon,r=r or .49,g=g or .84,b=b or .96,quest=type(opts)=="table" and opts.quest==true or false,untilAt=GetTime()+4})
+    -- (opts.key: a newer one replaces the last with the same key)
+    local key=type(opts)=="table" and opts.key or nil
+    if key then for i=#toastFeed,1,-1 do if toastFeed[i].key==key then table.remove(toastFeed,i) end end end
+    table.insert(toastFeed,1,{key=key,msg=msg,icon=icon,r=r or .49,g=g or .84,b=b or .96,quest=type(opts)=="table" and opts.quest==true or false,untilAt=GetTime()+4})
     while #toastFeed>MAX_TOASTS do table.remove(toastFeed) end
     toastDriver:Show()
     layoutToasts()
@@ -983,6 +1298,8 @@ SlashCmdList.THORCOMPANION=function(arg)
         C.hotsLog()
     elseif cmd=="open" and C.autoOpenCommand then
         C.autoOpenCommand((arg or ""):lower():match("^%s*%S+%s+(%S+)"))
+    elseif cmd=="indoor" and C.indoorLog then
+        C.indoorLog()
     elseif cmd=="smart" and C.smartLog then
         C.smartLog()
     elseif cmd=="bagcheck" and C.bagCheck then

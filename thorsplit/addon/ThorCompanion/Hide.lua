@@ -410,6 +410,14 @@ local function syncMinimap()
         pcall(m.Show,m); hidMap=false
     end
 end
+-- Shown for a moment so the game brings it up to date (the maps ask it
+-- whether you're indoors), then hidden again.
+function C.peekMinimap(read)
+    local m=_G.Minimap
+    if not (hidMap and m and C_Timer) or (InCombatLockdown and InCombatLockdown()) then return end
+    if not pcall(m.Show,m) then return end
+    C_Timer.After(.1,function() read(); syncMinimap() end)
+end
 function C.minimapRelease()
     local m=_G.Minimap
     if hidMap and m and not (InCombatLockdown and InCombatLockdown()) then pcall(m.Show,m); hidMap=false end

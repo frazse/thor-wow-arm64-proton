@@ -415,6 +415,90 @@ local function matchIndoor(self,px,py)
     end
     return best
 end
+-- Does the game's minimap draw an indoor map now? It keeps one zoom for
+-- indoors and one for outdoors, so whichever its zoom follows is where it
+-- thinks you are. IsIndoors alone misses tunnels you can ride through.
+local mapInside
+local function cvarNumber(name)
+    local get=C_CVar and C_CVar.GetCVar or GetCVar
+    local ok,v=pcall(get,name)
+    return ok and tonumber(C.text(v)) or nil
+end
+local function readInside()
+    local m=_G.Minimap
+    if not (m and m.GetZoom and m.SetZoom) then return end
+    local ok,zoom=pcall(m.GetZoom,m)
+    zoom=ok and C.number(zoom)
+    local out,inn=cvarNumber("minimapZoom"),cvarNumber("minimapInsideZoom")
+    if not (zoom and out and inn) then return end
+    if out~=inn then
+        mapInside=zoom==inn
+        return
+    end
+    -- both alike: move the zoom one step, see which one follows, put it back
+    local step=zoom>0 and zoom-1 or zoom+1
+    if not pcall(m.SetZoom,m,step) then return end
+    local inn2,out2=cvarNumber("minimapInsideZoom"),cvarNumber("minimapZoom")
+    pcall(m.SetZoom,m,zoom)
+    if inn2~=out2 then mapInside=inn2==step end
+end
+C.readMapInside=readInside
+do
+    local ev=CreateFrame("Frame")
+    for _,e in ipairs({"MINIMAP_UPDATE_ZOOM","ZONE_CHANGED","ZONE_CHANGED_INDOORS","PLAYER_ENTERING_WORLD"}) do pcall(ev.RegisterEvent,ev,e) end
+    ev:SetScript("OnEvent",function(_,event)
+        if event=="PLAYER_ENTERING_WORLD" then mapInside=nil end
+        readInside()
+    end)
+end
+-- Indoors for this map: the game says so, or you stand on a place we have
+-- a floor plan of and the minimap is drawing an indoor map.
+local PEEK=5
+function canvas:inside()
+    if IsIndoors and IsIndoors() then self.insideNow=true; return true end
+    if not (self.mini and C.db and C.db.detailMap~=false) then self.insideNow=false; return false end
+    local n=now()
+    if self.insideAt and n-self.insideAt<.3 and self.insideNow~=nil then return self.insideNow end
+    self.insideAt=n
+    local px,py=C.playerPosition(self.cid)
+    if not matchIndoor(self,px,py) then self.insideNow=false; return false end
+    -- the hidden minimap may not keep up: it's let out for a moment
+    local m=_G.Minimap
+    if m and m.IsVisible and m:IsVisible() then readInside()
+    elseif C.peekMinimap and n-(self.peekAt or -PEEK)>=PEEK then
+        self.peekAt=n; C.peekMinimap(readInside)
+    end
+    self.insideNow=mapInside==true
+    return self.insideNow
+end
+-- /thorcompanion indoor: what decides the indoor map here, to the log
+function C.indoorLog()
+    ThorCompanionAccountDB=ThorCompanionAccountDB or {}
+    local log={}; ThorCompanionAccountDB.log=log
+    local function say(t)
+        log[#log+1]=t
+        if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff7fd4f5ThorCompanion|r "..t) end
+    end
+    local function try(f) local ok,v=pcall(f); return ok and tostring(v) or "?" end
+    say("indoor "..date("%Y-%m-%d %H:%M:%S").." "..C.text(GetZoneText and GetZoneText()).." / "..C.text(GetSubZoneText and GetSubZoneText()))
+    readInside()
+    say("IsIndoors="..try(function() return IsIndoors() end).." IsOutdoors="..try(function() return IsOutdoors() end)
+        .." minimap="..tostring(mapInside).." visible="..try(function() return Minimap:IsVisible() end)
+        .." zoom="..try(function() return Minimap:GetZoom() end).." out="..tostring(cvarNumber("minimapZoom")).." in="..tostring(cvarNumber("minimapInsideZoom")))
+    if UnitPosition then
+        local ok,a,b,_,inst=pcall(UnitPosition,"player")
+        say("world="..(ok and C.number(a) and C.number(b) and ("%.0f, %.0f inst %s"):format(a,b,tostring(inst)) or "?"))
+    end
+    for i,w in ipairs(all) do
+        if w.cid and w.mini then
+            local px,py=C.playerPosition(w.cid)
+            local hit=matchIndoor(w,px,py)
+            local sx,sy=w:spans()
+            say(("map %d: cid=%s plan=%s far=%s drawn=%s"):format(i,tostring(w.cid),hit and #hit.pics or "none",
+                hit and ("%.1f"):format(math.min(sx/(hit.x1-hit.x0),sy/(hit.y1-hit.y0))) or "-",tostring(w.activeIndoor~=nil)))
+        end
+    end
+end
 function canvas:setMap(cid)
     if cid==self.cid and self.explorationRevision==C.explorationRevision then return end
     if cid~=self.cid then
@@ -779,7 +863,7 @@ function canvas:draw()
             if placeIndoor(self,tex,p,l,t,sx,sy,alpha,sub,MINI_TINT) then ik=ik+1 end
         end
     end
-    local indoors=IsIndoors and IsIndoors() and true or false
+    local indoors=self:inside()
     self.lastIndoors=indoors
     if detailOn and mg then
         local cityID=(named and UNDERGROUND[named.id] and named.id)
@@ -794,9 +878,10 @@ function canvas:draw()
         self.activeIndoor=active
         if active and active.x1>l and active.x0<l+sx and active.y1>t and active.y0<t+sy then
             local fill=math.min(sx/(active.x1-active.x0),sy/(active.y1-active.y0))
-            if fill<=14 then
+            -- (seen from far off it's drawn small, without darkening the rest)
+            if fill<=40 then
                 local tz=clamp((15-fill)/3,.82,1)
-                focus=math.max(focus,tz)
+                if fill<=14 then focus=math.max(focus,tz) end
                 drawIndoorPics(active.pics,tz*.96)
             end
         end
@@ -817,7 +902,7 @@ function canvas:draw()
 end
 function canvas:player()
     local px,py=C.playerPosition(self.cid)
-    local indoors=IsIndoors and IsIndoors() and true or false
+    local indoors=self:inside()
     if self.drawn and self.mini then
         if indoors~=self.lastIndoors or (indoors and matchIndoor(self,px,py)~=self.activeIndoor) then
             self.dirty=true
@@ -827,14 +912,14 @@ function canvas:player()
 end
 -- Redraw the art and the Guide's overlays (cached, viewport only).
 function canvas:paint()
-    local indoors=IsIndoors and IsIndoors() and true or false
+    local indoors=self:inside()
     if self.dirty or self.drawnZone~=self.playerZone or indoors~=self.lastIndoors then self:draw() end
     if C.renderMapOverlays then C.renderMapOverlays(self,self.cid,true) end
     self.markerState=nil
     self:player()
 end
 function canvas:update()
-    local indoors=IsIndoors and IsIndoors() and true or false
+    local indoors=self:inside()
     if self.dirty or self.drawnZone~=self.playerZone or indoors~=self.lastIndoors then self:draw() end
     self:player()
 end

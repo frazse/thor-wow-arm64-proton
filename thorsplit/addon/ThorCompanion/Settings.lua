@@ -53,7 +53,7 @@ local function cardSelected(cur,key)
 end
 -- each row: a label and its pills; get() the value, set(v) to change it
 local ROWS={
-    {label="Theme",choices={{"cool","Thor"},{"warm","Warcraft"}},
+    {label="Theme",choices={{"cool","Thor"},{"warm","Warcraft"},{"night","Celestial"}},
         get=function() return C.db.theme or "cool" end,set=C.setTheme},
     {label="Ranged on X",choices={{"auto","Auto"},{"manual","Manual"}},
         get=function() return C.pad.smartRangedEnabled() and "auto" or "manual" end,
@@ -162,7 +162,7 @@ function settings:openDropdown(row,anchor,anchorX,anchorY)
         local cur=row.get()
         for i,c in ipairs(items) do
             local it=menu.items[i]
-            if it then C.chrome(it.bg,cardSelected(cur,c[1]) and "active" or "button") end
+            if it then C.chrome(it.bg,cardSelected(cur,c[1]) and "active" or "choice") end
         end
     end
     for i,c in ipairs(items) do
@@ -220,9 +220,8 @@ function settings:build(frame)
     self.tabs={}
     for i,v in ipairs({{"general","General"},{"screen","Main screen"},{"binds","Binds"}}) do
         local b,bg,lab=C.button(frame,v[2],100,26,function() self:closeDropdown(); self.view=v[1]; C.refresh() end)
-        -- (up in the page's header, left of Hide)
-        -- (left of Polestar's logo in the corner)
-        b:SetPoint("BOTTOMRIGHT",frame,"TOPRIGHT",-(3-i)*104-50,14)
+        -- (up in the page's header)
+        b:SetPoint("BOTTOMRIGHT",frame,"TOPRIGHT",-(3-i)*104-10,14)
         lab:SetFont(STANDARD_TEXT_FONT,13,"")
         self.tabs[v[1]]=bg
     end
@@ -261,7 +260,10 @@ function settings:rowsIn(frame,list,useDrops)
             b:SetPoint("TOPLEFT",x+LABELW,-y-2)
             lab:ClearAllPoints(); lab:SetPoint("LEFT",8,0); lab:SetPoint("RIGHT",-18,0); lab:SetJustifyH("LEFT")
             lab:SetFont(STANDARD_TEXT_FONT,12,"")
-            local arrow=C.label(b,11,{.72,.80,.88}); arrow:SetPoint("RIGHT",-6,0); arrow:SetText("v")
+            local arrow=b:CreateTexture(nil,"OVERLAY")
+            arrow:SetSize(13,13); arrow:SetPoint("RIGHT",-5,0)
+            arrow:SetTexture("Interface/ChatFrame/ChatFrameExpandArrow")
+            arrow:SetRotation(-math.pi/2); arrow:SetVertexColor(.72,.8,.88)
             local rowY=y
             b:SetScript("OnClick",function() self:openDropdown(r,b,x+LABELW,rowY+ROWH) end)
             r.drop={b=b,bg=bg,lab=lab}
@@ -294,7 +296,7 @@ function settings:rowsIn(frame,list,useDrops)
 end
 function settings:refresh()
     for k,bg in pairs(self.tabs) do
-        if k==self.view then C.chrome(bg,"active") else C.chrome(bg,"button") end
+        if k==self.view then C.chrome(bg,"active") else C.chrome(bg,"choice") end
     end
     local binds=self.view=="binds"
     self.general:SetShown(self.view=="general"); self.screen:SetShown(self.view=="screen"); self.bindsFrame:SetShown(binds)
@@ -318,12 +320,12 @@ function settings:refresh()
                 label=nameOf(cur)
             end
             r.drop.lab:SetText(label)
-            C.chrome(r.drop.bg,self.openRow==r and "active" or "button")
+            C.chrome(r.drop.bg,self.openRow==r and "active" or "choice")
         else
             for _,p in ipairs(r.pills) do
                 local on
                 if r.toggles then on=r.get(p.key) else on=r.get()==p.key end
-                if on then C.chrome(p.bg,"active") else C.chrome(p.bg,"button") end
+                if on then C.chrome(p.bg,"active") else C.chrome(p.bg,"choice") end
             end
         end
     end

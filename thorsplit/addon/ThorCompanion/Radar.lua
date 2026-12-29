@@ -704,7 +704,7 @@ local function drawPicker()
     picker.prev:SetShown(picker.page>1)
     picker.next:SetShown(picker.page<last)
     picker.title:SetText(#questItems>0 and "Choose a quest item" or "No usable quest items")
-    C.chrome(picker.autoBg,selectedItem and "button" or "active")
+    C.chrome(picker.autoBg,selectedItem and "choice" or "active")
     for i,row in ipairs(picker.rows) do
         local item=questItems[(picker.page-1)*PAGE_SIZE+i]
         row.button:SetShown(item~=nil)
@@ -713,7 +713,7 @@ local function drawPicker()
             row.icon:SetTexture(item.icon or "Interface/Icons/INV_Misc_Bag_08")
             row.name:SetText(item.name)
             row.quest:SetText(item.quest or "")
-            C.chrome(row.bg,item.id==selectedItem and "active" or "button")
+            C.chrome(row.bg,item.id==selectedItem and "active" or "choice")
         end
     end
     picker:SetHeight(76+math.min(PAGE_SIZE,math.max(1,#questItems-(picker.page-1)*PAGE_SIZE))*38)

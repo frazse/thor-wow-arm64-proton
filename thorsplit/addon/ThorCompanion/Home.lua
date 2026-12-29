@@ -64,7 +64,11 @@ local function healthColor()
         local color=RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
         if not color and C_ClassColor then color=call(C_ClassColor.GetClassColor,class) end
         if color and C.number(color.r) and C.number(color.g) and C.number(color.b) then
-            return color.r,color.g,color.b
+            -- (toned down for the bright classes: white numbers on a
+            -- priest's white bar couldn't be read)
+            local light=.3*color.r+.59*color.g+.11*color.b
+            local k=light>.6 and .6/light or 1
+            return color.r*k,color.g*k,color.b*k
         end
     end
     return .19,.56,.33 -- fallback if class information is not ready
@@ -231,8 +235,7 @@ function home:build(frame)
     local cb=self.cast.f
     cb.icon=self.castIcon
     cb.fill=cb:GetStatusBarTexture()
-    cb.idle=C.label(cb,16)
-    cb.idle:SetFont(STANDARD_TEXT_FONT,16,"OUTLINE")
+    cb.idle=C.label(cb,14,{.42,.48,.54}) -- (quiet: nothing is happening)
     cb.idle:SetPoint("CENTER",cb,"LEFT",257,0)
     cb.idle:SetText("No cast")
     local top=CreateFrame("Frame",nil,cb); top:SetAllPoints(cb)

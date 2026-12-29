@@ -152,6 +152,35 @@ Forever Leveling BiS (FLB).
 
 ## Waiting for the user to test
 
+- alpha.370: map pins without a picture are round dots in their own colour (were
+  the minimap ping's art, a black square with four arrows).
+- alpha.369: money in the colours of its coins everywhere, one `C.money`
+  (Core.lua) for all pages.
+- alpha.368: Polestar's logo button on Guide only; the window's gold line along
+  the top only; scroll markers follow the theme.
+- alpha.367: a third theme, Celestial (`db.theme="night"`, `nightPaint`,
+  `nightTone`): our own drawing of the look of Polestar's theme; only its star
+  picture is used, by path from the installed Polestar.
+- alpha.366: the Warcraft theme's panels are brown on every page: `C.fill`
+  turns the dark blue greys into browns (`warmTone`), other colours stay. The
+  title bar and window edges are hidden on Home.
+- alpha.365: the Warcraft theme's buttons wear the game's own art (`C.dress`
+  in Core.lua, atlases by name: red for actions, dark for tabs, choices and
+  keys, gold-edged when chosen). A page's plain `SetColorTexture` on a dressed
+  background is read for its meaning; use role "choice" / "active" for toggles.
+  Without the atlases it falls back to the flat colours.
+- alpha.364: Create at the first tap. `OpenTradeSkill` and `CraftRecipe` seem
+  to work only inside a tap (from a timer or an event nothing happens), so the
+  Professions button opens the profession itself (`C.openProfession`).
+- alpha.363, styling: tabs sized by their names with a line on the open one,
+  button text by button height (`C.button`), a press colour, `danger` for
+  Destroy, clearer map buttons, quiet frames on plain items, bright class
+  colours toned down on the health bar.
+- alpha.362: the Guide's indoor map in tunnels you can ride through
+  (`canvas:inside`: the minimap's own indoor zoom, since `IsIndoors` is false
+  there; the hidden minimap is shown for a moment to read it, which is the
+  unproven part: `/thorcompanion indoor` logs what it sees); skill-ups in the
+  toasts. (Pads that look pressed and the Bag slots page: seen working.)
 - Smart attack on a warrior or rogue: ranged when out of melee range, with
   the icon and name switching to match.
 - The controller UI's swing circle gone from the main screen.
@@ -190,6 +219,6 @@ Forever Leveling BiS (FLB).
 ## Debug commands
 
 `/thorcompanion` followed by `window on|off|auto|reset`, `procs on|off`, `cooldowns on|off`, `tapcast on|off`, `smart`, `targetauras`, `frames <text>`,
-`pad windows`, `pad swim` (A's binding and jump state for 30 s), `bagcheck`, `hide <group> on|off`, `card <left|right|center>
+`pad windows`, `pad swim` (A's binding and jump state for 30 s), `bagcheck`, `indoor`, `hide <group> on|off`, `card <left|right|center>
 <id|none>`. Most write to the log in SavedVariables, so `/reload` before
 copying the file off the Thor.

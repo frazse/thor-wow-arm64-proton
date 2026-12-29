@@ -500,6 +500,7 @@ function prof:build(frame)
         b:SetSize(188,34); b:SetPoint("TOPLEFT",((i-1)%3)*194,-math.floor((i-1)/3)*36)
         b:RegisterForClicks("AnyUp","AnyDown")
         b.bg=C.chromeFill(b,"button")
+        C.dress(b.bg,"dark"); C.chrome(b.bg,"button")
         b.icon=b:CreateTexture(nil,"ARTWORK"); b.icon:SetSize(26,26); b.icon:SetPoint("LEFT",4,0)
         b.icon:SetTexCoord(.08,.92,.08,.92)
         b.name=C.label(b,12,{.92,.95,.98}); b.name:SetPoint("TOPLEFT",34,-4); b.name:SetWidth(149); b.name:SetJustifyH("LEFT")
@@ -552,6 +553,7 @@ function prof:build(frame)
         b:RegisterForClicks("AnyUp","AnyDown")
         b:SetAttribute("type","spell"); b:SetAttribute("spell",id)
         b.bg=C.chromeFill(b,"button")
+        C.dress(b.bg,"dark"); C.chrome(b.bg,"button")
         b.icon=b:CreateTexture(nil,"ARTWORK"); b.icon:SetSize(22,22); b.icon:SetPoint("CENTER")
         b.icon:SetTexCoord(.08,.92,.08,.92)
         b.icon:SetTexture((C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(id)) or "Interface/Icons/INV_Misc_QuestionMark")
@@ -573,7 +575,7 @@ function prof:build(frame)
         if r.name.SetWordWrap then r.name:SetWordWrap(false) end
         r.n=C.label(r,12,{.6,.87,.61}); r.n:SetPoint("RIGHT",-8,0); r.n:SetJustifyH("RIGHT")
         local index=i
-        r:SetScript("OnClick",function() local e=self.shown and self.shown[self.offset+index]; if e then self.sel=e.id; C.refresh() end end)
+        r:SetScript("OnClick",function() local e=self.shown and self.shown[self.offset+index]; if e then self.sel=e.id; self:openLive(); C.refresh() end end)
         self.rows[i]=r
     end
     local function step(delta)
@@ -702,6 +704,24 @@ local function tradeSkillLine(plist,name,recipes,recipeID)
         return num(parentLine) or num(recipeLine)
     end
 end
+-- Opens the shown profession in the game. Opening one is a cast, so it only
+-- works while a tap is being handled, never from a timer or an event. Not
+-- twice in a row: casting it again closes it.
+function prof:openLive()
+    local data=self.data
+    local name=data and data.name
+    if not name or GATHER[name] or combat() or not (T and T.OpenTradeSkill) then return false end
+    local live=(self.open or craftingWindow()) and readOpen() or nil
+    if live and live.name==name then return true end
+    local now=GetTime() or 0
+    if self.openedName==name and now-(self.openedAt or 0)<1.5 then return true end
+    local line=tradeSkillLine(professions(),name,data.recipes)
+    if not line then return false end
+    self.openedName,self.openedAt=name,now
+    self.keepSelection=name
+    call(T.OpenTradeSkill,line)
+    return true
+end
 function prof:runPendingCraft()
     local p=self.pendingCraft
     if not p then return false end
@@ -737,11 +757,10 @@ function prof:act(n,label)
     end
     if not available then
         local name=self.data and self.data.name
-        local line=tradeSkillLine(professions(),name,self.data and self.data.recipes,r.id)
-        if line and T and T.OpenTradeSkill and (not live or live.name~=name) then
+        if (not live or live.name~=name) and self:openLive() then
             self.pendingCraft={name=name,id=r.id,n=n,label=label,untilAt=(GetTime() or 0)+5}
-            self.keepSelection=name
-            call(T.OpenTradeSkill,line)
+            -- (still in the tap: crafts at once when the list is there already)
+            if self:runPendingCraft() then return end
             self.msg="Opening "..name.."..."
         else
             self.msg="Open "..(name or "the profession").." to craft."
@@ -773,7 +792,10 @@ function prof:act(n,label)
         return
     end
     C_Timer.After(2,function()
-        if self.batch==job and not job.guid and job.completed==0 then self:endCraft(job) end
+        if self.batch==job and not job.guid and job.completed==0 then
+            self.msg="The game didn't start it. Tap Create again."
+            self:endCraft(job)
+        end
     end)
     C.refresh()
 end
@@ -786,6 +808,16 @@ function C.refreshProfessionsAfterTrainer()
     end
 end
 
+-- The Professions button (Character tab): the page, and the profession
+-- itself opened in the same tap, so Create works at the first tap.
+function C.openProfession()
+    local plist=professions()
+    local name=prof.view or (plist[1] and plist[1].name)
+    -- (the refresh below needn't try from its timers)
+    if name then autoOpened[name]=true; trainerRefresh[name]=nil end
+    if C.selectPage("professions",true)==false then return end
+    prof:openLive()
+end
 function prof:refresh()
     if not C.db then return end
     if C.currentPage and C.currentPage()~="professions" then autoOpened={} end
@@ -864,7 +896,7 @@ function prof:refresh()
             b.skill:SetText((p.skill or "?").."/"..(p.max or "?")..(GATHER[p.name] and "  · gathering" or ""))
             b.bar:SetWidth(math.max(1,102*((p.skill or 0)/math.max(1,p.max or 1))))
             local on=data and data.name==p.name
-            C.chrome(b.bg,on and "active" or "button")
+            C.chrome(b.bg,on and "active" or "choice")
         end
     end
     local list=data and data.recipes or {}
@@ -881,7 +913,7 @@ function prof:refresh()
         end
     end
     self.list=list
-    C.chrome(self.guideBg,self.guide and "active" or "button")
+    C.chrome(self.guideBg,self.guide and "active" or "choice")
     local native=_G.ProfessionsFrame or _G.TradeSkillFrame
     self.nativeBtn:SetShown(native and native:IsShown() and true or false)
     self.nativeLabel:SetText(self.native and "Companion" or "Game window")
@@ -891,7 +923,7 @@ function prof:refresh()
     self.cats=cats
     if self.cat and not seen[self.cat] then self.cat=nil end
     self.catLabel:SetText(self.cat or "All categories")
-    C.chrome(self.makeBg,self.onlyMake and "active" or "button")
+    C.chrome(self.makeBg,self.onlyMake and "active" or "choice")
     local shown={}
     for _,r in ipairs(list) do
         local n=makeable(r.recipe or (not r.first and r) or {})
@@ -966,8 +998,8 @@ function prof:refresh()
     local result=r and self.detailMode~="materials"
     self.resultTab:SetShown(r~=nil)
     self.materialTab:SetShown(r~=nil)
-    C.chrome(self.resultBg,result and "active" or "button")
-    C.chrome(self.materialBg,result and "button" or "active")
+    C.chrome(self.resultBg,result and "active" or "choice")
+    C.chrome(self.materialBg,result and "choice" or "active")
     local details=result and resultText(r.recipe or r) or table.concat(lines,"\n")
     if result and r.recipe and details=="Item details unavailable." then details=resultText(r) end
     self.dInfo:SetText(details)
@@ -986,7 +1018,7 @@ function prof:refresh()
             or (C_SpellBook and call(C_SpellBook.IsSpellKnown,b.id))
         if not InCombatLockdown() then b:SetShown(known and true or false) end
         local on=known and tracking(b.id)
-        b.bg:SetColorTexture(on and .16 or .105,on and .36 or .13,on and .2 or .16,1)
+        b.bg:SetColorTexture(on and .13 or .105,on and .27 or .13,on and .35 or .16,1)
     end
     local recasts=T and num(call(T.GetRemainingRecasts)) or 0
     local _,_,_,_,_,_,_,_,castID=call(UnitCastingInfo,"player")
@@ -1140,6 +1172,7 @@ ev:SetScript("OnEvent",function(_,event,arg,castGUID,spellID)
     elseif event=="TRADE_SKILL_CLOSE" then
         prof.open=false
         prof.pendingCraft=nil
+        prof.openedName=nil
         prof.keepSelection=nil
         if prof.batch then prof:endCraft(prof.batch) end
         prof.data=nil

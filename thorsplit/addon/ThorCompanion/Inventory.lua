@@ -517,10 +517,13 @@ function inv:moveTo(o,to)
 end
 function inv:splitHalf(o)
     local api=C_Container
-    for bag=0,(NUM_BAG_SLOTS or 4) do
+    -- (its own bag first: whatever kind that is, it takes this item)
+    local order={o.bag}
+    for bag=0,(NUM_BAG_SLOTS or 4) do if bag~=o.bag then order[#order+1]=bag end end
+    for _,bag in ipairs(order) do
         -- (quivers and the like take only their own kind)
         local ok,_,family
-        if api.GetContainerNumFreeSlots then ok,_,family=pcall(api.GetContainerNumFreeSlots,bag) end
+        if bag~=o.bag and api.GetContainerNumFreeSlots then ok,_,family=pcall(api.GetContainerNumFreeSlots,bag) end
         if not ok or (C.number(family) or 0)==0 then
             for slot=1,(C.number(api.GetContainerNumSlots(bag)) or 0) do
                 if not api.GetContainerItemInfo(bag,slot) then
@@ -653,13 +656,7 @@ function inv:section(i,title,y,colour)
     f.label:SetTextColor(unpack(colour or {.91,.78,.42}))
     f:Show()
 end
-local function money(c)
-    c=C.number(c) or 0
-    local g,sv,cp=math.floor(c/10000),math.floor(c/100)%100,c%100
-    if g>0 then return string.format("%dg %ds %dc",g,sv,cp) end
-    if sv>0 then return string.format("%ds %dc",sv,cp) end
-    return cp.."c"
-end
+local function money(c) return C.money(c,true) end
 inv.money=money
 local function sellPrice(o)
     if not (o and o.id) then return 0 end
@@ -674,9 +671,16 @@ end
 local function pill(parent,x,w)
     local f=CreateFrame("Frame",nil,parent)
     f:SetPoint("TOPLEFT",x,0); f:SetSize(w,28)
-    f.bg=C.chromeFill(f,"button")
+    f.bg=C.chromeFill(f,"row")
     f.text=C.label(f,14); f.text:SetPoint("LEFT",8,0); f.text:SetWidth(w-12); f.text:SetWordWrap(false)
     return f
+end
+-- The reagent bag is the slot after the ordinary bags (5), where the
+-- client has one.
+local REAGENT_BAG=(NUM_REAGENTBAG_SLOTS or 0)>0 and (NUM_BAG_SLOTS or 4)+1 or nil
+local LAST_BAG=REAGENT_BAG or NUM_BAG_SLOTS or 4
+local function bagName(bag)
+    return bag==0 and "Backpack" or bag==REAGENT_BAG and "Reagent bag" or ("Bag "..bag)
 end
 local function replaceableBag(item)
     return item and item.occupied and (item.equip=="INVTYPE_BAG" or item.equip=="INVTYPE_QUIVER")
@@ -686,6 +690,7 @@ local function inventoryBagSlot(bag)
     local convert=C_Container and C_Container.ContainerIDToInventoryID or ContainerIDToInventoryID
     local id=convert and C.number(convert(bag))
     if id and id>0 then return id end
+    if bag==REAGENT_BAG then return end
     return GetInventorySlotInfo and C.number(GetInventorySlotInfo("Bag"..(bag-1).."Slot"))
 end
 
@@ -710,7 +715,8 @@ end
 
 function inv:buildBagSlots(frame)
     local panel=CreateFrame("Frame",nil,frame)
-    panel:SetAllPoints(frame)
+    -- (down to the tabs, so the item's buttons don't show under it)
+    panel:SetPoint("TOPLEFT"); panel:SetPoint("TOPRIGHT"); panel:SetHeight(C.PAGE_H)
     panel:SetFrameLevel(frame:GetFrameLevel()+30)
     panel:EnableMouse(true)
     C.chromeFill(panel,"panel")
@@ -722,7 +728,7 @@ function inv:buildBagSlots(frame)
     end)
     self.bagSlotsHint=text(panel,12,-42,550,13)
     self.bagSlots={}
-    for bag=1,(NUM_BAG_SLOTS or 4) do
+    for bag=1,LAST_BAG do
         local button=CreateFrame("Button",nil,panel)
         button:SetSize(552,50)
         button:SetPoint("TOPLEFT",12,-76-(bag-1)*58)
@@ -755,11 +761,12 @@ function inv:refreshBagSlots()
         local name=link:match("|h%[(.-)%]|h") or (count>0 and "Equipped bag" or "Empty")
         row.icon:SetTexture(icon or 133633)
         row.icon:SetDesaturated(not icon)
-        row.title:SetText(("Bag %d  ·  %s"):format(bag,name))
+        row.title:SetText(bagName(bag).."  ·  "..name)
         local status=count>0 and (count.." slots") or "Empty slot"
         if replacing then
             if item.bag==bag then status=status.."  ·  Move the replacement to another bag first"
             elseif id then status=status.."  ·  "..(count>0 and "Replace this bag" or "Equip here") end
+            if bag==REAGENT_BAG then status=status.." (reagent bags only)" end
         end
         row.status:SetText(status)
     end
@@ -799,6 +806,7 @@ function inv:build(frame)
         C.refresh()
     end)
     self.ctxPill=pill(frame,472,104)
+    C.dress(self.ctxPill.bg,"dark",self.ctxPill.text) -- (this one can be tapped)
     self.ctxPill.bg:SetColorTexture(.23,.2,.12,1)
     self.ctxPill.text:SetTextColor(.95,.85,.54)
     -- a tap goes back to that window's page
@@ -834,7 +842,7 @@ function inv:build(frame)
     self.scroll:SetScript("OnHide",function() self:stopScroll() end)
     self.scrollTrack=box(frame,395,-36,4,VIEW_HEIGHT)
     self.scrollThumb=self.scrollTrack:CreateTexture(nil,"OVERLAY")
-    self.scrollThumb:SetColorTexture(.46,.79,.87,.85)
+    C.chrome(self.scrollThumb,"thumb")
     self.slots,self.headers={},{}
     -- the selected item: name, compare / details, actions
     local detail=box(frame,404,-36,172,C.PAGE_H-36)
@@ -883,6 +891,7 @@ function inv:build(frame)
     act:SetAttribute("useOnKeyDown",false)
     local abg=C.fill(act,.12,.29,.21)
     local alab=C.label(act,15,{.79,.96,.85}); alab:SetPoint("CENTER"); alab:SetJustifyH("CENTER")
+    C.dress(abg,"red",alab); abg:SetColorTexture(.12,.29,.21,1)
     act:SetScript("OnEnter",function() abg:SetColorTexture(.17,.38,.28,1) end)
     act:SetScript("OnLeave",function() abg:SetColorTexture(.12,.29,.21,1) end)
     act:HookScript("OnClick",function()
@@ -908,6 +917,7 @@ function inv:build(frame)
     eb:SetAttribute("useOnKeyDown",false)
     local ebg=C.chromeFill(eb,"button")
     local elab=C.label(eb,15); elab:SetPoint("CENTER"); elab:SetJustifyH("CENTER"); elab:SetText("Equip")
+    C.dress(ebg,"red",elab); C.chrome(ebg,"button")
     eb:SetScript("OnEnter",function() ebg:SetColorTexture(.19,.28,.34,1) end)
     eb:SetScript("OnLeave",function() C.chrome(ebg,"button") end)
     eb:HookScript("OnClick",function() C.refresh() end)
@@ -928,6 +938,7 @@ function inv:build(frame)
     self.junk,self.junkLabel=control(detail,"Sell all junk",158,16,7,-344,function() self:sellJunk() end)
     self.junkLabel:SetFont(STANDARD_TEXT_FONT,12,"")
     self.destroyBtn=control(detail,"Destroy",158,26,7,-319,function() self:askToDestroy(self.selected) end)
+    C.chrome(self.destroyBtn.face,"danger")
     self:buildCarry(frame)
     self:buildBagSlots(frame)
 end
@@ -1204,11 +1215,12 @@ function inv:refresh()
     scanObjectives()
     local upgrades=C.gearUpgrades and C.gearUpgrades() or {}
     local junkValue=0
-    for bag=0,(NUM_BAG_SLOTS or 4) do
+    for bag=0,LAST_BAG do
         local n=C.number(api.GetContainerNumSlots(bag)) or 0
         for slot=1,n do
             local o=readSlot(bag,slot)
-            total=total+1; if o.occupied then used=used+1 end
+            -- (the count is of ordinary room: loot can't use the reagent bag)
+            if bag~=REAGENT_BAG then total=total+1; if o.occupied then used=used+1 end end
             o.up=upgrades[o.key]==true
             byKey[o.key]=o
             local cat=category(o)
@@ -1266,7 +1278,7 @@ function inv:refresh()
         if key~=lastGroup then
             if col>0 then y=y+STEP end
             col=0; header=header+1
-            local name=byBag and (o.bag==0 and "Backpack" or "Bag "..o.bag) or detail(o)
+            local name=byBag and bagName(o.bag) or detail(o)
             local extra=values[key] and ("  ·  "..money(values[key])) or ""
             if not byBag and category(o)==2 then extra="  ·  upgrades first" end
             self:section(header,name.."  ("..counts[key]..")"..extra,y,not byBag and tagColors[category(o)] or nil)
@@ -1277,7 +1289,9 @@ function inv:refresh()
         r.button:ClearAllPoints()
         r.button:SetPoint("TOPLEFT",self.content,"TOPLEFT",col*STEP,-y)
         r.button:Show()
+        -- (plain items get a quiet frame, so green and better stand out)
         local red,green,blue=color(o.quality or 0)
+        if o.quality==1 then red,green,blue=.4,.44,.49 elseif o.quality==0 then red,green,blue=.24,.25,.27 end
         r.bg:SetColorTexture(red,green,blue,o.occupied and 1 or .3)
         r.icon:SetShown(o.occupied==true)
         if o.occupied then
@@ -1343,7 +1357,7 @@ function inv:refresh()
     local cmp=o and category(o)==2 and compare(o)
     if self.nativeDestroy and not same(self.nativeDestroy,o) then self.nativeDestroy=nil end
     if self.nativeDestroy then
-        local bag=o.bag==0 and "Backpack" or ("Bag "..o.bag)
+        local bag=bagName(o.bag)
         self.itemInfo:SetText(("Open WoW’s bags with your normal bag control. Select the item in %s, slot %d, and use WoW’s Destroy action."):format(bag,o.slot))
     else
         self.itemInfo:SetText(cmp or tooltip)
@@ -1368,7 +1382,12 @@ function inv:refresh()
     self.pick:SetShown(not not enabled)
     self.minus:SetShown(not not canSplit); self.plus:SetShown(not not canSplit); self.split:SetShown(not not canSplit)
     self.splitLabel:SetText("Split "..self.amount)
-    self.destroyBtn:SetPoint("TOPLEFT",7,canSplit and -347 or -319)
+    -- With no window open there's no Equip row, so Move and Split go up
+    -- into its place and Destroy stays inside the box.
+    local up=ctx and 0 or 30
+    self.pick:SetPoint("TOPLEFT",7,-290+up); self.cancel:SetPoint("TOPLEFT",7,-290+up)
+    self.minus:SetPoint("TOPLEFT",7,-320+up); self.split:SetPoint("TOPLEFT",41,-320+up); self.plus:SetPoint("TOPLEFT",135,-320+up)
+    self.destroyBtn:SetPoint("TOPLEFT",7,-319)
     self.destroyBtn:SetShown(not not (enabled and not ctx and not kept))
     self.cancel:SetShown(not not self.carrying)
     -- Equip as its own button when the main one sells / deposits
@@ -1446,7 +1465,7 @@ function inv:sellJunk()
     if combat() then return notice(self,"Leave combat first.") end
     local api=C_Container
     local list={}
-    for bag=0,(NUM_BAG_SLOTS or 4) do
+    for bag=0,LAST_BAG do
         for slot=1,(C.number(api.GetContainerNumSlots(bag)) or 0) do
             local info=api.GetContainerItemInfo(bag,slot)
             if info and info.quality==0 and not info.hasNoValue and not info.isLocked and not isKeep(info.itemID) then list[#list+1]={bag,slot} end
@@ -1594,6 +1613,30 @@ do
         local c=q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
         if c and C.number(c.r) then return icon,c.r,c.g,c.b,q end
         return icon,nil,nil,nil,q
+    end
+    -- "Your skill in Mining has increased to 45.": professions with their
+    -- icon and cap, weapon skills and Defense too.
+    local skillUpPat,skillNewPat
+    local function skillToast(msg)
+        skillUpPat=skillUpPat or fmtPattern(_G.ERR_SKILL_UP_SI) or "^Your skill in (.+) has increased to (%d+)%.?$"
+        skillNewPat=skillNewPat or fmtPattern(_G.ERR_SKILL_GAINED_S) or "^You have gained the (.+) skill%.?$"
+        local name,rank=msg:match(skillUpPat)
+        -- (some languages put the number first)
+        if name and not tonumber(rank) and tonumber(name) then name,rank=rank,name end
+        if not name then name=msg:match(skillNewPat) end
+        if not name then return end
+        local icon,cap
+        if GetProfessions and GetProfessionInfo then
+            local list={pcall(GetProfessions)}
+            for i=2,8 do
+                if C.number(list[i]) then
+                    local ok,pname,tex,_,max=pcall(GetProfessionInfo,list[i])
+                    if ok and C.text(pname)==name then icon,cap=tex,C.number(max) end
+                end
+            end
+        end
+        local text=rank and (name.."  "..rank..(cap and cap>0 and ("|cff9fb3c4 / "..cap.."|r") or "")) or ("New skill: "..name)
+        C.toast(text,icon or "Interface/Icons/Ability_MeleeDamage",.45,.62,1,{key="skill:"..name})
     end
     local function snapshotEquipped()
         for slot=1,19 do
@@ -2006,7 +2049,7 @@ do
     end
     local f=CreateFrame("Frame")
     for _,e in ipairs({"BAG_UPDATE_DELAYED","LOOT_READY","LOOT_OPENED","LOOT_CLOSED","CHAT_MSG_LOOT",
-        "CHAT_MSG_MONEY","PLAYER_REGEN_ENABLED","PLAYER_EQUIPMENT_CHANGED","GET_ITEM_INFO_RECEIVED",
+        "CHAT_MSG_MONEY","CHAT_MSG_SKILL","PLAYER_REGEN_ENABLED","PLAYER_EQUIPMENT_CHANGED","GET_ITEM_INFO_RECEIVED",
         "PLAYER_ENTERING_WORLD","PLAYER_ALIVE","PLAYER_UNGHOST","PLAYER_LEVEL_UP","SPELLS_CHANGED",
         "SKILL_LINES_CHANGED","QUEST_LOG_UPDATE","UNIT_SPELLCAST_STOP","UPDATE_SHAPESHIFT_FORM",
         "ADDON_ACTION_BLOCKED","ADDON_ACTION_FORBIDDEN"}) do
@@ -2076,6 +2119,10 @@ do
                 if quest and (not q or q<2) then r,g,b=1,.82,.18 end
                 C.toast("Looted "..link..(qty>1 and (" x"..qty) or "")..(quest and "  |cffffd100[Quest]|r" or ""),icon,r,g,b,quest and {quest=true} or nil)
             end
+            return
+        elseif event=="CHAT_MSG_SKILL" then
+            local msg=C.text(arg1)
+            if msg~="" and alertsMode()=="all" and C.toast then skillToast(msg) end
             return
         elseif event=="CHAT_MSG_MONEY" then
             local msg=C.text(arg1)

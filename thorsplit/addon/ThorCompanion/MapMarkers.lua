@@ -69,7 +69,7 @@ local function nativePins(id)
     local point=read(C_Map and C_Map.GetUserWaypoint)
     if point and C.number(point.uiMapID)==id then
         local x,y=pos(point.position)
-        add(x,y,{atlas="Waypoint-MapPin-Tracked",texture="Interface/Minimap/Ping/ping5",color={1,1,1,1},size=22})
+        add(x,y,{atlas="Waypoint-MapPin-Tracked",texture="Interface/CharacterFrame/TempPortraitAlphaMask",color={1,1,1,1},size=22})
     end
     local count=math.min(40,C.number(read(GetNumGroupMembers)) or 0)
     local raid=count>0 and read(IsInRaid)
@@ -79,7 +79,7 @@ local function nativePins(id)
             local x,y=pos(read(C_Map and C_Map.GetPlayerMapPosition,id,unit))
             local _,class=read(UnitClass,unit)
             local c=RAID_CLASS_COLORS and RAID_CLASS_COLORS[C.text(class)]
-            add(x,y,{atlas="WhiteCircle-RaidBlips",texture="Interface/Minimap/Ping/ping5",
+            add(x,y,{atlas="WhiteCircle-RaidBlips",texture="Interface/CharacterFrame/TempPortraitAlphaMask",
                 color=c and {c.r,c.g,c.b,1} or {.5,.8,1,1},size=12})
         end
     end

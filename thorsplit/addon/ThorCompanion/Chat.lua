@@ -188,7 +188,7 @@ function page:build(frame)
     local track=CreateFrame("Frame",nil,frame)
     track:SetPoint("TOPRIGHT",0,-LIST_TOP); track:SetSize(4,self.listH)
     C.fill(track,.12,.13,.15)
-    self.thumb=track:CreateTexture(nil,"ARTWORK"); self.thumb:SetColorTexture(.45,.62,.72,1); self.thumb:SetWidth(4)
+    self.thumb=track:CreateTexture(nil,"ARTWORK"); C.chrome(self.thumb,"thumb"); self.thumb:SetWidth(4)
     self.track=track
     sf:EnableMouseWheel(true)
     sf:SetScript("OnMouseWheel",function(_,d) self:scrollTo(self.offset-d*48) end)

@@ -6,15 +6,7 @@
 local _,C=...
 local function txt(v,f) return C.text(v,f) end
 local function num(v) return C.number(v) end
-local function money(c)
-    c=num(c) or 0
-    local g,s,k=math.floor(c/10000),math.floor(c/100)%100,c%100
-    local parts={}
-    if g>0 then parts[#parts+1]="|cffe8c34a"..g.."g|r" end
-    if s>0 then parts[#parts+1]="|cffc8ccd0"..s.."s|r" end
-    if k>0 or #parts==0 then parts[#parts+1]="|cffd08850"..k.."c|r" end
-    return table.concat(parts," ")
-end
+local money=C.money
 local function call(fn,...)
     if type(fn)~="function" then return end
     local r={pcall(fn,...)}
@@ -98,6 +90,7 @@ local function listPage(spec)
                 b:RegisterForClicks("AnyUp"); b:SetAttribute("useOnKeyDown",false)
                 bg=C.fill(b,.12,.29,.21)
                 l=C.label(b,13,{.79,.96,.85}); l:SetPoint("CENTER"); l:SetJustifyH("CENTER"); l:SetText(a.label)
+                C.dress(bg,"red",l); bg:SetColorTexture(.12,.29,.21,1)
                 b:SetScript("OnEnter",function() bg:SetColorTexture(.17,.38,.28,1) end)
                 b:SetScript("OnLeave",function() bg:SetColorTexture(.12,.29,.21,1) end)
                 b:HookScript("OnClick",function()
@@ -136,12 +129,12 @@ local function listPage(spec)
                 local m=self.dynList[i]
                 if m then
                     d.l:SetText(m[2]); d.b:Show()
-                    if m[1]==self.mode then C.chrome(d.bg,"active") else C.chrome(d.bg,"button") end
+                    if m[1]==self.mode then C.chrome(d.bg,"active") else C.chrome(d.bg,"choice") end
                 else d.b:Hide() end
             end
         end
         for m,bg in pairs(self.modeBtns) do
-            if m==self.mode then C.chrome(bg,"active") else C.chrome(bg,"button") end
+            if m==self.mode then C.chrome(bg,"active") else C.chrome(bg,"choice") end
         end
         for _,a in ipairs(spec.top or {}) do if a.text and a.labelFS then a.labelFS:SetText(a.text()) end end
         local entries=spec.read(self.mode) or {}
@@ -201,7 +194,6 @@ local function listPage(spec)
 end
 
 C.listPage=listPage
-C.money=money
 
 ---------------------------------------------------------------------------
 -- Vendor
