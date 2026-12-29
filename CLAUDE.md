@@ -152,6 +152,8 @@ Forever Leveling BiS (FLB).
 
 ## Waiting for the user to test
 
+- alpha.375: guide lines with an apostrophe ("Collect Bingles' Wrench") find
+  their own quest count (were showing all four: 0/1 0/1 0/1 0/1).
 - alpha.374: more toasts (end of Inventory.lua): quest count on a looted quest
   item, level, reputation, mail, rested used up, worn gear, friends online.
   Settings > Toasts switches each kind (`C.TOASTS`, `C.toastOn(kind)`,

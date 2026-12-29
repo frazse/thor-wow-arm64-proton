@@ -494,7 +494,12 @@ end
 local NO_COUNT_GOAL={accept=true,turnin=true,complete=true,talk=true,["goto"]=true,fly=true,hearth=true,home=true,boat=true,train=true,buy=true}
 -- A quest goal's progress ("3/8") from the game's quest log, when Polestar
 -- gives no count of its own: the objective whose words the goal names,
--- else the quest's only open objective, else every open one.
+-- else the quest's only open objective. With several open and none named,
+-- no count: which one is meant isn't known.
+local function plainWords(s)
+    -- (both sides alike: "Bingles' Wrench" is found as "bingles wrench")
+    return (s:lower():gsub("\226\128[\152\153\156\157]",""):gsub("%p",""):gsub("%s+"," "):gsub("^ ",""):gsub(" $",""))
+end
 local function questCount(goal)
     local kind=C.text(goal and goal.t):lower():gsub("[%s_%-]+","")
     if NO_COUNT_GOAL[kind] then return nil end
@@ -508,19 +513,19 @@ local function questCount(goal)
         local have,need=tonumber(o.numFulfilled),tonumber(o.numRequired)
         if have and need and need>0 then return math.min(have,need).."/"..need end
     end
-    local open={}
+    said=plainWords(said)
+    local open,best,bestLen={},nil,0
     for _,o in ipairs(objs) do
         if type(o)=="table" then
             -- its words, without the count ("Coyote slain: 3/8" -> "coyote")
-            local words=C.text(o.text):lower():gsub("%d+%s*/%s*%d+",""):gsub("slain",""):gsub("[:%p]",""):gsub("^%s+",""):gsub("%s+$","")
-            if words~="" and said~="" and (said:find(words,1,true) or words:find(said,1,true)) then return count(o) end
+            local words=plainWords((C.text(o.text):lower():gsub("%d+%s*/%s*%d+",""):gsub("slain","")))
+            -- (the longest name wins: "Boar Meat" over "Boar")
+            if words~="" and said~="" and #words>bestLen and (said:find(words,1,true) or words:find(said,1,true)) then best,bestLen=o,#words end
             if not o.finished then open[#open+1]=o end
         end
     end
-    local parts={}
-    for _,o in ipairs(open) do local c=count(o); if c then parts[#parts+1]=c end end
-    if #parts==0 then return nil end
-    return table.concat(parts,"  ")
+    if best then return count(best) end
+    return #open==1 and count(open[1]) or nil
 end
 C.questCount=questCount
 local function limit(s)
