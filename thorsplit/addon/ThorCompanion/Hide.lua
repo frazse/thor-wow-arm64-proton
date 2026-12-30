@@ -212,7 +212,8 @@ local function wanted(f)
         return companionFlights()
     end
     -- (the quest tracker is only ever hidden by choice, so there too)
-    if oneScreen() and g~="tracker" then return false end
+    -- (the desktop layout replaces some of them)
+    if oneScreen() and g~="tracker" and not (C.desktopHides and C.desktopHides(g)) then return false end
     if not (g and C.db and settings()[g]) then return false end
     if WHEN[g] and not WHEN[g]() then return false end
     local fw=FRAMEWHEN[names and names[f] or ""]
@@ -340,6 +341,45 @@ local function chatBoxes()
         end
     end
 end
+-- The see-through controller bar (and XP bar) doesn't answer the mouse (or a finger)
+-- either: every button in it, also those not up now. Our binds press them by
+-- /click, which needs no mouse. Out of combat only; walked again now and
+-- then for buttons made later, and given back when the bar is shown.
+local barMouse,barAt={},{}
+local function muteBar(f,root)
+    if f.IsForbidden and f:IsForbidden() then return end
+    for _,m in ipairs(mouseMethods) do
+        local get,set=f[m[1]],f[m[2]]
+        if get and set then
+            local ok,on=pcall(get,f)
+            if ok and on and pcall(set,f,false) then
+                barMouse[root]=barMouse[root] or {}
+                barMouse[root][f]=barMouse[root][f] or {}
+                barMouse[root][f][set]=true
+            end
+        end
+    end
+    if f.GetChildren then for _,child in ipairs({f:GetChildren()}) do muteBar(child,root) end end
+end
+local function syncBarMouse()
+    if InCombatLockdown and InCombatLockdown() then return end
+    for f,group in pairs(owner) do
+        if group=="pad" or group=="xp" then
+            if wanted(f) then
+                if not barAt[f] or GetTime()-barAt[f]>=10 then
+                    barAt[f]=GetTime()
+                    muteBar(f,f)
+                end
+            elseif barAt[f] then
+                barAt[f]=nil
+                for frame,sets in pairs(barMouse[f] or {}) do
+                    for set in pairs(sets) do pcall(set,frame,true) end
+                end
+                barMouse[f]=nil
+            end
+        end
+    end
+end
 local navAlpha,navHooked,navBusy
 local function smartNavHidden()
     local gm=_G.GamepadMode and _G.GamepadMode.FrameControlsManager
@@ -383,6 +423,7 @@ local function scan()
     syncWindowInput("professions",companionCrafting())
     syncWindowInput("flights",companionFlights())
     syncWindowInput("trainer",redirectWindow("trainer"))
+    syncBarMouse()
     syncSmartNav()
 end
 -- frames that load later (the controller bar, the status bars) are taken

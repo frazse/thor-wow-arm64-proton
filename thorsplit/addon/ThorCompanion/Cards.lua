@@ -2496,6 +2496,7 @@ local function buildProcs()
     pcall(c.SetUnit,c,"player")
     c:Show()
     procFrame=holder
+    if C.placePiece then C.placePiece("procs",holder) end
 end
 local function syncProcs()
     local on=C.db and C.db.mainProcs~=false
@@ -2517,7 +2518,7 @@ end
 ---------------------------------------------------------------------------
 -- Cooldowns on the main screen, under the procs: the spells on your pads
 -- (every layer: plain, LT, RT, LT + RT) with a cooldown of 20 s or more,
--- for the form you're in. Which spells: from the binds, never from what
+-- for the form you're in, whatever you target. Which spells: from the binds, never from what
 -- the game hides in combat; the timers go straight to the swipes.
 -- /thorcompanion cooldowns on | off
 ---------------------------------------------------------------------------
@@ -2537,20 +2538,23 @@ local function spellOfSlot(slot)
     local kind,id=GetActionInfo(slot)
     if kind=="spell" then return C.number(id) end
 end
--- the long-cooldown spells on the pads now, in pad order, one a name
+-- the long-cooldown spells on the pads, in pad order, one a name: those of
+-- every kind of target (none, hostile, friendly), so a cooldown still
+-- running doesn't go away with the target
+local CONDS={"N","H","F"}
 local function padCooldownSpells()
     local P=C.pad
     if not (P and P.applied and P.profile) then return {} end
     local p=P.profile()
-    local cond,form=P.condition(p),P.currentForm()
+    local form=P.currentForm()
     local out,seen={},{}
     local bars=P.gameButtons and P.gameButtons()
     for _,key in ipairs({"A","B","X","Y","Up","Down","Left","Right","LB","RB","L3","R3"}) do
-        for _,layer in ipairs(P.LAYERS) do
-            local a=P.resolve(p,key,layer,cond,form)
+        for _,layer in ipairs(P.LAYERS) do for _,cond in ipairs(CONDS) do
+            local a,set=P.resolve(p,key,layer,cond,form)
             local id
             if a and a.t=="spell" then id=C.number(tonumber(a.v)) end
-            if not a then
+            if not a and not set then
                 -- the game's own bar slot (or a form's bleed-through)
                 local slot=form~="none" and P.bleed and P.bleed[form] and P.bleed[form][key] and P.bleed[form][key][layer]
                 if not slot then
@@ -2565,7 +2569,7 @@ local function padCooldownSpells()
                 if not seen[nm] then seen[nm]=true; out[#out+1]=id end
             end
             if #out>=CDMAX then return out end
-        end
+        end end
     end
     return out
 end
@@ -2612,6 +2616,7 @@ local function buildCooldownRow()
         end
     end)
     cdFrame=f
+    if C.placePiece then C.placePiece("cooldowns",f) end
 end
 local function syncCooldownRow()
     local on=C.db and C.db.mainCooldowns~=false

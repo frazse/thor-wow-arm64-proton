@@ -121,7 +121,7 @@ local function updateXP(b)
         b.text:SetText(level and cap and cap>0 and level>=cap and "Max level" or "XP unavailable")
         b.rested:Hide(); b.quest:Hide()
         b.restText:SetText(""); b.questText:SetText("")
-        return
+        return false
     end
     xp=math.max(0,math.min(max,xp))
     local rested=math.max(0,C.number(call(GetXPExhaustion)) or 0)
@@ -139,7 +139,23 @@ local function updateXP(b)
     local resting=call(IsResting)
     b.restText:SetText(rested>0 and string.format("Rested +%.1f%%%s",rested/max*100,resting and " · resting" or "") or (resting and "Resting" or ""))
     b.questText:SetText(pending and pending>0 and string.format("Turn-ins +%.1f%%%s",pending/max*100,xp+pending>=max and " · level up" or "") or "")
+    return true
 end
+local function buildXP(frame,x,y,w,h)
+    local b=bar(frame,x,y,w,h)
+    b.h=h
+    b.rested=b.f:CreateTexture(nil,"ARTWORK",nil,2)
+    b.rested:SetColorTexture(.38,.76,.95,1)
+    b.quest=b.f:CreateTexture(nil,"ARTWORK",nil,3)
+    b.quest:SetColorTexture(91/255,149/255,80/255,1)
+    b.restText=C.label(b.f,13); b.restText:SetFont(STANDARD_TEXT_FONT,13,"OUTLINE")
+    b.restText:SetPoint("LEFT",6,0); b.restText:SetWidth(198)
+    b.questText=C.label(b.f,13); b.questText:SetFont(STANDARD_TEXT_FONT,13,"OUTLINE")
+    b.questText:SetPoint("RIGHT",-6,0); b.questText:SetWidth(198); b.questText:SetJustifyH("RIGHT")
+    return b
+end
+-- (the desktop layout has one too; update says false with no XP to show)
+C.xpBar={build=buildXP,update=updateXP}
 -- Swing timers: the game times swings itself (its own swing bars,
 -- SwingTimerMainHandFrame / OffHand / Ranged, switched on by the
 -- showSwingTimer setting). Its bars are only read and kept see-through;
@@ -192,6 +208,73 @@ local function setupSwing()
     if ok and v~=nil and v~="1" then pcall(SetCVar,"showSwingTimer","1") end
 end
 C.swingSetup=setupSwing
+-- (into self: Home, or the desktop layout's loose cast bar)
+local function buildCast(self,frame,y,w)
+    -- Cast bar: the spell's icon, then the bar across the rest of the row,
+    -- with how much it has been pushed back (+0.5s) on the right.
+    local mid=(w-62)/2
+    local castIcon=CreateFrame("Frame",nil,frame)
+    castIcon:SetSize(27,27); castIcon:SetPoint("TOPLEFT",0,y)
+    C.fill(castIcon,.12,.15,.18)
+    self.castIcon=castIcon:CreateTexture(nil,"ARTWORK")
+    self.castIcon:SetPoint("TOPLEFT",1,-1); self.castIcon:SetPoint("BOTTOMRIGHT",-1,1)
+    self.castIcon:SetTexCoord(.08,.92,.08,.92)
+    self.cast=bar(frame,31,y,w-31,27)
+    local cb=self.cast.f
+    cb.icon=self.castIcon
+    cb.fill=cb:GetStatusBarTexture()
+    cb.idle=C.label(cb,14,{.42,.48,.54}) -- (quiet: nothing is happening)
+    cb.idle:SetPoint("CENTER",cb,"LEFT",mid,0)
+    cb.idle:SetText("No cast")
+    local top=CreateFrame("Frame",nil,cb); top:SetAllPoints(cb)
+    top:SetFrameLevel(cb:GetFrameLevel()+3)
+    cb.words=top
+    top:SetAlpha(0)
+    cb.fill:SetAlpha(0)
+    self.cast.text:SetParent(top); self.cast.text:ClearAllPoints(); self.cast.text:SetPoint("CENTER",cb,"LEFT",mid,0)
+    self.cast.text:SetWidth(w-216); self.cast.text:SetJustifyH("CENTER")
+    if self.cast.text.SetMaxLines then self.cast.text:SetMaxLines(1) end
+    self.castTime=C.label(top,16); self.castTime:SetFont(STANDARD_TEXT_FONT,16,"OUTLINE")
+    self.castTime:SetPoint("RIGHT",cb,"RIGHT",-8,0); self.castTime:SetJustifyH("RIGHT")
+    self.castDelay=C.label(top,15)
+    self.castDelay:SetFont(STANDARD_TEXT_FONT,15,"OUTLINE")
+    self.castDelay:SetPoint("RIGHT",cb,"RIGHT",-62,0); self.castDelay:SetJustifyH("RIGHT")
+    self.castDelay:SetTextColor(1,.35,.3)
+end
+-- (after buildCast, over the same place)
+local function buildSwing(self,frame,y,w)
+    -- swing timers: in the cast row when nothing is being cast (main hand
+    -- / off hand, or ranged), and a thin main-hand strip under a cast
+    local row=CreateFrame("Frame",nil,frame)
+    row:SetPoint("TOPLEFT",0,y); row:SetSize(w,27); row:Hide()
+    self.swingRow,self.swingW=row,w
+    local sIconBox=CreateFrame("Frame",nil,row)
+    sIconBox:SetSize(27,27); sIconBox:SetPoint("TOPLEFT",0,0); sIconBox:Hide()
+    C.fill(sIconBox,.12,.15,.18)
+    self.swingIconBox=sIconBox
+    self.swingIcon=sIconBox:CreateTexture(nil,"ARTWORK")
+    self.swingIcon:SetPoint("TOPLEFT",1,-1); self.swingIcon:SetPoint("BOTTOMRIGHT",-1,1)
+    self.swingIcon:SetTexCoord(.08,.92,.08,.92)
+    local function swingBar(top,h,r,g,b)
+        local f=CreateFrame("StatusBar",nil,row)
+        f:SetPoint("TOPLEFT",0,top); f:SetSize(w,h)
+        C.fill(f,.12,.15,.18)
+        f:SetStatusBarTexture("Interface/Buttons/WHITE8X8")
+        f:SetStatusBarColor(r,g,b,1); f:SetMinMaxValues(0,1)
+        local t=C.label(f,12); t:SetFont(STANDARD_TEXT_FONT,12,"OUTLINE"); t:SetPoint("LEFT",6,0)
+        f.text=t
+        local tm=C.label(f,12); tm:SetFont(STANDARD_TEXT_FONT,12,"OUTLINE"); tm:SetPoint("RIGHT",-6,0)
+        f.time=tm
+        return f
+    end
+    self.swingMH=swingBar(0,13,.80,.78,.70)
+    self.swingOH=swingBar(-14,13,.55,.58,.62)
+    local strip=CreateFrame("StatusBar",nil,self.cast.f)
+    strip:SetPoint("BOTTOMLEFT"); strip:SetPoint("BOTTOMRIGHT"); strip:SetHeight(3)
+    strip:SetStatusBarTexture("Interface/Buttons/WHITE8X8")
+    strip:SetStatusBarColor(.95,.92,.8,.9); strip:SetMinMaxValues(0,1); strip:Hide()
+    self.swingStrip=strip
+end
 function home:build(frame)
     self.health=bar(frame,0,0,285,26)
     if C.healthExtras then self.health.extras=C.healthExtras(self.health.f,true) end
@@ -237,66 +320,8 @@ function home:build(frame)
     -- (why the pads are off, in their place)
     self.padNote=C.label(self.dock,15,{.62,.69,.75})
     self.padNote:SetPoint("CENTER"); self.padNote:SetWidth(520); self.padNote:SetJustifyH("CENTER")
-    -- Cast bar: the spell's icon, then the bar across the rest of the row,
-    -- with how much it has been pushed back (+0.5s) on the right.
-    local castIcon=CreateFrame("Frame",nil,frame)
-    castIcon:SetSize(27,27); castIcon:SetPoint("TOPLEFT",0,-236)
-    C.fill(castIcon,.12,.15,.18)
-    self.castIcon=castIcon:CreateTexture(nil,"ARTWORK")
-    self.castIcon:SetPoint("TOPLEFT",1,-1); self.castIcon:SetPoint("BOTTOMRIGHT",-1,1)
-    self.castIcon:SetTexCoord(.08,.92,.08,.92)
-    self.cast=bar(frame,31,-236,545,27)
-    local cb=self.cast.f
-    cb.icon=self.castIcon
-    cb.fill=cb:GetStatusBarTexture()
-    cb.idle=C.label(cb,14,{.42,.48,.54}) -- (quiet: nothing is happening)
-    cb.idle:SetPoint("CENTER",cb,"LEFT",257,0)
-    cb.idle:SetText("No cast")
-    local top=CreateFrame("Frame",nil,cb); top:SetAllPoints(cb)
-    top:SetFrameLevel(cb:GetFrameLevel()+3)
-    cb.words=top
-    top:SetAlpha(0)
-    cb.fill:SetAlpha(0)
-    self.cast.text:SetParent(top); self.cast.text:ClearAllPoints(); self.cast.text:SetPoint("CENTER",cb,"LEFT",257,0)
-    self.cast.text:SetWidth(360); self.cast.text:SetJustifyH("CENTER")
-    if self.cast.text.SetMaxLines then self.cast.text:SetMaxLines(1) end
-    self.castTime=C.label(top,16); self.castTime:SetFont(STANDARD_TEXT_FONT,16,"OUTLINE")
-    self.castTime:SetPoint("RIGHT",cb,"RIGHT",-8,0); self.castTime:SetJustifyH("RIGHT")
-    self.castDelay=C.label(top,15)
-    self.castDelay:SetFont(STANDARD_TEXT_FONT,15,"OUTLINE")
-    self.castDelay:SetPoint("RIGHT",cb,"RIGHT",-62,0); self.castDelay:SetJustifyH("RIGHT")
-    self.castDelay:SetTextColor(1,.35,.3)
-    -- swing timers: in the cast row when nothing is being cast (main hand
-    -- / off hand, or ranged), and a thin main-hand strip under a cast
-    local row=CreateFrame("Frame",nil,frame)
-    row:SetPoint("TOPLEFT",0,-236); row:SetSize(576,27); row:Hide()
-    self.swingRow=row
-    local sIconBox=CreateFrame("Frame",nil,row)
-    sIconBox:SetSize(27,27); sIconBox:SetPoint("TOPLEFT",0,0); sIconBox:Hide()
-    C.fill(sIconBox,.12,.15,.18)
-    self.swingIconBox=sIconBox
-    self.swingIcon=sIconBox:CreateTexture(nil,"ARTWORK")
-    self.swingIcon:SetPoint("TOPLEFT",1,-1); self.swingIcon:SetPoint("BOTTOMRIGHT",-1,1)
-    self.swingIcon:SetTexCoord(.08,.92,.08,.92)
-    local function swingBar(y,h,r,g,b)
-        local f=CreateFrame("StatusBar",nil,row)
-        f:SetPoint("TOPLEFT",0,y); f:SetSize(576,h)
-        C.fill(f,.12,.15,.18)
-        f:SetStatusBarTexture("Interface/Buttons/WHITE8X8")
-        f:SetStatusBarColor(r,g,b,1); f:SetMinMaxValues(0,1)
-        local t=C.label(f,12); t:SetFont(STANDARD_TEXT_FONT,12,"OUTLINE"); t:SetPoint("LEFT",6,0)
-        f.text=t
-        local tm=C.label(f,12); tm:SetFont(STANDARD_TEXT_FONT,12,"OUTLINE"); tm:SetPoint("RIGHT",-6,0)
-        f.time=tm
-        return f
-    end
-    self.swingMH=swingBar(0,13,.80,.78,.70)
-    self.swingOH=swingBar(-14,13,.55,.58,.62)
-    local strip=CreateFrame("StatusBar",nil,self.cast.f)
-    strip:SetPoint("BOTTOMLEFT"); strip:SetPoint("BOTTOMRIGHT"); strip:SetHeight(3)
-    strip:SetStatusBarTexture("Interface/Buttons/WHITE8X8")
-    strip:SetStatusBarColor(.95,.92,.8,.9); strip:SetMinMaxValues(0,1); strip:Hide()
-    self.swingStrip=strip
+    buildCast(self,frame,-236,576)
+    buildSwing(self,frame,-236,576)
     -- The current Polestar step in the Guide tab's style: gold step title,
     -- then goal rows from the current one on (current row highlighted,
     -- finished ones dimmed), as many as fit.
@@ -384,17 +409,7 @@ function home:build(frame)
     self.eta=C.label(way,14,{.6,.95,.68}); self.eta:SetFont(STANDARD_TEXT_FONT,14,"OUTLINE")
     self.eta:SetPoint("BOTTOMLEFT"); self.eta:SetJustifyH("LEFT")
     if C.etaLabel then C.etaLabel(self.eta,way) end
-    self.xp=bar(frame,0,-428,576,22)
-    local b=self.xp
-    b.h=22
-    b.rested=b.f:CreateTexture(nil,"ARTWORK",nil,2)
-    b.rested:SetColorTexture(.38,.76,.95,1)
-    b.quest=b.f:CreateTexture(nil,"ARTWORK",nil,3)
-    b.quest:SetColorTexture(91/255,149/255,80/255,1)
-    b.restText=C.label(b.f,13); b.restText:SetFont(STANDARD_TEXT_FONT,13,"OUTLINE")
-    b.restText:SetPoint("LEFT",6,0); b.restText:SetWidth(198)
-    b.questText=C.label(b.f,13); b.questText:SetFont(STANDARD_TEXT_FONT,13,"OUTLINE")
-    b.questText:SetPoint("RIGHT",-6,0); b.questText:SetWidth(198); b.questText:SetJustifyH("RIGHT")
+    self.xp=buildXP(frame,0,-428,576,22)
     -- The game's own marks on the square minimap aren't cut by its mask:
     -- what's above and below the map's box lies over them (the tabs too,
     -- raised in Core.lua).
@@ -468,9 +483,9 @@ do
         elseif event=="UNIT_SPELLCAST_CHANNEL_STOP" then
             castEpoch=castEpoch+1
             castGuid,castSpellID=nil,nil
-        elseif (event=="UNIT_SPELLCAST_DELAYED" or event=="UNIT_SPELLCAST_CHANNEL_UPDATE")
-            and home.frame and home.frame:IsVisible() then
-            pcall(home.live,home,0)
+        elseif event=="UNIT_SPELLCAST_DELAYED" or event=="UNIT_SPELLCAST_CHANNEL_UPDATE" then
+            if home.frame and home.frame:IsVisible() then pcall(home.live,home,0) end
+            if C.desktopCast then C.desktopCast() end
         end
     end)
 end
@@ -542,33 +557,7 @@ local function castLabel(raw)
     end
     return t~="" and t or C.text(raw)
 end
-function home:live(dt)
-    if self.padOn then self.padView:update(false) end
-    local h,m=call(UnitHealth,"player"),call(UnitHealthMax,"player")
-    updateBar(self.health,h,m,"Health",healthColor())
-    if self.health.extras then C.paintHealthExtras(self.health.extras,"player",m) end
-    if self.rested then self.rested:SetShown(IsResting and IsResting() and true or false) end
-    -- (your own removable debuff: an edge the game draws, in combat too)
-    if self.dispelEdge==nil and C.healthDispel then self.dispelEdge=C.healthDispel(self.health.f) end
-    for name,m in pairs(self.radarMarks or {}) do
-        local r=C.radar and C.radar.ready and C.radar.ready(name)
-        if r then
-            if m.id~=r.id then
-                m.id=r.id
-                local c=name=="rez" and {1,.82,.25} or C.DISPELCOL and C.DISPELCOL[r.kind] or {.2,.6,1}
-                m.icon:SetTexture(r.icon); m.rim:SetColorTexture(c[1],c[2],c[3],1)
-            end
-            m:SetAlpha(.8+.2*math.sin(GetTime()*5))
-        end
-        m:SetShown(r and true or false)
-    end
-    local power,token=call(UnitPowerType,"player")
-    power=C.number(power)
-    local color=powerColors[C.text(token)] or {.4,.48,.72}
-    local name=C.text(token,"Resource")
-    name=name:sub(1,1)..name:sub(2):lower()
-    updateBar(self.power,call(UnitPower,"player",power),call(UnitPowerMax,"player",power),name,unpack(color))
-    updateManaStrip(self.power,C.text(token))
+local function liveCast(self)
     local cast,_,texture,startMS,endMS,_,castID,_,spellID=call(UnitCastingInfo,"player")
     local channel=false
     if not cast then cast,_,texture,startMS,endMS,_,_,spellID=call(UnitChannelInfo,"player"); channel=true end
@@ -611,13 +600,46 @@ function home:live(dt)
         b.ended,b.endAlpha=ended,b.castAlpha
         C.animate(b,castStep)
     end
+end
+local swingLive
+local function castRow(self)
+    liveCast(self)
     -- (which swing bars show, and their texts: ten times a second, or at
     -- once when a cast begins or ends)
     local casting,t=(self.castKey or self.cast.f.ended) and true or false,GetTime()
     if casting~=self.swingCasting or not self.swingAt or t-self.swingAt>=.095 then
         self.swingCasting,self.swingAt=casting,t
-        self:swingLive(casting)
+        swingLive(self,casting)
     end
+end
+function home:live(dt)
+    if self.padOn then self.padView:update(false) end
+    local h,m=call(UnitHealth,"player"),call(UnitHealthMax,"player")
+    updateBar(self.health,h,m,"Health",healthColor())
+    if self.health.extras then C.paintHealthExtras(self.health.extras,"player",m) end
+    if self.rested then self.rested:SetShown(IsResting and IsResting() and true or false) end
+    -- (your own removable debuff: an edge the game draws, in combat too)
+    if self.dispelEdge==nil and C.healthDispel then self.dispelEdge=C.healthDispel(self.health.f) end
+    for name,m in pairs(self.radarMarks or {}) do
+        local r=C.radar and C.radar.ready and C.radar.ready(name)
+        if r then
+            if m.id~=r.id then
+                m.id=r.id
+                local c=name=="rez" and {1,.82,.25} or C.DISPELCOL and C.DISPELCOL[r.kind] or {.2,.6,1}
+                m.icon:SetTexture(r.icon); m.rim:SetColorTexture(c[1],c[2],c[3],1)
+            end
+            m:SetAlpha(.8+.2*math.sin(GetTime()*5))
+        end
+        m:SetShown(r and true or false)
+    end
+    local power,token=call(UnitPowerType,"player")
+    power=C.number(power)
+    local color=powerColors[C.text(token)] or {.4,.48,.72}
+    local name=C.text(token,"Resource")
+    name=name:sub(1,1)..name:sub(2):lower()
+    updateBar(self.power,call(UnitPower,"player",power),call(UnitPowerMax,"player",power),name,unpack(color))
+    updateManaStrip(self.power,C.text(token))
+    castRow(self)
     if self.worldOn then self:followWorld(dt)
     elseif not C.nativeMinimapActive() then self.map:live(dt,true) end
 end
@@ -626,7 +648,7 @@ function C.homeSwingDebug()
     return ("casting=%s row=%s mh=%s strip=%s"):format(tostring(h.castKey),tostring(h.swingRow and h.swingRow:IsShown()),
         tostring(h.swingMH and h.swingMH:IsShown()),tostring(h.swingStrip and h.swingStrip:IsShown()))
 end
-function home:swingLive(casting)
+function swingLive(self,casting)
     if not self.swingRow then return end
     setupSwing()
     local mh,oh,rg=gameSwing("mh"),gameSwing("oh"),gameSwing("rg")
@@ -645,7 +667,7 @@ function home:swingLive(casting)
     -- (moved only when the layout changes)
     local function put(bar,y,h,hasIcon)
         local x=hasIcon and 31 or 0
-        local w=hasIcon and 545 or 576
+        local w=self.swingW-x
         if bar.x==x and bar.y==y and bar.high==h then return end
         bar.x,bar.y,bar.high=x,y,h
         bar:ClearAllPoints(); bar:SetPoint("TOPLEFT",x,y); bar:SetSize(w,h)
@@ -719,6 +741,10 @@ function home:swingLive(casting)
     end
     self.swingRow:Show()
 end
+
+-- (for the desktop layout's cast bar)
+C.castBar={build=function(self,frame,y,w) buildCast(self,frame,y,w); buildSwing(self,frame,y,w); self.swingRow:SetFrameLevel(self.cast.f:GetFrameLevel()+10) end,
+    live=castRow,cast=liveCast,noSwing=function(self) self.swingRow:Hide(); self.swingStrip:Hide() end}
 
 -- Minimap on the continent map: centred on the player at the Home zoom
 -- (+/-; first time: twice the zone's own zoom). The view eases along

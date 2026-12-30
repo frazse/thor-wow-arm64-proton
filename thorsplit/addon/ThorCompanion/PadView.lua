@@ -123,9 +123,18 @@ local function slot(parent,size,label)
     return {f=f,icon=icon,cd=cd,name=name,hp=hp,flash=flash,on=on,onRim=onRim,count=count,press=press,pressRim=pressRim}
 end
 
-function C.newPadView(dock,row)
-    local self=setmetatable({slots={},dock=dock,row=row},view)
-    C.padView=self
+-- loose: on the desktop, without the cards beside it and without the secure
+-- tap buttons (so it can be moved, shown and hidden at any time)
+-- group: one of several shown at once: {layer="lt",hold="lb|"} shows LT, and
+-- LB's set instead while LB is held; one of the two alone shows just that.
+-- Smaller, and lit while it's the one the buttons do now.
+local looseViews={}
+function C.newPadView(dock,row,loose,group)
+    local self=setmetatable({slots={},dock=dock,row=row,loose=loose,group=group},view)
+    if loose then
+        looseViews[#looseViews+1]=self
+        C.loosePads=C.loosePads or self
+    else C.padView=self end
     local holder=CreateFrame("Frame",nil,dock)
     holder:SetAllPoints(dock)
     holder:SetFrameLevel(dock:GetFrameLevel()+3)
@@ -138,6 +147,7 @@ function C.newPadView(dock,row)
     end
     -- the crosses' centres: slid in or out by the cards (Cards.lua)
     self.dcx,self.fcx=150,426
+    if group then self.dcx,self.fcx=66,202 end
     self.state=C.label(holder,14,{.62,.78,.9})
     self.state:SetJustifyH("CENTER")
     if self.state.SetMaxLines then self.state:SetMaxLines(3) end
@@ -152,12 +162,15 @@ function C.newPadView(dock,row)
     band:SetFrameLevel(row:GetFrameLevel()+3)
     self.band=band
     for i,key in ipairs(SHOULDERS) do
-        local s=slot(band,36,LABEL[key])
-        s.f:SetPoint("LEFT",band,"LEFT",(i-1)*96+8,0)
-        s.text=C.label(band,13,{.92,.94,.82})
-        s.text:SetPoint("LEFT",s.f,"RIGHT",6,0)
-        s.text:SetWidth(50)
-        if s.text.SetMaxLines then s.text:SetMaxLines(2) end
+        local s=slot(band,loose and SIZE or 36,LABEL[key])
+        s.f:SetPoint("LEFT",band,"LEFT",group and (i-1)*44+4 or (i-1)*96+(loose and 4 or 8),0)
+        if not group then
+            s.text=C.label(band,13,{.92,.94,.82})
+            s.text:SetPoint("LEFT",s.f,"RIGHT",6,0)
+            s.text:SetWidth(loose and 48 or 50)
+            if s.text.SetMaxLines then s.text:SetMaxLines(2) end
+            if loose then s.text:SetFont(STANDARD_TEXT_FONT,13,"OUTLINE") end
+        end
         s.name:Hide()
         self.slots[key]=s
     end
@@ -181,7 +194,7 @@ function view:placeCrosses(dcx,fcx)
     local w=math.max(60,math.min(gap,160))
     if self.textNarrow~=narrow then
         self.textNarrow=narrow
-        self.state:SetFont(STANDARD_TEXT_FONT,narrow and 12 or 14,"")
+        self.state:SetFont(STANDARD_TEXT_FONT,narrow and 12 or 14,self.loose and "OUTLINE" or "")
         self.layer:SetFont(STANDARD_TEXT_FONT,narrow and 17 or 20,"OUTLINE")
     end
     self.state:SetWidth(w)
@@ -245,7 +258,7 @@ function C.tapCastOn() return C.db and C.db.tapCast~=false or false end
 local function combat() return InCombatLockdown and InCombatLockdown() end
 -- (made, linked to the bar's buttons and placed: out of combat only)
 function view:syncTaps()
-    if combat() then return end
+    if combat() or self.loose then return end
     local P=C.pad
     local h=P and P.header and P.header()
     local on=C.tapCastOn() and h and P.applied
@@ -348,6 +361,7 @@ function view:pressTick(now)
         local tap=self.taps and self.taps[key]
         local down=held and i and held[i] or false
         if not down and tap and tap.GetButtonState then down=tap:GetButtonState()=="PUSHED" end
+        if self.group and not self.active then down=false end
         if down then s.pressAt=now end
         if down~=s.pressed then
             s.pressed=down
@@ -599,7 +613,7 @@ C.padTint=tint
 -- what the range checks answer, for /thorcompanion swing
 function C.padRangeProbe()
     local out={"target="..tostring(UnitExists("target"))}
-    local v=C.padView
+    local v=C.padView or C.loosePads
     for key,sl in pairs((v and v.slots) or {}) do
         if sl.act and sl.act.t=="spell" then
             local r,_,_,raw=spellState(sl.act.v)
@@ -817,11 +831,37 @@ function C.gameAction(key,layer,form)
     -- (what the bar draws now is only right for the form you're in)
     if layer=="bare" or P.currentForm()==form then return gameAction(key,layer) end
 end
+-- Portraits: the game paints them on a background thread, so each slot has a
+-- texture of its own for them (no mask: they come round, and nothing else is
+-- ever put in it), painted again only when the unit or its looks changed.
+local looks={}
+do
+    local ev=CreateFrame("Frame")
+    for _,e in ipairs({"UNIT_PORTRAIT_UPDATE","PORTRAITS_UPDATED","GROUP_ROSTER_UPDATE","PLAYER_ENTERING_WORLD"}) do pcall(ev.RegisterEvent,ev,e) end
+    ev:SetScript("OnEvent",function(_,e,unit)
+        if e=="UNIT_PORTRAIT_UPDATE" and C.readable(unit) and type(unit)=="string" then looks[unit]=(looks[unit] or 0)+1
+        else looks.all=(looks.all or 0)+1 end
+    end)
+end
+local function portrait(s,unit)
+    if not s.face then
+        s.face=s.f:CreateTexture(nil,"ARTWORK",nil,1)
+        s.face:SetAllPoints(s.icon)
+    end
+    local id=UnitGUID and UnitGUID(unit)
+    id=C.readable(id) and id or ""
+    local is=unit..":"..id..":"..(looks[unit] or 0)..":"..(looks.all or 0)
+    if s.faceIs~=is then s.faceIs=is; SetPortraitTexture(s.face,unit) end
+    s.face:Show()
+end
 local function fill(s,a,combo,key,layer)
     s.hp:Hide()
+    if s.face and not partyUnit(a) then s.face:Hide() end
     s.f:SetAlpha(1)
+    s.empty=nil
     s.spell,s.spellUnit=nil,nil
     if a==false then a=nil elseif not a then a=gameAction(key,layer) or native(combo,key,layer) end
+    s.tip=a
     if a and a.native then
         s.icon:SetDesaturated(s.grey or false)
         if a.art and a.art.atlas then
@@ -847,6 +887,7 @@ local function fill(s,a,combo,key,layer)
         return
     end
     if not a then
+        s.empty=true
         -- An empty slot may have just shown a range- or power-tinted spell.
         s.grey=nil
         s.icon:SetDesaturated(false)
@@ -862,13 +903,16 @@ local function fill(s,a,combo,key,layer)
     local unit=partyUnit(a)
     if unit then
         if UnitExists(unit) then
-            SetPortraitTexture(s.icon,unit)
+            s.icon:SetTexCoord(0,1,0,1)
+            s.icon:SetColorTexture(.12,.14,.17,1)
+            s.icon:SetVertexColor(1,1,1,1)
+            portrait(s,unit)
             local _,class=UnitClass(unit)
             local c=RAID_CLASS_COLORS and class and RAID_CLASS_COLORS[class]
             s.name:SetText(UnitName(unit) or "")
             if c then s.name:SetTextColor(c.r,c.g,c.b) end
             local dead=UnitIsDeadOrGhost(unit)
-            s.icon:SetDesaturated(dead and true or false)
+            s.face:SetDesaturated(dead and true or false)
             local rawHp,rawMax=UnitHealth(unit),UnitHealthMax(unit)
             local hp,max=number(rawHp),number(rawMax)
             if hp and max and max>0 then
@@ -883,7 +927,9 @@ local function fill(s,a,combo,key,layer)
                 end
             end
         else
-            s.icon:SetTexture(nil); s.icon:SetColorTexture(.12,.14,.17,1)
+            if s.face then s.face:Hide() end
+            s.icon:SetColorTexture(.12,.14,.17,1)
+            s.empty=true
             s.name:SetText(""); s.icon:SetDesaturated(false)
         end
         if s.text then s.text:SetText(UnitName(unit) or "") end
@@ -905,15 +951,107 @@ local function fill(s,a,combo,key,layer)
     cooldown(s,a)
 end
 
+-- Tooltips on the desktop's loose pads: what the button does now, as the
+-- mouse rests on it. Only hovering: clicks go through to the game, and an
+-- empty place doesn't take the mouse at all.
+local function spellId(v)
+    if tonumber(v) then return tonumber(v) end
+    if not v then return end
+    local ok,info=pcall(function() return C_Spell.GetSpellInfo(v) end)
+    return ok and type(info)=="table" and C.number(info.spellID) or nil
+end
+-- what a tooltip shows: one of the game's own ("spell", "item", "action",
+-- "unit" and its id), or none; and the button's name
+local function tipOf(s)
+    local a=s.tip
+    if not a then return end
+    local title=C.text(a.native and a.name or titleOf(a),"")
+    local unit=partyUnit(a)
+    if unit then
+        if UnitExists(unit) then return "unit",unit,title end
+        return
+    end
+    if a.t=="spell" or a.spell then
+        local id=spellId(a.spell or a.v)
+        if id then return "spell",id,title end
+    end
+    if a.t=="item" then return "item",tonumber(a.v),title end
+    if a.slot then return "action",a.slot,title end
+    if a.t=="macro" then
+        if a.smart or a.name=="Smart attack" then return "spell",(select(3,smartIcon())),title end
+        if a.radar and C.radar then
+            local _,_,_,itemID=C.radar.info(a.radar)
+            if itemID then return "item",itemID,title end
+            return nil,nil,title
+        end
+        local id=spellId(macroSpell(a))
+        if id then return "spell",id,title end
+        local item=tostring(a.v or ""):match("item:(%d+)")
+        if item then return "item",tonumber(item),title end
+    end
+    return nil,nil,title
+end
+local TIPCALL={spell="SetSpellByID",item="SetItemByID",action="SetAction",unit="SetUnit"}
+local function hideTip(s)
+    s.tipIs=nil
+    if GameTooltip and GameTooltip:GetOwner()==s.f then GameTooltip:Hide() end
+end
+local function showTip(s)
+    if not GameTooltip then return end
+    local kind,id,title=tipOf(s)
+    if not kind and (title or "")=="" then return hideTip(s) end
+    local is=table.concat({tostring(kind),tostring(id),title,s.keys or ""},"|")
+    if s.tipIs==is and GameTooltip:GetOwner()==s.f then return end
+    s.tipIs=is
+    GameTooltip:SetOwner(s.f,"ANCHOR_RIGHT")
+    local call=kind and GameTooltip[TIPCALL[kind]]
+    if not (call and id and pcall(call,GameTooltip,id)) then GameTooltip:SetText(title,1,.82,0) end
+    if s.keys then GameTooltip:AddLine(s.keys,.55,.8,1) end
+    GameTooltip:Show()
+end
+local function hoverable(s)
+    s.f:SetScript("OnEnter",function() s.over=true; showTip(s) end)
+    s.f:SetScript("OnLeave",function() s.over=nil; hideTip(s) end)
+    -- (OnEnter turns the mouse on: both off again, hovering as slots fill)
+    if s.f.SetMouseClickEnabled then s.f:SetMouseClickEnabled(false); s.f:SetMouseMotionEnabled(false) end
+    s.hovers=false
+end
+local KEYNAME={[""]="",["lb|"]="LB + ",["rb|"]="RB + ",["lbrb|"]="LB + RB + "}
+local LAYERKEY={bare="",lt="LT + ",rt="RT + ",ltrt="LT + RT + "}
+local function syncTip(s,key,layer,hold)
+    if s.hovers==nil then hoverable(s) end
+    local pre=hold~="" and KEYNAME[hold] or LAYERKEY[layer] or ""
+    s.keys=pre..LABEL[key]
+    local on=not s.empty and s.tip~=nil
+    if on~=s.hovers and s.f.SetMouseMotionEnabled then
+        s.hovers=on
+        s.f:SetMouseMotionEnabled(on)
+        if not on and s.over then s.over=nil; hideTip(s) end
+    end
+    if s.over then showTip(s) end
+end
+
 local LAYERNAME={bare="",lt="LT",rt="RT",ltrt="LT + RT"}
 local CONDNAME={F="Friendly target",H="Hostile",N=""}
+-- What a group shows while layer and hold are held, and if that's what the
+-- buttons do now.
+local function groupShows(g,layer,hold)
+    -- (both: the plain set gives its place to LT + RT and LB + RB)
+    if g.both and hold=="lbrb|" then return "bare",hold,true end
+    if g.both and hold=="" and layer=="ltrt" then return layer,"",true end
+    if g.hold and (hold==g.hold or not g.layer) then return "bare",g.hold,hold==g.hold end
+    return g.layer,"",hold=="" and layer==g.layer
+end
+C.padGroupShows=groupShows
 -- Redraws when what is held, the form, the target or the party changed
 -- (force: also every refresh, for cooldowns and health).
 function view:update(force)
     local now=GetTime()
-    self:slide(self.lastSlide and now-self.lastSlide or .016)
-    self.lastSlide=now
-    if C.cardsTick then C.cardsTick(self) end
+    if not self.loose then
+        self:slide(self.lastSlide and now-self.lastSlide or .016)
+        self.lastSlide=now
+        if C.cardsTick then C.cardsTick(self) end
+    end
     local P=C.pad
     if not (P and P.applied) then return end
     self:pressTick(now)
@@ -923,7 +1061,16 @@ function view:update(force)
     -- Wait briefly before drawing that intermediate layer. Binds stay immediate.
     if hold~=self.rawHold then self.rawHold,self.rawHoldAt=hold,now end
     if (hold=="lb|" or hold=="rb|") and now-self.rawHoldAt<.075 then
-        hold=self.lastHold=="lbrb|" and "lbrb|" or ""
+        hold=self.realHold=="lbrb|" and "lbrb|" or ""
+    end
+    self.realHold=hold
+    if self.group then
+        local on
+        layer,hold,on=groupShows(self.group,layer,hold)
+        if on~=self.active then
+            self.active=on
+            self.holder:SetAlpha(on and 1 or .6); self.band:SetAlpha(on and 1 or .6)
+        end
     end
     -- Triggers and the completed chord show immediately.
     if not force and layer==self.lastLayer and hold==self.lastHold and self.lookAt and now-self.lookAt<.095 then return end
@@ -1048,11 +1195,14 @@ function view:update(force)
             fill(s,a,P.combo(key,l,P.applied.mods) or P.KEYS[key],key,l)
             if s.icon then tint(s) end
         end
+        if self.loose then syncTip(s,key,layer,hold) end
+        -- (nothing on it: as faint as you want it)
+        if self.loose and s.empty then s.f:SetAlpha(C.desktopEmpty()) end
     end
     local parts={}
     if form~="none" then parts[#parts+1]=form:sub(1,1):upper()..form:sub(2) end
     if CONDNAME[cond]~="" then parts[#parts+1]=CONDNAME[cond] end
-    self.state:SetText(table.concat(parts," • "))
+    self.state:SetText((not self.group or self.group.layer=="bare") and table.concat(parts," • ") or "")
     self.layer:SetText(hold=="lb|" and "LB" or hold=="rb|" and "RB" or hold=="lbrb|" and "LB+RB" or LAYERNAME[layer])
 end
 do
@@ -1060,6 +1210,7 @@ do
     for _,e in ipairs({"SPELL_UPDATE_COOLDOWN","ACTIONBAR_UPDATE_COOLDOWN"}) do pcall(ev.RegisterEvent,ev,e) end
     ev:SetScript("OnEvent",function()
         if C.padView then C.padView.tintAt=nil end
+        for _,v in ipairs(looseViews) do v.tintAt=nil end
     end)
 end
 -- (for the Binds tab)

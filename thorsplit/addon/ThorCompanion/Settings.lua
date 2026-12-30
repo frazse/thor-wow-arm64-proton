@@ -101,6 +101,8 @@ local function hideSet(k)
     C.db.hideGame[k]=not C.db.hideGame[k]
     if C.hideGameFrames then C.hideGameFrames() end
 end
+local LAYOUTROW={label="Layout",choices={{"box","Window"},{"loose","Loose"}},
+    get=function() return C.desktopPrefs().on and "loose" or "box" end,set=function(v) C.setDesktop(v=="loose") end}
 local SCREENROWS={
     {head="Hide on the main screen (lit = hidden)"},
     {label="Always",toggles=HIDES,get=hideGet,set=hideSet},
@@ -110,6 +112,37 @@ local SCREENROWS={
     {label="Frames",toggles={{"target","Target"},{"party","Party"},{"raid","Raid"},{"chat","Chat"},{"tracker","Quest tracker"}},get=hideGet,set=hideSet},
     {label="Cast bar",choices={{"ours","Home's"},{"game","The game's"}},get=function() return C.db.gameCastbar=="show" and "game" or "ours" end,
         set=function(v) C.db.gameCastbar=v=="game" and "show" or nil; if C.syncGameCastbar then C.syncGameCastbar() end end},
+    {head="On a desktop, with one screen"},
+    LAYOUTROW,
+}
+-- (this tab while the desktop layout is on: what counts there)
+local DESKROWS={
+    {head="Loose pieces on the one screen (move them in the game's Edit Mode)"},
+    {label="Layout",choices=LAYOUTROW.choices,get=LAYOUTROW.get,set=LAYOUTROW.set},
+    {label="Pads show",choices={{"one","One set"},{"three","Three"},{"four","Four"},{"seven","All seven"}},
+        get=function() return C.desktopPads() end,set=function(v) C.setDesktopPads(v) end},
+    {label="Empty ones",choices={{0,"Hidden"},{.1,"10%"},{.2,"20%"},{.3,"30%"},{.5,"50%"},{1,"Solid"}},
+        get=function() return C.desktopEmpty() end,set=function(v) C.setDesktopEmpty(v) end},
+    {label="Pieces",toggles={{"pads","Pads"},{"xp","XP bar"},{"cast","Cast bar"},{"swing","Swing timers"},{"cooldowns","Cooldowns"},{"procs","Procs"}},
+        get=function(k) if k=="swing" then return C.desktopSwing() and C.desktopPiece("cast") end return C.desktopPiece(k) end,
+        set=function(k)
+            if k=="swing" then
+                local on=not (C.desktopSwing() and C.desktopPiece("cast"))
+                if on then C.setDesktopPiece("cast",true) end
+                C.desktopSwing(on) return
+            end
+            C.setDesktopPiece(k,not C.desktopPiece(k))
+        end},
+    {label="Also hide",toggles={{"xp","The game's XP"},{"swing","Game's swings"},{"tracker","Quest tracker"}},
+        get=function(k)
+            if k=="xp" then return not C.desktopPrefs().keepXP end
+            if k=="swing" then return C.desktopHides("swing") end return hideGet(k) end,
+        set=function(k)
+            if k=="tracker" then return hideSet(k) end
+            local d=C.desktopPrefs()
+            if k=="xp" then d.keepXP=not d.keepXP or nil else d.hideSwing=not d.hideSwing or nil end
+            if C.hideGameFrames then C.hideGameFrames() end
+        end},
 }
 local TOASTROWS={
     {head="Toast messages (lit = shown)"},
@@ -242,6 +275,9 @@ function settings:build(frame)
     self.rows={}
     self:rowsIn(self.general,ROWS,true)
     self:rowsIn(self.screen,SCREENROWS,false)
+    self.desk=CreateFrame("Frame",nil,frame)
+    self.desk:SetPoint("TOPLEFT"); self.desk:SetPoint("BOTTOMRIGHT",0,-36)
+    self:rowsIn(self.desk,DESKROWS,false)
     self.toasts=CreateFrame("Frame",nil,frame)
     self.toasts:SetPoint("TOPLEFT"); self.toasts:SetPoint("BOTTOMRIGHT",0,-36)
     local y=self:rowsIn(self.toasts,TOASTROWS,false)
@@ -314,7 +350,8 @@ function settings:refresh()
         if k==self.view then C.chrome(bg,"active") else C.chrome(bg,"choice") end
     end
     local binds=self.view=="binds"
-    self.general:SetShown(self.view=="general"); self.screen:SetShown(self.view=="screen"); self.toasts:SetShown(self.view=="toasts"); self.bindsFrame:SetShown(binds)
+    self.general:SetShown(self.view=="general"); local loose=C.desktopOn and C.desktopOn() or false
+    self.screen:SetShown(self.view=="screen" and not loose); self.desk:SetShown(self.view=="screen" and loose); self.toasts:SetShown(self.view=="toasts"); self.bindsFrame:SetShown(binds)
     if binds then
         if C.bindsPanel then C.bindsPanel:refresh() end
         return

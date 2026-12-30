@@ -819,6 +819,7 @@ end
 -- cooldowns there (db.toastPlace "second": on the dashboard). Always on the
 -- dashboard while you craft: you're looking there.
 function C.toastsOnMain()
+    if C.desktopOn and C.desktopOn() and not (page=="professions" and root and root:IsVisible()) then return true end
     return not (db and db.toastPlace=="second") and page~="professions" and root~=nil and root:IsVisible() and true or false
 end
 -- (in the rows' own scale; four of them just fit under the cooldowns)
@@ -843,7 +844,9 @@ local function layoutToasts()
         upgradeBox:SetPoint("BOTTOM",root,"BOTTOM",0,76+craftY)
     end
     local main=C.toastsOnMain()
-    local baseY=main and MAIN_Y or 76+craftY+upgradeOffset()
+    -- (the desktop layout has a place of its own for them)
+    local place=main and C.toastAnchor and C.toastAnchor() or nil
+    local baseY=place and 0 or main and MAIN_Y or 76+craftY+upgradeOffset()
     local rows,others=main and mainRows or toastRows,main and toastRows or mainRows
     if kept and #rows==0 then for i=1,MAX_TOASTS do rows[i]=C.makeToastRow(main) end end
     for _,row in ipairs(others) do row:Hide() end
@@ -851,8 +854,10 @@ local function layoutToasts()
         local row=rows[i]
         local item=toastFeed[i]
         if row and item then
+            local on=place or main and UIParent or root
+            if row:GetParent()~=on then row:SetParent(on); row:SetFrameStrata(main and "HIGH" or "DIALOG") end
             row:ClearAllPoints()
-            row:SetPoint("BOTTOM",main and UIParent or root,"BOTTOM",0,baseY+(i-1)*(TOAST_H+TOAST_GAP))
+            row:SetPoint("BOTTOM",on,"BOTTOM",0,baseY+(i-1)*(TOAST_H+TOAST_GAP))
             row.accent:SetColorTexture(item.r,item.g,item.b,1)
             row.icon:SetShown(item.icon~=nil)
             if item.icon then row.icon:SetTexture(item.icon) end
@@ -958,7 +963,7 @@ function C.makeToastRow(main)
     return f
 end
 function C.toast(msg,icon,r,g,b,opts)
-    if not root or not msg or msg=="" then return end
+    if not (root or C.desktopOn and C.desktopOn()) or not msg or msg=="" then return end
     if not toastDriver then
         toastDriver=CreateFrame("Frame",nil,UIParent)
         toastDriver:SetScript("OnUpdate",layoutToasts)
@@ -989,6 +994,10 @@ local function windowMode()
     return _G.ThorSplitBottom==nil
 end
 C.windowMode=windowMode
+-- The desktop layout (Desktop.lua): loose pieces on the one screen. The
+-- window stays closed then, until it's asked for (settings, binds).
+local boxOpen=false
+local function desktop() return C.desktopOn and C.desktopOn() or false end
 local function placeWindow()
     win:ClearAllPoints()
     local p=db.windowPos
@@ -1021,7 +1030,10 @@ local function window()
         db.windowScale=math.max(.4,math.min(1.6,(db.windowScale or .7)+d))
         placeWindow()
     end
-    local x=button(bar,"x",22,20,function() db.enabled=false; win:Hide() end)
+    local x=button(bar,"x",22,20,function()
+        if desktop() then boxOpen=false else db.enabled=false end
+        C.showWindow(false)
+    end)
     x:SetPoint("RIGHT",-2,0)
     local plus=button(bar,"+",22,20,function() size(.1) end)
     plus:SetPoint("RIGHT",x,"LEFT",-4,0)
@@ -1035,12 +1047,19 @@ end
 local function rootFree()
     return not InCombatLockdown() or not (root.IsProtected and root:IsProtected())
 end
+-- (the window holds it, so the same goes for that)
+function C.showWindow(on)
+    local w=on and window() or win
+    if not w or w:IsShown()==on then return end
+    if InCombatLockdown() and w.IsProtected and w:IsProtected() then return end
+    w:SetShown(on)
+end
 local function sync()
     local candidate=_G.ThorSplitBottom
     if windowMode() then
-        if db and db.enabled then window():Show(); candidate=win.area
-        else candidate=nil; if win then win:Hide() end end
-    elseif win then win:Hide() end
+        if db and db.enabled and (boxOpen or not desktop()) then C.showWindow(true); candidate=win.area
+        else candidate=nil; C.showWindow(false) end
+    else C.showWindow(false) end
     if not db or not db.enabled or not candidate or not candidate:IsVisible() then
         if root and rootFree() then root:Hide() end
         if C.syncMinimapDock then C.syncMinimapDock(false) end
@@ -1075,6 +1094,13 @@ local function sync()
     if dirty then dirty=false; refresh() end
     updateNative()
 end
+-- The dashboard on a page of it (in the desktop layout: its window).
+function C.openWindow(id)
+    if not db then return end
+    db.enabled=true; boxOpen=true; dirty=true; sync()
+    if root then selectPage(id) end
+end
+C.syncDashboard=function() boxOpen=desktop() and boxOpen; dirty=true; sync() end
 local subscribedPS
 local function subscribePolestar()
     local ps=_G.Polestar
@@ -1098,7 +1124,7 @@ end
 local castHide=CreateFrame("Frame"); castHide:Hide()
 local castParents={}
 function C.syncGameCastbar()
-    local hide=db and db.gameCastbar~="show" and not windowMode()
+    local hide=db and db.gameCastbar~="show" and (not windowMode() or C.desktopHides and C.desktopHides("cast")) and true or false
     for _,name in ipairs({"PlayerCastingBarFrame","CastingBarFrame","PetCastingBarFrame"}) do
         local f=_G[name]
         if f and f.SetParent then
@@ -1264,8 +1290,16 @@ SlashCmdList.THORCOMPANION=function(arg)
     if not db then return end
     local cmd=(arg or ""):lower():match("^%s*(%S*)")
     if cmd=="off" then db.enabled=false; sync()
+    elseif cmd=="desktop" and C.desktopCommand then
+        C.desktopCommand((arg or ""):lower():match("^%s*%S+%s+(%S+)"))
+        boxOpen=false; dirty=true; sync()
+    elseif desktop() and cmd=="" and db.enabled then
+        -- (the window with the settings and binds: open, closed)
+        boxOpen=not boxOpen; dirty=true; sync()
+        if boxOpen and root then selectPage("settings") end
     elseif cmd=="on" or cmd=="" then
         db.enabled=true; dirty=true; sync()
+        if desktop() then return end
         if not root or not root:IsVisible() then say("Waiting for the v2 bottom canvas. Use /thorsplit mode v2.") end
     elseif cmd=="combat" then
         local mode=(arg or ""):lower():match("^%s*%S+%s+(%S+)")
@@ -1371,7 +1405,7 @@ SlashCmdList.THORCOMPANION=function(arg)
         local ok,msg=C.setMinimapMode(mode)
         if ok then dirty=true; sync(); say(C.minimapDockStatus()) else say(msg) end
     elseif modules[cmd] then
-        db.enabled=true; dirty=true; sync()
+        db.enabled=true; boxOpen=true; dirty=true; sync()
         db.page=cmd
         if root then selectPage(cmd) end
     else say("on | off | home | map | guide | quests | bags | character | pad | mapsource world/native | homemap native/world | fog on/off/r g b | minimap native/plain/fit/custom/status | worldmap native/custom/status/debug | combat on/off/status") end

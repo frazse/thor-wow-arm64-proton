@@ -142,6 +142,7 @@ Forever Leveling BiS (FLB).
   (`C.findKind("repair")`) for worn gear.
 - Find, Guide, Dungeon: Polestar at run time — Find, Training and Guides;
   the guide; the dungeon view and Dungeon card.
+- Desktop: the loose layout for one screen (alpha.391).
 - Quests, Inventory, Character, Home, Hide, Radar, MinimapDock, MapMarkers,
   WorldMapDock and the others: as their names say.
 
@@ -152,6 +153,38 @@ Forever Leveling BiS (FLB).
 
 ## Waiting for the user to test
 
+- alpha.399: the cooldown row keeps its spells whatever you target (it followed the
+  friendly / hostile bind sets, so a running cooldown went away with the target).
+- alpha.398: the desktop's cast bar shows the swing timers too, as on Home (`buildSwing`,
+  `castRow` in Home.lua, shared): in its place while you fight and don't cast, a thin strip
+  under a cast. The game's own are hidden then (Pieces > Swing timers).
+- alpha.397, the desktop layout: an XP bar along the lower edge of the screen (`C.xpBar`,
+  shared with Home; the game's XP and reputation bars are hidden with it, unless
+  "The game's XP" is unlit, and stay at the highest level); how solid buttons with
+  nothing on them are (`C.desktopEmpty`, 30 %, also party places with nobody); the L3 - R3
+  row as big as the other buttons.
+- alpha.396: "Three groups" for the loose pads (`/thorcompanion desktop three`): LT / LB,
+  plain, RT / RB, where the plain ones give their place to LT+RT / LB+RB while held.
+- alpha.395: tooltips on the loose pads (`syncTip`, `tipOf` in PadView.lua): the game's
+  own for the spell, item or party member the button has now, and its keys. Hovering
+  only: clicks go through to the game, empty places don't take the mouse.
+- alpha.394: the hidden controller bar no longer answers the mouse (tooltips and
+  clicks on buttons you can't see; `syncBarMouse` in Hide.lua), on the Thor too.
+- alpha.393: portraits on the pads have a texture of their own and are painted only
+  when the unit or its looks changed (`portrait` in PadView.lua). WoW crashed on the PC
+  (ACCESS_VIOLATION on a background thread) as LB showed them; that this was the cause is
+  a guess, the report names no job.
+- alpha.392: the loose pads show one set, four groups (LT / LB, plain, RT / RB, LT+RT /
+  LB+RB: a bumper's set takes the trigger's place while held) or all seven
+  (`C.newPadView(dock,row,true,group)`, `C.setDesktopPads`, `/thorcompanion desktop four`).
+  The Main screen tab shows only what counts there; a page in the game's Options > AddOns.
+- alpha.391: the desktop layout (Desktop.lua, `/thorcompanion desktop on`, Settings >
+  Main screen > Layout), only in window mode: pads (`C.newPadView(..,true)`: no cards,
+  nothing secure), cast bar (`C.castBar`, shared with Home), procs, cooldowns and toasts
+  stand loose; the game's controller bar and cast bar are hidden, the rest of its UI is
+  left alone. Moved and sized while the game's Edit Mode is open (`EventRegistry`
+  `EditMode.Enter` / `.Exit`), with our own handles, kept in
+  `ThorCompanionAccountDB.desktop`. The window opens with `/thorcompanion`.
 - alpha.390: before that view, the whole trip for 3 seconds (`C.routeOverview`): once
   per flight, again on a tap on Objective. Also when the goal is on another continent.
 - alpha.389: with a flight on the way, Guide's Objective view shows you and the
