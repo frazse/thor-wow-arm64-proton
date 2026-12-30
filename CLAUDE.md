@@ -152,6 +152,8 @@ Forever Leveling BiS (FLB).
 
 ## Waiting for the user to test
 
+- alpha.384: close up, cities show the minimap terrain and floor plan instead of
+  Blizzard's parchment city map (`canvas:draw`; Zoom detail Off keeps the old).
 - alpha.383: that view stays clear of the buttons on the map (`canvas.pads`,
   `canvas:frameBox`); the route joins your arrow up to 80 yards off it.
 - alpha.382: the Objective view (and Death) keeps the whole way ahead in view

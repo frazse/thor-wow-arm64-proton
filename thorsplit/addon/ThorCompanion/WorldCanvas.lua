@@ -306,7 +306,9 @@ function canvas:zoomBy(f)
 end
 function C.worldDetailAlpha(w)
     if not (C.db and C.db.detailMap~=false and w and w.cid and CONT_INST[w.cid]) then return 0 end
-    local z0=(w.playerZone and w:zoneZoom(w.playerZone)) or 6
+    -- (a city is small: framed by it, the terrain would come far too late)
+    local pz=w.playerZone
+    local z0=(pz and pz.area>=CITY_AREA and w:zoneZoom(pz)) or 6
     local from=math.max(6.5,z0*1.1)
     local full=math.min(24,from*1.85)
     local t=clamp((w.z-from)/math.max(.5,full-from),0,1)
@@ -797,11 +799,26 @@ function canvas:draw()
     -- first, then the player's zone when standing in overlapping bounds,
     -- else the smallest zone rectangle there.
     local named=self:zoneAt(self.cx,self.cy)
+    -- Close up, the game's minimap terrain replaces the painted maps; in a
+    -- city that map's parchment, frame and name banner go altogether.
+    local mg=self.mini
+    local detailOn=C.db and C.db.detailMap~=false
+    local detailAlpha=C.worldDetailAlpha(self)
+    local detail=clamp(detailAlpha/.92,0,1)
+    local tx0,tx1,ty0,ty1
+    if mg and mg.tiles and detailAlpha>.01 then
+        tx0=math.max(0,math.floor((l-mg.ox)/mg.tw)+32)
+        tx1=math.min(63,math.floor((l+sx-mg.ox)/mg.tw)+32)
+        ty0=math.max(0,math.floor((t-mg.oy)/mg.th)+32)
+        ty1=math.min(63,math.floor((t+sy-mg.oy)/mg.th)+32)
+        if tx1<tx0 or ty1<ty0 or (tx1-tx0+1)*(ty1-ty0+1)>64 then tx0=nil end
+    end
     for _,zone in ipairs(self.zones) do
         local width=(zone.x1-zone.x0)/sx*self.w
         local alpha=clamp((width-DETAIL_FROM)/(DETAIL_FULL-DETAIL_FROM),0,1)
         local visible=zone.x1>l and zone.x0<l+sx and zone.y1>t and zone.y0<t+sy
             and self:showsZone(zone)
+        if tx0 and zone.area<CITY_AREA then alpha=alpha*(1-detail) end
         local n,m=0,0
         if alpha>0 and visible then
             local d=zone.d
@@ -836,32 +853,22 @@ function canvas:draw()
         for i=m+1,#zone.basePool do zone.basePool[i]:Hide() end
     end
     local mk=0
-    local mg=self.mini
-    local detailAlpha=C.worldDetailAlpha(self)
-    local miniAlpha=(mg and mg.tiles and not (named and UNDERGROUND[named.id])) and detailAlpha or 0
-    if mg and mg.tiles and miniAlpha>.01 then
-        local tx0=math.max(0,math.floor((l-mg.ox)/mg.tw)+32)
-        local tx1=math.min(63,math.floor((l+sx-mg.ox)/mg.tw)+32)
-        local ty0=math.max(0,math.floor((t-mg.oy)/mg.th)+32)
-        local ty1=math.min(63,math.floor((t+sy-mg.oy)/mg.th)+32)
-        if tx1>=tx0 and ty1>=ty0 and (tx1-tx0+1)*(ty1-ty0+1)<=64 then
-            for tx=tx0,tx1 do
-                local x0=mg.ox+(tx-32)*mg.tw
-                for ty=ty0,ty1 do
-                    local fid=mg.tiles[tx*64+ty]
-                    if fid then
-                        mk=mk+1
-                        local y0=mg.oy+(ty-32)*mg.th
-                        local layer={ox=x0,oy=y0,sx=mg.tw,sy=mg.th,w=1,h=1}
-                        place(self,texture(self,self.miniPool,mk),fid,layer,0,0,1,1,1,1,miniAlpha,"ARTWORK",1,MINI_TINT)
-                    end
+    if tx0 then
+        for tx=tx0,tx1 do
+            local x0=mg.ox+(tx-32)*mg.tw
+            for ty=ty0,ty1 do
+                local fid=mg.tiles[tx*64+ty]
+                if fid then
+                    mk=mk+1
+                    local y0=mg.oy+(ty-32)*mg.th
+                    local layer={ox=x0,oy=y0,sx=mg.tw,sy=mg.th,w=1,h=1}
+                    place(self,texture(self,self.miniPool,mk),fid,layer,0,0,1,1,1,1,detailAlpha,"ARTWORK",1,MINI_TINT)
                 end
             end
         end
     end
     for i=mk+1,#self.miniPool do self.miniPool[i]:Hide() end
     local ik,focus=0,0
-    local detailOn=C.db and C.db.detailMap~=false
     local function drawIndoorPics(pics,alpha)
         local n=#pics
         for idx,p in ipairs(pics) do
@@ -875,9 +882,12 @@ function canvas:draw()
     if detailOn and mg then
         local cityID=(named and UNDERGROUND[named.id] and named.id)
             or (self.playerZone and UNDERGROUND[self.playerZone.id] and self:showsZone(self.playerZone) and self.playerZone.id)
+            or (self.goalZone and UNDERGROUND[self.goalZone.id] and self.goalZone.id)
         local city=cityID and self.cityMinimap and self.cityMinimap[cityID]
         if city and detailAlpha>.01 and city.x1>l and city.x0<l+sx and city.y1>t and city.y0<t+sy then
-            drawIndoorPics(city.pics,detailAlpha)
+            drawIndoorPics(city.pics,detail)
+            -- (the mountain or ruins above it, darkened: more while you're in there)
+            focus=detail*(self.playerZone and self.playerZone.id==cityID and .95 or .55)
         end
         local px,py
         if indoors then px,py=C.playerPosition(self.cid) end
