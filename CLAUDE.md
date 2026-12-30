@@ -153,6 +153,8 @@ Forever Leveling BiS (FLB).
 
 ## Waiting for the user to test
 
+- alpha.415: the map round an indoor floor plan or an underground city is no longer darkened
+  (`caveDim` is gone); the plan is drawn solid on top as before.
 - alpha.414: the Objective view fits you and the one area Polestar leads to (the region drawn
   round the goal), not the goal's other areas nearby.
 - alpha.413: the Objective view holds all of the area drawn round the goal, alternative

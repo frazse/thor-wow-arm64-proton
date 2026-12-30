@@ -171,10 +171,6 @@ function C.newWorldCanvas(parent,w,h)
     art:SetSize(w,h)
     if art.SetClipsChildren then pcall(art.SetClipsChildren,art,true) end
     self.back=C.fill(art,.075,.08,.09)
-    self.caveDim=art:CreateTexture(nil,"ARTWORK",nil,4)
-    self.caveDim:SetColorTexture(.05,.035,.02,1)
-    self.caveDim:SetAllPoints(art)
-    self.caveDim:Hide()
     self.note=C.label(art,15)
     self.note:SetPoint("CENTER")
     self.note:SetText("Map unavailable")
@@ -824,7 +820,6 @@ function canvas:draw()
         for _,t in ipairs(self.basePool) do t:Hide() end
         for _,t in ipairs(self.miniPool) do t:Hide() end
         for _,t in ipairs(self.indoorPool) do t:Hide() end
-        if self.caveDim then self.caveDim:Hide() end
         for _,zone in ipairs(self.zones) do self:hideZone(zone) end
         self.note:SetText(self.cid and "Map artwork unavailable" or "Map unavailable")
         self.name:SetText(""); self.nameBg:Hide()
@@ -929,7 +924,7 @@ function canvas:draw()
     end
     for i=bn+1,#self.basePool do self.basePool[i]:Hide() end
     for i=mk+1,#self.miniPool do self.miniPool[i]:Hide() end
-    local ik,focus=0,0
+    local ik=0
     local function drawIndoorPics(pics,alpha)
         local n=#pics
         for idx,p in ipairs(pics) do
@@ -947,8 +942,6 @@ function canvas:draw()
         local city=cityID and self.cityMinimap and self.cityMinimap[cityID]
         if city and detailAlpha>.01 and city.x1>l and city.x0<l+sx and city.y1>t and city.y0<t+sy then
             drawIndoorPics(city.pics,detail)
-            -- (the mountain or ruins above it, darkened: more while you're in there)
-            focus=detail*(self.playerZone and self.playerZone.id==cityID and .95 or .55)
         end
         local px,py
         if indoors then px,py=C.playerPosition(self.cid) end
@@ -956,20 +949,13 @@ function canvas:draw()
         self.activeIndoor=active
         if active and active.x1>l and active.x0<l+sx and active.y1>t and active.y0<t+sy then
             local fill=math.min(sx/(active.x1-active.x0),sy/(active.y1-active.y0))
-            -- (seen from far off it's drawn small, without darkening the rest)
             if fill<=40 then
                 local tz=clamp((15-fill)/3,.82,1)
-                if fill<=14 then focus=math.max(focus,tz) end
                 drawIndoorPics(active.pics,tz*.96)
             end
         end
     else
         self.activeIndoor=nil
-    end
-    self.indoorCaveActive=focus>.01
-    if self.caveDim then
-        if focus>.01 then self.caveDim:SetAlpha(.55*focus); self.caveDim:Show()
-        else self.caveDim:Hide() end
     end
     for i=ik+1,#self.indoorPool do self.indoorPool[i]:Hide() end
     local info=not named and C_Map.GetMapInfo and C_Map.GetMapInfo(self.cid)
