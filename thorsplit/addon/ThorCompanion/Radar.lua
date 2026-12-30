@@ -27,6 +27,7 @@ local function spellName(id)
     return (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)) or (GetSpellInfo and GetSpellInfo(id))
 end
 local function spellIcon(id)
+    if not id then return end -- (the game raises an error for no spell)
     return (C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(id)) or (GetSpellTexture and GetSpellTexture(id))
 end
 local function readable(v) return not (issecretvalue and issecretvalue(v)) end

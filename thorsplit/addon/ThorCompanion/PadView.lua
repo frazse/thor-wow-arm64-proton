@@ -433,6 +433,8 @@ local function inMelee()
     return r and r~=0 and true or false
 end
 function smartIcon()
+    -- (in a druid's forms: always claws, whatever is worn)
+    local claw,formed=C.meleeIcon()
     -- (the same test as the bind's [equipped:...]: the game's type names)
     -- (shooting the wand right now counts too)
     local wand=C.equippedType(19)
@@ -443,13 +445,13 @@ function smartIcon()
         local n=(C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)) or (GetSpellInfo and (GetSpellInfo(id)))
         return (type(n)=="string" and n~="" and n) or en
     end
-    if wand then return spellTex(5019) or GetInventoryItemTexture("player",18),nameOf(5019,"Shoot"),5019 end
-    if ranged and UnitExists("target") and UnitCanAttack("player","target") and not UnitIsDead("target") and not inMelee() then
+    if wand and not formed then return spellTex(5019) or GetInventoryItemTexture("player",18),nameOf(5019,"Shoot"),5019 end
+    if ranged and not formed and UnitExists("target") and UnitCanAttack("player","target") and not UnitIsDead("target") and not inMelee() then
         local id=(ranged~=16 and known(75)) and 75 or RANGEDSPELL[ranged]
         local EN={[75]="Auto Shot",[2480]="Shoot Bow",[7918]="Shoot Gun",[7919]="Shoot Crossbow",[2764]="Throw"}
         return spellTex(id) or GetInventoryItemTexture("player",18),nameOf(id,EN[id]),id
     end
-    return (GetInventoryItemTexture and GetInventoryItemTexture("player",16)) or spellTex(6603) or "Interface\\Icons\\Ability_SteelMelee",nameOf(6603,"Attack"),6603
+    return claw or spellTex(6603) or "Interface\\Icons\\Ability_SteelMelee",nameOf(6603,"Attack"),6603
 end
 local function iconOf(a)
     if a.t=="spell" then
@@ -471,7 +473,12 @@ local function iconOf(a)
     if item then return (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(tonumber(item))) or QUESTION end
     local spell=tostring(a.v or ""):match("^#showtooltip%s+([^\n]+)") or tostring(a.v or ""):match("/cast%s+([^\n;]+)")
     if spell then
-        local t=(C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(spell)) or (GetSpellTexture and GetSpellTexture(spell))
+        local t=spellTex(spell)
+        -- ("Healing Touch(Rank 1)": the plain name's picture, without conditions)
+        if not t then
+            local plain=spell:gsub("%b[]",""):gsub("%s*%(.-%)",""):match("^%s*([^;]-)%s*$") or ""
+            t=plain~="" and spellTex(plain)
+        end
         if t then return t end
     end
     return QUESTION
@@ -1165,7 +1172,7 @@ function view:update(force)
                 local btn=bars and bars.bare and i and bars.bare[i]
                 local interacting=smartX=="interact"
                 local icon=interacting and BINDICON.INTERACTTARGET
-                    or GetInventoryItemTexture("player",16) or spellTex(6603)
+                    or C.meleeIcon() or spellTex(6603)
                 a={native=true,art=interacting and mirror(btn) or nil,
                     icon=icon,name=interacting and "Interact" or smartX=="melee" and "Attack" or "",
                     spell=smartX=="melee" and 6603 or nil,spellUnit=smartX=="melee" and smartUnit or nil}

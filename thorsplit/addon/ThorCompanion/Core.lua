@@ -52,6 +52,15 @@ function C.slotCooldown(cd,slot,includeGCD)
     local okT,start,dur=times(A and A.GetActionCooldown,GetActionCooldown,slot)
     swipe(cd,okD,object,okT,start,dur,includeGCD)
 end
+-- The picture of a plain melee attack: claws in a druid's forms (the icons
+-- the game itself gives each form), else the main hand weapon.
+local FORMATTACK={[1]=132116,[5]=132143,[8]=132143} -- cat, bear, dire bear
+function C.meleeIcon()
+    local ok,form=pcall(GetShapeshiftFormID or function() end)
+    form=ok and C.number(form)
+    if form and FORMATTACK[form] then return FORMATTACK[form],true end
+    return GetInventoryItemTexture and GetInventoryItemTexture("player",16) or nil
+end
 function C.label(parent,size,color)
     local f=parent:CreateFontString(nil,"OVERLAY","GameFontNormal")
     f:SetFont(STANDARD_TEXT_FONT,size,"")

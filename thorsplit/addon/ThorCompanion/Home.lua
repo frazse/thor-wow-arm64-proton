@@ -733,7 +733,7 @@ function swingLive(self,casting)
         fill(self.swingOH,second,"Off hand",-14,13,.55,.58,.62,false)
     else
         local ranged=first==rg
-        local icon=(GetInventoryItemTexture and GetInventoryItemTexture("player",ranged and 18 or 16))
+        local icon=(ranged and GetInventoryItemTexture and GetInventoryItemTexture("player",18)) or (not ranged and C.meleeIcon())
             or (C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(ranged and 75 or 6603))
             or (GetSpellTexture and GetSpellTexture(ranged and 75 or 6603))
         fill(self.swingMH,first,ranged and "Ranged" or "Main hand",0,27,ranged and .45 or .80,.78,ranged and .45 or .70,setSwingIcon(icon))

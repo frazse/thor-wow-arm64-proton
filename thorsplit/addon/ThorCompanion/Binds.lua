@@ -111,6 +111,7 @@ local function spells()
     table.sort(out,function(a,b) return a.name<b.name end)
     return out
 end
+C.bookSpells=spells
 -- Items in your bags that do something when used.
 local function items()
     local out,seen={},{}

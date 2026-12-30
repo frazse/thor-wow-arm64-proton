@@ -1393,10 +1393,79 @@ local function rectDistSq(x,y,b)
     local dy=y<b.y0 and (b.y0-y) or (y>b.y1 and (y-b.y1) or 0)
     return dx*dx+dy*dy
 end
+-- The places a goal's mobs or objects are, as Polestar lists them: the
+-- list, the one its arrow leads to, their map and frame. For a goal picked
+-- from the step's list, from the guide's own step.
+local function goalSpots(target,picked)
+    if type(target.spots)=="table" then return target.spots,C.number(target.spot),target.map,target.f end
+    local e=picked and ps() and ps().Engine
+    if not (e and e.GetGuide and e.GetStepIndex and C.number(target.index)) then return end
+    local ok,g=pcall(e.GetGuide)
+    local fine,idx=pcall(e.GetStepIndex)
+    local step=ok and fine and type(g)=="table" and type(g.steps)=="table" and g.steps[idx]
+    local goal=type(step)=="table" and type(step.goals)=="table" and step.goals[target.index]
+    if type(goal)=="table" and type(goal.spots)=="table" and goal.map==target.map then return goal.spots,nil,goal.map,goal.f end
+end
+-- The box around the places near the goal: from the one the arrow leads to,
+-- each next one within SPOT_GAP yards of those joins, nearest first, while
+-- the whole stays under SPOT_SPAN across (camps at the far end of the zone
+-- would only zoom the map out). Places the arrow never picks by itself stay
+-- out. Kept until the arrow leads to another place.
+local SPOT_GAP,SPOT_SPAN,SPOT_PAD=200,1200,25
+local spotsBox={}
+local function spotArea(cid,gx,gy,target,picked)
+    local spots,at,map,f=goalSpots(target,picked)
+    local compat=ps() and ps().Compat
+    if not (spots and #spots>0 and map and compat and compat.MapToWorld) then return end
+    local o=spotsBox
+    if o.spots==spots and o.cid==cid and o.at==at and o.gx==gx and o.gy==gy then return o.box end
+    local list,seed,bestD={},nil,nil
+    for i=1,math.min(#spots,500) do
+        local s=spots[i]
+        local x,y=C.number(s.x),C.number(s.y)
+        local ok,c,wx,wy=pcall(compat.MapToWorld,map,x,y,f)
+        local mx,my
+        if ok and c and wx and wy then mx,my=worldToMap(cid,c,wx,wy) end
+        if mx and my then
+            local d=(mx-gx)^2+(my-gy)^2
+            local p={c=c,x=wx,y=wy,r=C.number(s.r) or 0,alt=s.alt}
+            if i==at then seed,bestD=p,-1
+            elseif not bestD or d<bestD then seed,bestD=p,d end
+            list[#list+1]=p
+        end
+    end
+    if not seed then return end -- (not known yet: asked again)
+    local x0,x1,y0,y1=seed.x-seed.r,seed.x+seed.r,seed.y-seed.r,seed.y+seed.r
+    for _,p in ipairs(list) do p.gap=math.huge end
+    local last=seed; seed.done=true
+    while last do
+        local near
+        for _,p in ipairs(list) do
+            if not p.done and not p.alt and p.c==seed.c then
+                local gap=math.sqrt((p.x-last.x)^2+(p.y-last.y)^2)-p.r-last.r
+                if gap<p.gap then p.gap=gap end
+                if p.gap<=SPOT_GAP and (not near or p.gap<near.gap) then near=p end
+            end
+        end
+        last=nil
+        if near then
+            near.done=true
+            local a0,a1=math.min(x0,near.x-near.r),math.max(x1,near.x+near.r)
+            local b0,b1=math.min(y0,near.y-near.r),math.max(y1,near.y+near.r)
+            if a1-a0<=SPOT_SPAN and b1-b0<=SPOT_SPAN then x0,x1,y0,y1=a0,a1,b0,b1 end
+            last=near
+        end
+    end
+    local box=polyBounds(cid,seed.c,{x0-SPOT_PAD,y0-SPOT_PAD,x1+SPOT_PAD,y0-SPOT_PAD,x1+SPOT_PAD,y1+SPOT_PAD,x0-SPOT_PAD,y1+SPOT_PAD})
+    spotsBox={spots=spots,cid=cid,at=at,gx=gx,gy=gy,box=box}
+    return box
+end
 -- Connected objective region around (gx, gy) on continent cid: frames the
 -- whole active spawn area without merging separated camps on the zone map.
 local function activeAreaBox(cid,gx,gy,target,useNavAreas)
     if not (cid and gx and gy and target) then return end
+    local around=spotArea(cid,gx,gy,target,not useNavAreas)
+    if around then return around end
     local p=ps()
     local boxes={}
     if useNavAreas and p and p.Pins and p.Pins.GetLayer then
@@ -1406,14 +1475,15 @@ local function activeAreaBox(cid,gx,gy,target,useNavAreas)
             if b then boxes[#boxes+1]=b end
         end
     end
+    local seed,bestD
     if #boxes>0 then
-        local seed,bestD
         for i,b in ipairs(boxes) do
             if b.poly and inPoly(gx,gy,b.poly) then seed=i; break end
             local d=rectDistSq(gx,gy,b)
             if d<=4 and (not bestD or d<bestD) then seed,bestD=i,d end
         end
-        if not seed then return end
+    end
+    if seed then
         local seen={[seed]=true}
         local q={seed}
         local s0=boxes[seed]

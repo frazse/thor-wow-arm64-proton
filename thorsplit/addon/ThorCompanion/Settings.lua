@@ -256,10 +256,10 @@ function settings:build(frame)
     -- General | Binds
     self.view="general"
     self.tabs={}
-    for i,v in ipairs({{"general","General"},{"screen","Main screen"},{"toasts","Toasts"},{"binds","Binds"}}) do
-        local b,bg,lab=C.button(frame,v[2],100,26,function() self:closeDropdown(); self.view=v[1]; C.refresh() end)
+    for i,v in ipairs({{"general","General"},{"screen","Main screen"},{"toasts","Toasts"},{"cooldowns","Cooldowns"},{"binds","Binds"}}) do
+        local b,bg,lab=C.button(frame,v[2],82,26,function() self:closeDropdown(); self.view=v[1]; C.refresh() end)
         -- (up in the page's header)
-        b:SetPoint("BOTTOMRIGHT",frame,"TOPRIGHT",-(4-i)*104-10,14)
+        b:SetPoint("BOTTOMRIGHT",frame,"TOPRIGHT",-(5-i)*86-10,14)
         lab:SetFont(STANDARD_TEXT_FONT,13,"")
         self.tabs[v[1]]=bg
     end
@@ -287,9 +287,62 @@ function settings:build(frame)
     try:SetPoint("TOPLEFT",LABELW,-y-12)
     self.toastNote=C.label(self.toasts,12,{.62,.69,.75})
     self.toastNote:SetPoint("LEFT",try,"RIGHT",12,0)
+    self:buildCooldowns(frame)
     self.status=C.label(self.general,12,{.9,.75,.45})
     self.status:SetPoint("BOTTOMLEFT",4,4)
     self.status:SetWidth(568)
+end
+-- Cooldowns: which show in the row on the main screen, and when
+local CDPAGE,CDROW=11,28
+local WHEN={{"always","Always"},{"combat","In combat"},{"calm","Out of combat"},{"off","Never"}}
+function settings:buildCooldowns(frame)
+    local f=CreateFrame("Frame",nil,frame)
+    f:SetPoint("TOPLEFT"); f:SetPoint("BOTTOMRIGHT",0,-36)
+    self.cds=f; self.cdPage=1; self.cdRows={}
+    local t=C.label(f,14,{.85,.71,.35}); t:SetPoint("TOPLEFT",2,-6)
+    self.cdHead=t
+    for i=1,CDPAGE do
+        local y=26+(i-1)*CDROW
+        local r={pills={}}
+        r.f=CreateFrame("Frame",nil,f); r.f:SetPoint("TOPLEFT",0,-y); r.f:SetSize(576,CDROW)
+        r.icon=r.f:CreateTexture(nil,"ARTWORK"); r.icon:SetPoint("LEFT",4,0); r.icon:SetSize(22,22); r.icon:SetTexCoord(.08,.92,.08,.92)
+        r.name=C.label(r.f,13,{.85,.89,.93}); r.name:SetPoint("LEFT",32,0); r.name:SetWidth(188)
+        if r.name.SetMaxLines then r.name:SetMaxLines(1) end
+        for k,w in ipairs(WHEN) do
+            local b,bg,lab=C.button(r.f,w[2],84,22,function()
+                if not r.spell then return end
+                C.setCooldownWhen(r.spell,w[1]); C.refresh()
+            end)
+            b:SetPoint("LEFT",224+(k-1)*88,0)
+            lab:SetFont(STANDARD_TEXT_FONT,11,"")
+            r.pills[k]={bg=bg,key=w[1]}
+        end
+        self.cdRows[i]=r
+    end
+    local function turn(d) self.cdPage=self.cdPage+d; C.refresh() end
+    local y=26+CDPAGE*CDROW+6
+    self.cdPrev=C.button(f,"Previous",90,26,function() turn(-1) end); self.cdPrev:SetPoint("TOPLEFT",4,-y)
+    self.cdNext=C.button(f,"Next",90,26,function() turn(1) end); self.cdNext:SetPoint("TOPLEFT",100,-y)
+    self.cdNote=C.label(f,12,{.62,.69,.75}); self.cdNote:SetPoint("TOPLEFT",200,-y-6); self.cdNote:SetWidth(372)
+end
+function settings:refreshCooldowns()
+    local list=C.cooldownChoices()
+    local pages=math.max(1,math.ceil(#list/CDPAGE))
+    self.cdPage=math.max(1,math.min(pages,self.cdPage))
+    self.cdHead:SetText("Cooldowns of 20 seconds or more, and when they show")
+    for i,r in ipairs(self.cdRows) do
+        local c=list[(self.cdPage-1)*CDPAGE+i]
+        r.spell=c and c.name or nil
+        r.f:SetShown(c~=nil)
+        if c then
+            r.icon:SetTexture((C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(c.id)) or "Interface/Icons/INV_Misc_QuestionMark")
+            r.name:SetText(c.name)
+            for _,p in ipairs(r.pills) do C.chrome(p.bg,p.key==c.when and "active" or "choice") end
+        end
+    end
+    self.cdPrev:SetShown(pages>1); self.cdNext:SetShown(pages>1)
+    self.cdNote:SetText(C.db.mainCooldowns==false and "The row is switched off: /thorcompanion cooldowns on"
+        or #list==0 and "No spells with a long cooldown yet." or pages>1 and ("Page "..self.cdPage.." of "..pages..". The row holds 10 at a time.") or "The row holds 10 at a time.")
 end
 function settings:rowsIn(frame,list,useDrops)
     local y,col=0,0
@@ -352,6 +405,8 @@ function settings:refresh()
     local binds=self.view=="binds"
     self.general:SetShown(self.view=="general"); local loose=C.desktopOn and C.desktopOn() or false
     self.screen:SetShown(self.view=="screen" and not loose); self.desk:SetShown(self.view=="screen" and loose); self.toasts:SetShown(self.view=="toasts"); self.bindsFrame:SetShown(binds)
+    self.cds:SetShown(self.view=="cooldowns")
+    if self.view=="cooldowns" then self:refreshCooldowns() return end
     if binds then
         if C.bindsPanel then C.bindsPanel:refresh() end
         return

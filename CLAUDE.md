@@ -153,6 +153,21 @@ Forever Leveling BiS (FLB).
 
 ## Waiting for the user to test
 
+- alpha.405: the attack button and the swing timer show claws in bear and cat form
+  (`C.meleeIcon`, the icons of the game's SpellShapeshiftForm table), not the weapon.
+- alpha.404: a spell with a version per form (Feral Charge, Feral Charge (Cat)) is one icon
+  and one line in the cooldown row and its settings, with the picture for your form (`cdFamily`).
+- alpha.403: Settings > Cooldowns: every spell of yours with a cooldown of 20 s or more
+  (`C.cooldownChoices`, pads first, then the spellbook) and when it shows in the row: always,
+  in combat, out of combat, never (`db.cdWhen` by name, per character; without a choice:
+  always if on a pad, else never).
+- alpha.402: the cooldown row keeps the spells of every form (Feral Charge went away on
+  leaving bear); a macro for a spell with a rank shows that spell's picture.
+- alpha.401: Guide's Objective view fits you and the objective's area (`spotArea`): the
+  place the arrow leads to and those near it (200 yards apart, 1200 across), also when
+  Polestar has only exact points; it was one camp, or one point.
+- alpha.400: no Lua error from the rez radar on a character without a rez spell (`spellIcon(false)`;
+  it also stopped the dispel, quest and food radars there).
 - alpha.399: the cooldown row keeps its spells whatever you target (it followed the
   friendly / hostile bind sets, so a running cooldown went away with the target).
 - alpha.398: the desktop's cast bar shows the swing timers too, as on Home (`buildSwing`,

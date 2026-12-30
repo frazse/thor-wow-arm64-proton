@@ -2518,7 +2518,7 @@ end
 ---------------------------------------------------------------------------
 -- Cooldowns on the main screen, under the procs: the spells on your pads
 -- (every layer: plain, LT, RT, LT + RT) with a cooldown of 20 s or more,
--- for the form you're in, whatever you target. Which spells: from the binds, never from what
+-- for all your forms, whatever you target. Which spells: from the binds, never from what
 -- the game hides in combat; the timers go straight to the swipes.
 -- /thorcompanion cooldowns on | off
 ---------------------------------------------------------------------------
@@ -2539,17 +2539,19 @@ local function spellOfSlot(slot)
     if kind=="spell" then return C.number(id) end
 end
 -- the long-cooldown spells on the pads, in pad order, one a name: those of
--- every kind of target (none, hostile, friendly), so a cooldown still
--- running doesn't go away with the target
+-- every kind of target (none, hostile, friendly) and every form, so a
+-- cooldown still running doesn't go away with the target or the form
 local CONDS={"N","H","F"}
 local function padCooldownSpells()
     local P=C.pad
     if not (P and P.applied and P.profile) then return {} end
     local p=P.profile()
-    local form=P.currentForm()
-    local out,seen={},{}
+    local now=P.currentForm()
+    local out,seen,formOf={},{},{}
+    local forms={"none"}
+    for _,f in ipairs(P.forms()) do forms[#forms+1]=f end
     local bars=P.gameButtons and P.gameButtons()
-    for _,key in ipairs({"A","B","X","Y","Up","Down","Left","Right","LB","RB","L3","R3"}) do
+    for _,form in ipairs(forms) do for _,key in ipairs({"A","B","X","Y","Up","Down","Left","Right","LB","RB","L3","R3"}) do
         for _,layer in ipairs(P.LAYERS) do for _,cond in ipairs(CONDS) do
             local a,set=P.resolve(p,key,layer,cond,form)
             local id
@@ -2557,7 +2559,9 @@ local function padCooldownSpells()
             if not a and not set then
                 -- the game's own bar slot (or a form's bleed-through)
                 local slot=form~="none" and P.bleed and P.bleed[form] and P.bleed[form][key] and P.bleed[form][key][layer]
-                if not slot then
+                -- (the bar shows the form you're in; another form's as learned)
+                if not slot and form~=now then slot=P.gameSlot and P.gameSlot(key,layer,form)
+                elseif not slot then
                     local i=P.keyIndex and P.keyIndex()[key]
                     local btn=bars and bars[layer] and i and bars[layer][i]
                     slot=btn and P.slotOf(btn)
@@ -2566,10 +2570,85 @@ local function padCooldownSpells()
             end
             if id and longSpell(id) then
                 local nm=C.text((C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)) or "",tostring(id))
-                if not seen[nm] then seen[nm]=true; out[#out+1]=id end
+                if not seen[nm] then seen[nm]=true; out[#out+1]=id; formOf[id]=form end
             end
-            if #out>=CDMAX then return out end
         end end
+    end end
+    return out,formOf
+end
+-- When each shows, by the spell's name (C.db.cdWhen, Settings > Cooldowns):
+-- "always", "combat", "calm" (out of combat) or "off". Without a choice of
+-- yours: always if it's on a pad, else off.
+local function cdName(id) return C.text((C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)) or "","") end
+-- "Feral Charge (Cat)", "Feral Charge - Cat" in a druid's bar: one spell with
+-- a version for each form. The name without the form, and the form.
+local function cdFamily(name,forms)
+    local base,word=name:match("^(.-)%s*%(([^()]+)%)$")
+    if not base then base,word=name:match("^(.-)%s+%-%s+(.+)$") end
+    word=word and word:lower():gsub("^dire ",""):gsub(" form$","")
+    if base and base~="" and word and forms[word] then return base,word end
+    return name
+end
+-- Every long cooldown you have: those on the pads, then the rest of the
+-- spellbook. {id,name,when,pad,versions={{id,form}}}
+function C.cooldownChoices()
+    local out,at={},{}
+    local forms={}
+    for _,f in ipairs(C.pad and C.pad.forms and C.pad.forms() or {}) do forms[f]=true end
+    local function add(id,onPad,form)
+        local name=cdName(id)
+        if name=="" then return end
+        local base,own=cdFamily(name,forms)
+        local c=at[base]
+        if not c then
+            c={id=id,name=base,pad=onPad,versions={},names={}}
+            at[base]=c; out[#out+1]=c
+        end
+        if c.names[name] then return end
+        c.names[name]=true
+        c.versions[#c.versions+1]={id=id,form=own or form}
+    end
+    local ids,formOf=padCooldownSpells()
+    for _,id in ipairs(ids) do add(id,true,formOf and formOf[id]) end
+    local ok,book=pcall(function() return C.bookSpells and C.bookSpells() end)
+    for _,a in ipairs(ok and type(book)=="table" and book or {}) do
+        local id=a.t=="spell" and C.number(a.v)
+        if id and longSpell(id) then add(id,false) end
+    end
+    local set=C.db.cdWhen or {}
+    for _,c in ipairs(out) do
+        local when=set[c.name]
+        -- (chosen while each version still had a line of its own)
+        for _,v in ipairs(c.versions) do when=when or set[cdName(v.id)] end
+        c.when=when or (c.pad and "always" or "off")
+    end
+    return out
+end
+-- The version for the form you're in; without one, the last one shown.
+local cdLast={}
+local function cdVersion(c,form)
+    if #c.versions<2 then return c.id end
+    for _,v in ipairs(c.versions) do if v.form==form then cdLast[c.name]=v.id return v.id end end
+    for _,v in ipairs(c.versions) do if v.id==cdLast[c.name] then return v.id end end
+    return c.id
+end
+local cdChoices,cdChoicesAt
+function C.setCooldownWhen(name,when)
+    C.db.cdWhen=C.db.cdWhen or {}
+    C.db.cdWhen[name]=when
+    cdChoicesAt=nil
+end
+-- What the row shows now. The choices are read again every 5 seconds.
+local function rowCooldowns(fight)
+    local now=GetTime()
+    if not cdChoicesAt or now-cdChoicesAt>5 then cdChoices,cdChoicesAt=C.cooldownChoices(),now end
+    local out={}
+    local form=C.pad and C.pad.currentForm and C.pad.currentForm() or "none"
+    for _,c in ipairs(cdChoices) do
+        if c.when=="always" or c.when==(fight and "combat" or "calm") then
+            out[#out+1]=cdVersion(c,form)
+            if #out>=CDMAX then break end
+        end
     end
     return out
 end
@@ -2591,12 +2670,13 @@ local function buildCooldownRow()
         a:Hide()
         f.icons[i]=a
     end
-    local list,listAt={},0
+    local list,listAt,fought={},0,nil
     f:SetScript("OnUpdate",function(self)
         local now=GetTime()
-        if now-listAt>1 then
-            listAt=now
-            list=padCooldownSpells()
+        local fight=InCombatLockdown() and true or false
+        if now-listAt>.5 or fight~=fought then
+            listAt,fought=now,fight
+            list=rowCooldowns(fight)
             -- (centred: the row as wide as its icons)
             local n=#list
             for i,a in ipairs(self.icons) do
