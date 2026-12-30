@@ -556,16 +556,26 @@ local function routeOf(m,id)
         w,h=ok and C.number(w),ok and C.number(h)
         if w and h and w>0 and h>0 then R.yx,R.yy=w/100,h/100 end
     end
-    local shown,total={},0
+    local shown,total,leaps={},0,false
     for _,leg in ipairs(routeLegs(geom,way)) do
         if leg.kind~="hearth" and leg.kind~="teleport" and leg.kind~="portal" then
             local pts=leg.pts or {}
             if leg.kind=="flight" and not leg.flown then pts=plannedPoints(p,pts) end
-            shown[#shown+1]={kind=leg.kind,current=leg.current,pts=pts}; total=total+#pts
+            shown[#shown+1]={kind=leg.kind,current=leg.current,pts=pts,leapt=leaps}; total=total+#pts
+        else
+            -- (a Hearthstone or portal comes before the flight masters after it)
+            leaps=true
         end
     end
     local every=math.max(1,math.ceil(total/ROUTE_MAX))
     for _,leg in ipairs(shown) do
+        -- (the flight master the way goes to first, and the pieces up to there)
+        if leg.kind=="flight" and not way and not R.board and not leg.leapt then
+            local c,wx,wy=routePoint(leg.pts[1] or {})
+            local x,y
+            if c and wx and wy then x,y=worldToMap(id,c,wx,wy) end
+            if inside(x,y) then R.board={x=x,y=y,n=#R.segs} end
+        end
         local r,g,b=routeColor(p,leg.kind)
         local alpha=C.number(setting(p,m.compact and "nav.minimapRouteAlpha" or "nav.worldRouteAlpha")) or 1
         local later=C.number(setting(p,"nav.laterAlpha")) or .55
@@ -652,7 +662,8 @@ function C.renderRoute(m,id)
 end
 -- The box around the way still ahead of you, for the Objective view. While
 -- Polestar works out a new path, the last one's stays for a few seconds.
-function C.routeBox(m,id,px,py,key)
+-- With toBoard only the way to the flight master.
+function C.routeBox(m,id,px,py,key,toBoard)
     local R,now=routeOf(m,id),GetTime()
     local b
     if R and #R.segs>0 then
@@ -663,7 +674,8 @@ function C.routeBox(m,id,px,py,key)
             b.x0,b.x1=math.min(b.x0,x),math.max(b.x1,x)
             b.y0,b.y1=math.min(b.y0,y),math.max(b.y1,y)
         end
-        for i,s in ipairs(R.segs) do
+        for i=1,toBoard and R.board and R.board.n or #R.segs do
+            local s=R.segs[i]
             if not (s.current and R.at and i<R.at) then
                 if i==R.at then add(R.x,R.y) else add(s[1],s[2]) end
                 add(s[3],s[4])
@@ -673,6 +685,16 @@ function C.routeBox(m,id,px,py,key)
     if b then m.lastBox={box=b,key=key,id=id,till=now+4} return b end
     local old=m.lastBox
     if old and old.key==key and old.id==id and now<old.till then return old.box end
+end
+-- The flight master to walk to when the way there has a flight in it (nil in
+-- the air). Kept a few seconds too while Polestar works out a new path.
+function C.routeBoard(m,id,key)
+    local R,now=routeOf(m,id),GetTime()
+    if R and #R.segs>0 then
+        m.lastBoard=R.board and {x=R.board.x,y=R.board.y,key=key,id=id,till=now+4} or nil
+    end
+    local b=m.lastBoard
+    if b and b.key==key and b.id==id and now<b.till and not flightNow() then return b.x,b.y end
 end
 local function collect(m,id,viewportOnly)
     local P={lines={},pins={},polys={}}
@@ -1463,11 +1485,17 @@ function guide:worldMap(playerMap,target)
         gx,gy=C.flightLanding(cid)
         if not inside(gx,gy) then gx,gy=nil,nil end
     end
+    -- (a flight on the way: you and the flight master, until you're in the air)
+    local bx,by
+    if target and not self.follow and not self.selectedGoal then
+        bx,by=C.routeBoard(w,cid,tostring(target.map)..":"..tostring(target.x)..":"..tostring(target.y))
+        if bx then gx,gy,areaBox=bx,by,nil end
+    end
     local key=tostring(self.focusRevision or 0)..":"..tostring(self.follow)
     local snap=w.aimKey~=key
     w.aimKey=key
     -- (the whole way there in view too: it may go round a lake)
-    local way=gx and not self.selectedGoal and C.routeBox(w,cid,px,py,tostring(gx)..":"..tostring(gy)) or nil
+    local way=gx and not self.selectedGoal and C.routeBox(w,cid,px,py,tostring(gx)..":"..tostring(gy),bx~=nil) or nil
     -- (clear of the buttons: a row along the top and the bottom, +/- on the right)
     w.pads={l=22,r=self.indoorBtn and self.indoorBtn:IsShown() and 74 or 46,t=48,b=48}
     w:aim(px,py,gx,gy,not self.follow,snap,areaBox,way)

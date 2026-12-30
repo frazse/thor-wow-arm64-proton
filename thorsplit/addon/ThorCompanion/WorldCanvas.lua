@@ -421,6 +421,7 @@ end
 -- indoors and one for outdoors, so whichever its zoom follows is where it
 -- thinks you are. IsIndoors alone misses tunnels you can ride through.
 local mapInside
+local areaStamp=0 -- (goes up with every new area name)
 local function cvarNumber(name)
     local get=C_CVar and C_CVar.GetCVar or GetCVar
     local ok,v=pcall(get,name)
@@ -450,28 +451,51 @@ do
     for _,e in ipairs({"MINIMAP_UPDATE_ZOOM","ZONE_CHANGED","ZONE_CHANGED_INDOORS","PLAYER_ENTERING_WORLD"}) do pcall(ev.RegisterEvent,ev,e) end
     ev:SetScript("OnEvent",function(_,event)
         if event=="PLAYER_ENTERING_WORLD" then mapInside=nil end
+        if event~="MINIMAP_UPDATE_ZOOM" then areaStamp=areaStamp+1 end
         readInside()
     end)
 end
 -- Indoors for this map: the game says so, or you stand on a place we have
--- a floor plan of and the minimap is drawing an indoor map.
-local PEEK=5
+-- a floor plan of and the minimap is drawing an indoor map. The hidden
+-- minimap may not keep up, so it's let out for a moment to be asked: at once
+-- when something changed (onto a floor plan, out of "indoors", a new area
+-- name), about once a second while you walk there, seldom while you stand.
+-- Until it answers the map stays as it is.
+local PEEK_MIN,PEEK_WALK,PEEK_REST,WALKED=.3,1,5,3
 function canvas:inside()
-    if IsIndoors and IsIndoors() then self.insideNow=true; return true end
-    if not (self.mini and C.db and C.db.detailMap~=false) then self.insideNow=false; return false end
+    if IsIndoors and IsIndoors() then self.wasIn=true; self.insideNow=true; return true end
+    if not (self.mini and C.db and C.db.detailMap~=false) then self.wasIn=nil; self.insideNow=false; return false end
     local n=now()
-    if self.insideAt and n-self.insideAt<.3 and self.insideNow~=nil then return self.insideNow end
+    if self.insideAt and n-self.insideAt<.1 and not self.wasIn and self.insideNow~=nil then return self.insideNow end
     self.insideAt=n
     local px,py=C.playerPosition(self.cid)
-    if not matchIndoor(self,px,py) then self.insideNow=false; return false end
-    -- the hidden minimap may not keep up: it's let out for a moment
+    local hit=matchIndoor(self,px,py)
+    if not hit then self.wasIn=nil; self.askedHit=nil; self.insideNow=false; return false end
     local m=_G.Minimap
-    if m and m.IsVisible and m:IsVisible() then readInside()
-    elseif C.peekMinimap and n-(self.peekAt or -PEEK)>=PEEK then
-        self.peekAt=n; C.peekMinimap(readInside)
+    if m and m.IsVisible and m:IsVisible() and not self.peeking then
+        readInside()
+        self.wasIn=nil; self.askedHit=hit; self.insideNow=mapInside==true
+        return self.insideNow
     end
-    self.insideNow=mapInside==true
-    return self.insideNow
+    local since=n-(self.peekAt or -PEEK_REST)
+    local changed=self.wasIn or hit~=self.askedHit or areaStamp~=self.askedStamp
+    local ax,ay=self.askedX,self.askedY
+    local walked=not ax or ((px-ax)/self.mini.ku)^2+((py-ay)/self.mini.kv)^2>=WALKED*WALKED
+    if (changed and since>=PEEK_MIN) or (walked and since>=PEEK_WALK) or since>=PEEK_REST then
+        self.peeking=true
+        if C.peekMinimap and C.peekMinimap(function()
+            self.peeking=nil
+            readInside(); self.insideNow=mapInside==true
+        end) then
+            self.peekAt=n; self.askedX,self.askedY=px,py
+            self.askedHit=hit; self.askedStamp=areaStamp; self.wasIn=nil
+        else
+            -- (it can't be asked in combat: then the game's own word counts)
+            self.peeking=nil
+            if self.wasIn then self.insideNow=false; self.wasIn=nil end
+        end
+    end
+    return self.insideNow==true
 end
 -- /thorcompanion indoor: what decides the indoor map here, to the log
 function C.indoorLog()
@@ -920,12 +944,14 @@ end
 function canvas:player()
     local px,py=C.playerPosition(self.cid)
     local indoors=self:inside()
-    if self.drawn and self.mini then
+    local changed=false
+    if self.drawn and self.mini and C.db and C.db.detailMap~=false then
         if indoors~=self.lastIndoors or (indoors and matchIndoor(self,px,py)~=self.activeIndoor) then
-            self.dirty=true
+            self.dirty=true; changed=true
         end
     end
     if C.mapPlayer then C.mapPlayer(self,px,py) end
+    return changed
 end
 -- Redraw the art and the Guide's overlays (cached, viewport only).
 function canvas:paint()
@@ -958,7 +984,9 @@ function canvas:live(dt)
     if moved and self.dirty then
         self:paint()
         if self.onStep then self:onStep() end
-    else
-        self:player()
+    elseif self:player() then
+        -- (in or out of a building or cave: drawn now, not at the next refresh)
+        self:paint()
+        if self.onStep then self:onStep() end
     end
 end

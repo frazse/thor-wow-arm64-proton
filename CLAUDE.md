@@ -152,6 +152,12 @@ Forever Leveling BiS (FLB).
 
 ## Waiting for the user to test
 
+- alpha.389: with a flight on the way, Guide's Objective view shows you and the
+  flight master (`C.routeBoard`) until you're in the air, then the flight.
+- alpha.388: the maps swap between indoors and outdoors faster (`canvas:inside`):
+  the hidden minimap is asked at once when something changed and each second
+  while you walk on a floor plan (was every 5 s), and the swap is drawn straight
+  away (`canvas:live`), not at the next refresh.
 - alpha.387: grey on the Target and Nearby cards starts where the game's
   nameplates start it (`C_QuestLog.GetTrivialRange`): a level 14 at 20 is green.
 - alpha.386: skill toasts say "Skill up: Wands 97 / 110" (`skillToast`; the cap of
