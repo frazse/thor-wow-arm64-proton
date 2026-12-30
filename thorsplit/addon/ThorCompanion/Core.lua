@@ -821,7 +821,8 @@ end
 function C.toastsOnMain()
     return not (db and db.toastPlace=="second") and page~="professions" and root~=nil and root:IsVisible() and true or false
 end
-local MAIN_Y,MAIN_W=40,520
+-- (in the rows' own scale; four of them just fit under the cooldowns)
+local MAIN_Y,MAIN_W,MAIN_SCALE=14,520,1.25
 local function fitMainRow(row,item)
     -- (as wide as its text)
     if row.fitText==item.msg and row.fitIcon==item.icon and row.fitQuest==item.quest then return end
@@ -939,6 +940,7 @@ function C.makeToastRow(main)
     local f=CreateFrame("Frame",nil,main and UIParent or root)
     f:SetFrameStrata(main and "HIGH" or "DIALOG")
     f:SetSize(520,TOAST_H)
+    if main then f:SetScale(MAIN_SCALE) end
     if f.EnableMouse then pcall(f.EnableMouse,f,false) end
     C.fill(f,.06,.09,.13,main and .8 or .95)
     local bTop=f:CreateTexture(nil,"BORDER"); bTop:SetPoint("TOPLEFT"); bTop:SetPoint("TOPRIGHT"); bTop:SetHeight(1); bTop:SetColorTexture(.25,.35,.45,.9)

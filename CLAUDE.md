@@ -152,6 +152,7 @@ Forever Leveling BiS (FLB).
 
 ## Waiting for the user to test
 
+- alpha.381: those toasts a quarter bigger (`MAIN_SCALE` in Core.lua).
 - alpha.380: toasts show low in the middle of the main screen, under the procs
   and cooldowns (`C.toastsOnMain`, `db.toastPlace="second"` for the dashboard;
   Settings > Toasts > Screen). On the dashboard while Professions is open. The
