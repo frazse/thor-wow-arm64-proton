@@ -153,6 +153,10 @@ Forever Leveling BiS (FLB).
 
 ## Waiting for the user to test
 
+- alpha.414: the Objective view fits you and the one area Polestar leads to (the region drawn
+  round the goal), not the goal's other areas nearby.
+- alpha.413: the Objective view holds all of the area drawn round the goal, alternative
+  places in it too ("A Baying of Gnolls" in Redridge was cut off).
 - alpha.412: maps show the terrain unless a whole zone is in view (`terrain` in WorldCanvas.lua);
   zooming in never goes back to the painted map (it flipped at borders on a flight). Up to
   150 tiles in view (was 64): watch the frame rate on the Thor.

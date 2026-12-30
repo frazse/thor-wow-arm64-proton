@@ -1436,11 +1436,12 @@ local function goalSpots(target,picked)
     if type(goal)=="table" and type(goal.spots)=="table" and goal.map==target.map then return goal.spots,nil,goal.map,goal.f end
 end
 -- The box around the places near the goal: from the one the arrow leads to,
--- each next one within SPOT_GAP yards of those joins, nearest first, while
--- the whole stays under SPOT_SPAN across (camps at the far end of the zone
--- would only zoom the map out). Places the arrow never picks by itself stay
--- out. Kept until the arrow leads to another place.
-local SPOT_GAP,SPOT_SPAN,SPOT_PAD=200,1200,25
+-- each next one near enough to those joins, nearest first, while the whole
+-- stays under a span. Camps (places with a radius) join as Polestar joins them
+-- into one area: CAMP_GAP yards apart, CAMP_SPAN across. Exact points have no
+-- area of their own, so they reach further, without the ones the arrow never
+-- picks by itself. Kept until the arrow leads to another place.
+local CAMP_GAP,CAMP_SPAN,SPOT_GAP,SPOT_SPAN,SPOT_PAD=90,700,200,1200,25
 local spotsBox={}
 local function spotArea(cid,gx,gy,target,picked)
     local spots,at,map,f=goalSpots(target,picked)
@@ -1466,14 +1467,16 @@ local function spotArea(cid,gx,gy,target,picked)
     if not seed then return end -- (not known yet: asked again)
     local x0,x1,y0,y1=seed.x-seed.r,seed.x+seed.r,seed.y-seed.r,seed.y+seed.r
     for _,p in ipairs(list) do p.gap=math.huge end
+    local camp=seed.r>0
+    local reach,span=camp and CAMP_GAP or SPOT_GAP,camp and CAMP_SPAN or SPOT_SPAN
     local last=seed; seed.done=true
     while last do
         local near
         for _,p in ipairs(list) do
-            if not p.done and not p.alt and p.c==seed.c then
+            if not p.done and p.c==seed.c and (camp or not p.alt) then
                 local gap=math.sqrt((p.x-last.x)^2+(p.y-last.y)^2)-p.r-last.r
                 if gap<p.gap then p.gap=gap end
-                if p.gap<=SPOT_GAP and (not near or p.gap<near.gap) then near=p end
+                if p.gap<=reach and (not near or p.gap<near.gap) then near=p end
             end
         end
         last=nil
@@ -1481,7 +1484,7 @@ local function spotArea(cid,gx,gy,target,picked)
             near.done=true
             local a0,a1=math.min(x0,near.x-near.r),math.max(x1,near.x+near.r)
             local b0,b1=math.min(y0,near.y-near.r),math.max(y1,near.y+near.r)
-            if a1-a0<=SPOT_SPAN and b1-b0<=SPOT_SPAN then x0,x1,y0,y1=a0,a1,b0,b1 end
+            if a1-a0<=span and b1-b0<=span then x0,x1,y0,y1=a0,a1,b0,b1 end
             last=near
         end
     end
@@ -1494,7 +1497,6 @@ end
 local function activeAreaBox(cid,gx,gy,target,useNavAreas)
     if not (cid and gx and gy and target) then return end
     local around=spotArea(cid,gx,gy,target,not useNavAreas)
-    if around then return around end
     local p=ps()
     local boxes={}
     if useNavAreas and p and p.Pins and p.Pins.GetLayer then
@@ -1503,6 +1505,18 @@ local function activeAreaBox(cid,gx,gy,target,useNavAreas)
             if not b and C.number(rg.area) and rg.area>0 then b=circleBounds(cid,rg.c,rg.wx,rg.wy,rg.area) end
             if b then boxes[#boxes+1]=b end
         end
+    end
+    if around then
+        -- (the one area drawn round the goal, not the goal's other areas; of
+        -- two that overlap there, the one most like the places' own box)
+        local best,off
+        for _,b in ipairs(boxes) do
+            if b.poly and inPoly(gx,gy,b.poly) then
+                local d=math.abs(b.x0-around.x0)+math.abs(b.x1-around.x1)+math.abs(b.y0-around.y0)+math.abs(b.y1-around.y1)
+                if not off or d<off then best,off=b,d end
+            end
+        end
+        return best or around
     end
     local seed,bestD
     if #boxes>0 then
