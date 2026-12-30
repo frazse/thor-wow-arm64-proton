@@ -1796,6 +1796,9 @@ do
     -- "Your skill in Mining has increased to 45.": professions with their
     -- icon and cap, weapon skills and Defense too.
     local skillUpPat,skillNewPat
+    local SKILLICON={wand="INV_Wand_01",bow="INV_Weapon_Bow_05",gun="INV_Weapon_Rifle_01",crossbow="INV_Weapon_Crossbow_01",
+        thrown="INV_ThrowingKnife_02",stave="INV_Staff_08",dagger="INV_Weapon_ShortBlade_05",sword="INV_Sword_04",mace="INV_Mace_01",
+        axe="INV_Axe_01",polearm="INV_Spear_06",["fist weapon"]="INV_Gauntlets_04",defense="Ability_Defend"}
     local function skillToast(msg)
         skillUpPat=skillUpPat or fmtPattern(_G.ERR_SKILL_UP_SI) or "^Your skill in (.+) has increased to (%d+)%.?$"
         skillNewPat=skillNewPat or fmtPattern(_G.ERR_SKILL_GAINED_S) or "^You have gained the (.+) skill%.?$"
@@ -1814,7 +1817,10 @@ do
                 end
             end
         end
-        local text=rank and (name.."  "..rank..(cap and cap>0 and ("|cff9fb3c4 / "..cap.."|r") or "")) or ("New skill: "..name)
+        if not cap and C.skillCap then cap=C.skillCap(name) end
+        local pic=not icon and SKILLICON[(name:lower():gsub("^two%-handed ",""):gsub("s$",""))]
+        if pic then icon="Interface/Icons/"..pic end
+        local text=rank and ("Skill up: |cffffffff"..name.." "..rank.."|r"..(cap and cap>0 and ("|cff9fb3c4 / "..cap.."|r") or "")) or ("New skill: |cffffffff"..name.."|r")
         C.toast(text,icon or "Interface/Icons/Ability_MeleeDamage",.45,.62,1,{key="skill:"..name})
     end
     local function snapshotEquipped()
@@ -2559,7 +2565,7 @@ do
         junk={"Sold 5 junk items for "..(C.money and C.money(462) or "4s 62c"),"INV_Misc_Coin_01",.95,.82,.25},
         open={"Opened Small Chest -> |cffffffff[Linen Cloth]|r","INV_Box_01",.95,.78,.32},
         equip={"Equipped |cff1eff00[Green Cloak]|r  |cff9fb3c4(Back)|r","INV_Misc_Cape_01",.12,1,0},
-        skill={"Tailoring  57|cff9fb3c4 / 150|r","Trade_Tailoring",.45,.62,1},
+        skill={"Skill up: |cffffffffTailoring 57|r|cff9fb3c4 / 150|r","Trade_Tailoring",.45,.62,1},
         level={"Level 20!","Spell_ChargePositive",1,.82,.25},
         rep={"Ironforge +75  |cff9fb3c4Friendly 1275 / 6000|r","INV_Misc_Note_02",.35,.75,.55},
         mail={"New mail from Auction House","INV_Letter_15",.45,.75,1},

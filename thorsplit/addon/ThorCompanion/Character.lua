@@ -520,6 +520,15 @@ local function skillLine(i)
     end
     return unpack(r,1,7)
 end
+-- How high a skill can go for now (nil: not in the list as it's open now).
+function C.skillCap(name)
+    local S=C_SkillInfo
+    local count=(S and S.GetNumSkillLines) or GetNumSkillLines
+    for i=1,count and C.number(try(count)) or 0 do
+        local n,isHeader,_,_,_,_,max=skillLine(i)
+        if n and not isHeader and C.text(n)==name then return C.number(max) end
+    end
+end
 -- The armour / weapon types you know, from your skill list (the same
 -- list the game's Skills window shows: Cloth, Leather, Staves, Maces...).
 local TYPESKILL={cloth=1,leather=1,mail=1,plate=1,shield=1,
