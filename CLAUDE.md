@@ -152,6 +152,10 @@ Forever Leveling BiS (FLB).
 
 ## Waiting for the user to test
 
+- alpha.385: in flight, Guide's map draws the way flown (`flightWay`, `hops`:
+  Polestar's `CharState().flightNow` and `FlightTracks`, at run time) instead of
+  its leftover walk, and the ETA places say "Flight 0:28" (`Maps.GetFlight`; "~" for
+  an estimate). Planned flights are drawn along their curves too.
 - alpha.384: close up, cities show the minimap terrain and floor plan instead of
   Blizzard's parchment city map (`canvas:draw`; Zoom detail Off keeps the old).
 - alpha.383: that view stays clear of the buttons on the map (`canvas.pads`,

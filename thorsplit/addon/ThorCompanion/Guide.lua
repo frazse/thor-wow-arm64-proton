@@ -23,9 +23,25 @@ local function etaSeconds(nav)
         return C.number(T.Remaining(nil)),target,leg,0
     end
 end
+-- The flight you're on, as Polestar's flight timer knows it: where to, the
+-- seconds left (nil: not known) and whether that's an estimate.
+local function flightNow()
+    local maps=ps() and ps().Maps
+    if not (maps and maps.GetFlight) then return end
+    local ok,to,left,source=pcall(maps.GetFlight)
+    if not ok or (to==nil and left==nil and source==nil) then return end
+    return true,C.number(left),source=="estimate"
+end
 function C.guideEta()
     local nav=ps() and ps().Nav
     if type(nav)~="table" then return end
+    local flying,air,guess=flightNow()
+    if flying and air then
+        etaKey=nil
+        air=math.floor(air+.5)
+        if air<=0 then return "Landing","" end
+        return ("%s%d:%02d"):format(guess and "~" or "",math.floor(air/60),air%60),"Flight "
+    end
     local said=nav.arrow and nav.arrow.etaText
     local okA,text=pcall(function() return said and said:IsVisible() and C.text(said:GetText()):match("^%d+:%d%d") end)
     if okA and text then etaKey=nil return text end
@@ -49,9 +65,9 @@ function C.etaLabel(l,parent)
     f:SetScript("OnUpdate",function(_,dt)
         wait=wait-dt
         if wait>0 then return end
-        wait=.5
-        local t=C.guideEta()
-        l:SetText(t and "ETA "..t or "")
+        wait=.25
+        local t,what=C.guideEta()
+        l:SetText(t and (what or "ETA ")..t or "")
     end)
 end
 local function engine() return ps() and ps().Engine end
@@ -420,27 +436,132 @@ end
 -- map percent, kept on the map until Polestar has another path. Long paths
 -- are thinned to about ROUTE_MAX pieces.
 local ROUTE_MAX=300
+-- A flight's points through these flight masters: along the curves it really
+-- flies (Polestar's tracks, read at run time), straight where it has none.
+local function flownPoints(p,nodes)
+    local pts={}
+    for i,node in ipairs(nodes) do
+        local last=nodes[i-1]
+        local from=last and last.id and node.id and last.c==node.c and type(p.FlightTracks)=="table" and p.FlightTracks[last.id]
+        local track=from and from[node.id]
+        for k=1,track and #track-1 or 0,2 do pts[#pts+1]={node.c,track[k],track[k+1]} end
+        pts[#pts+1]={node.c,node.wx,node.wy}
+    end
+    return pts
+end
+-- The flight masters passed from one to another: the quickest way through
+-- those you know.
+local function hops(p,d,from,to)
+    local maps,nav=p.Maps,p.Nav
+    local okK,known=pcall(nav.GetKnownTaxiNodes)
+    known=okK and type(known)=="table" and next(known) and known or nil
+    local okF,side=pcall(maps.Faction)
+    local function usable(id)
+        local node=d.taxiById[id]
+        if not node then return false end
+        if id==to then return true end
+        local ok,yes=pcall(maps.Allowed,node.faction,okF and side or 0)
+        return ok and yes and (not known or known[id]) and true or false
+    end
+    local cost,back,queue={[from]=0},{},{from}
+    local i=1
+    while queue[i] and i<5000 do
+        local at=queue[i]; i=i+1
+        local legs=d.flights[at] or {}
+        for k=1,#legs-1,2 do
+            local nextID=legs[k]
+            -- (each stop on the way costs a little)
+            local c=cost[at]+legs[k+1]+60
+            if usable(nextID) and c<(cost[nextID] or math.huge) then
+                cost[nextID],back[nextID]=c,at
+                if nextID~=to then queue[#queue+1]=nextID end
+            end
+        end
+    end
+    if not back[to] then return end
+    local list,at={},to
+    while at do table.insert(list,1,d.taxiById[at]); at=back[at] end
+    return list
+end
+-- While you fly: {pts=the way flown}, the same table for the whole flight
+-- (pts nil when Polestar doesn't know which flight it is).
+local flown
+local function flightWay(p)
+    if not flightNow() then flown=nil return end
+    local ok,s=pcall(function() return p.CharState().flightNow end)
+    s=ok and type(s)=="table" and s or {}
+    local from,to=s.from,s.to
+    if flown and flown.from==from and flown.to==to then return flown end
+    flown={from=from,to=to}
+    if from and to then
+        pcall(function()
+            local list=hops(p,p.Nav.GetTravelData(),from,to)
+            if list then
+                local pts=flownPoints(p,list)
+                flown.pts,flown.land=pts,pts[#pts]
+            end
+        end)
+    end
+    return flown
+end
+-- Where the flight lands, in percent of map id.
+function C.flightLanding(id)
+    local p=ps()
+    local way=p and flightWay(p)
+    if way and way.land then return worldToMap(id,way.land[1],way.land[2],way.land[3]) end
+end
+-- The legs to draw. In the air Polestar still has a walk from where you were;
+-- the flight itself takes its place, with what follows a planned flight.
+local function routeLegs(geom,way)
+    local legs=geom and geom.legs or {}
+    if not way then return legs end
+    local cur
+    for i,leg in ipairs(legs) do if leg.current then cur=i break end end
+    local planned=cur and legs[cur].kind=="flight"
+    if not way.pts then return planned and legs or {} end
+    local out={{kind="flight",current=true,pts=way.pts,flown=true}}
+    if planned then for i=cur+1,#legs do out[#out+1]=legs[i] end end
+    return out
+end
+-- A planned flight's points are its flight masters: put the curves between.
+local function plannedPoints(p,pts)
+    local ok,got=pcall(function()
+        local nodes={}
+        for i,pt in ipairs(pts) do
+            local c,wx,wy=routePoint(pt)
+            nodes[i]={c=c,wx=wx,wy=wy}
+            for _,node in ipairs(p.Nav.GetTravelData().taxi) do
+                if node.c==c and math.abs(node.wx-wx)<5 and math.abs(node.wy-wy)<5 then nodes[i]=node break end
+            end
+        end
+        return flownPoints(p,nodes)
+    end)
+    return ok and got or pts
+end
 local function routeOf(m,id)
     local p=ps()
-    local geom
+    local geom,way
     if id and routeVisible(p,m) and p.Nav and p.Nav.GetRouteGeometry then
         local ok,got=pcall(p.Nav.GetRouteGeometry)
         geom=ok and type(got)=="table" and got or nil
+        way=flightWay(p)
     end
     local old,now=m.route,GetTime and C.number(GetTime()) or 0
-    if not geom then m.route=nil return end
+    if not geom and not way then m.route=nil return end
     -- (colours and such are read again now and then)
-    if old and old.geom==geom and old.id==id and now<old.till then return old end
-    local R={geom=geom,id=id,segs={},till=now+3,yx=400,yy=267}
+    if old and old.geom==geom and old.way==way and old.id==id and now<old.till then return old end
+    local R={geom=geom,way=way,id=id,segs={},till=now+3,yx=400,yy=267}
     if C_Map and C_Map.GetMapWorldSize then
         local ok,w,h=pcall(C_Map.GetMapWorldSize,id)
         w,h=ok and C.number(w),ok and C.number(h)
         if w and h and w>0 and h>0 then R.yx,R.yy=w/100,h/100 end
     end
     local shown,total={},0
-    for _,leg in ipairs(geom.legs or {}) do
+    for _,leg in ipairs(routeLegs(geom,way)) do
         if leg.kind~="hearth" and leg.kind~="teleport" and leg.kind~="portal" then
-            shown[#shown+1]=leg; total=total+#(leg.pts or {})
+            local pts=leg.pts or {}
+            if leg.kind=="flight" and not leg.flown then pts=plannedPoints(p,pts) end
+            shown[#shown+1]={kind=leg.kind,current=leg.current,pts=pts}; total=total+#pts
         end
     end
     local every=math.max(1,math.ceil(total/ROUTE_MAX))
@@ -463,7 +584,7 @@ local function routeOf(m,id)
             end
         end
     end
-    if old and old.geom==geom and old.id==id and #old.segs==#R.segs then R.at,R.x,R.y=old.at,old.x,old.y end
+    if old and old.geom==geom and old.way==way and old.id==id and #old.segs==#R.segs then R.at,R.x,R.y=old.at,old.x,old.y end
     m.route=R
     return R
 end
@@ -1304,7 +1425,9 @@ function guide:worldMap(playerMap,target)
     for _,button in ipairs(self.mapControls) do button:Show() end
     local cid=C.continentOf(playerMap)
     local goalCid=target and C.continentOf(target.map)
-    if not self.follow and goalCid and goalCid~=cid then cid=goalCid end
+    -- (in the air, the continent you fly over)
+    local flying=flightNow()
+    if not self.follow and goalCid and goalCid~=cid and not (flying and cid) then cid=goalCid end
     cid=cid or goalCid
     w:setMap(cid)
     if not cid then
@@ -1335,6 +1458,11 @@ function guide:worldMap(playerMap,target)
         end
     end
     local areaBox=(not self.follow) and activeAreaBox(cid,gx,gy,target,not self.selectedGoal) or nil
+    -- (flying with no objective on this continent: to where you land)
+    if flying and not gx and not self.follow then
+        gx,gy=C.flightLanding(cid)
+        if not inside(gx,gy) then gx,gy=nil,nil end
+    end
     local key=tostring(self.focusRevision or 0)..":"..tostring(self.follow)
     local snap=w.aimKey~=key
     w.aimKey=key
