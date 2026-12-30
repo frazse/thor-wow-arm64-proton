@@ -170,7 +170,7 @@ function C.newWorldCanvas(parent,w,h)
     art:SetPoint("CENTER",parent,"CENTER")
     art:SetSize(w,h)
     if art.SetClipsChildren then pcall(art.SetClipsChildren,art,true) end
-    C.fill(art,.075,.08,.09)
+    self.back=C.fill(art,.075,.08,.09)
     self.caveDim=art:CreateTexture(nil,"ARTWORK",nil,4)
     self.caveDim:SetColorTexture(.05,.035,.02,1)
     self.caveDim:SetAllPoints(art)
@@ -304,15 +304,31 @@ function canvas:zoomBy(f)
     local lo,hi=self:zoomRange()
     self.zoomTo=clamp((self.zoomTo or self.z)*f,lo,hi)
 end
+-- The terrain whenever it can be: the painted maps only show while a whole
+-- zone (not a city) is in view. Once it's the terrain, zooming in never
+-- brings them back: a flight crosses borders, and a small zone may fit where
+-- a big one didn't. Zooming out past where it came does, and so does framing
+-- a zone on the Map tab. TERRAIN_MAX: tiles in view, beyond it too many.
+local TERRAIN_MAX=150
+local function terrain(w)
+    local mg=w.mini
+    if not (C.db and C.db.detailMap~=false and w.cid and CONT_INST[w.cid] and mg and mg.tiles) then w.terrainZ=nil return false end
+    local l,t,sx,sy=w:bounds()
+    if sx/mg.tw*sy/mg.th>TERRAIN_MAX then w.terrainZ=nil return false end
+    local whole=false
+    for _,zone in ipairs(w.zones) do
+        if zone.area>=CITY_AREA and zone.x0>=l and zone.x1<=l+sx and zone.y0>=t and zone.y1<=t+sy then whole=true break end
+    end
+    if whole and (w.mode=="Zone" or not w.terrainZ or w.z<w.terrainZ*.95) then w.terrainZ=nil return false end
+    if not whole then w.terrainZ=math.min(w.terrainZ or w.z,w.z) end
+    return true
+end
+-- How much of the terrain shows, 0 to .92: faded over by canvas:live, at
+-- once on a map that isn't moving by itself.
 function C.worldDetailAlpha(w)
-    if not (C.db and C.db.detailMap~=false and w and w.cid and CONT_INST[w.cid]) then return 0 end
-    -- (a city is small: framed by it, the terrain would come far too late)
-    local pz=w.playerZone
-    local z0=(pz and pz.area>=CITY_AREA and w:zoneZoom(pz)) or 6
-    local from=math.max(6.5,z0*1.1)
-    local full=math.min(24,from*1.85)
-    local t=clamp((w.z-from)/math.max(.5,full-from),0,1)
-    return t*t*(3-2*t)*.92
+    w.wantMix=terrain(w) and 1 or 0
+    if not (w.mix and w.liveAt and now()-w.liveAt<.5) or w.single then w.mix=w.wantMix end
+    return w.mix*.92
 end
 
 function canvas:setInfo(text)
@@ -534,6 +550,7 @@ function canvas:setMap(cid)
     if cid~=self.cid then
         for _,zone in ipairs(self.zones) do self:hideZone(zone) end
         self.cid=cid
+        self.terrainZ,self.mix=nil,nil
         self.base=cid and baseArt(cid)
         self.mini=cid and miniGrid(cid)
         self.caves,self.buildings,self.cityMinimap=buildIndoor(self.mini)
@@ -816,10 +833,13 @@ function canvas:draw()
     end
     self.note:SetText("")
     local base={ox=0,oy=0,sx=100/b.w,sy=100/b.h,w=b.w,h=b.h}
-    for j=0,b.rows-1 do
-        for i=0,b.cols-1 do
-            local n=j*b.cols+i+1
-            place(self,texture(self,self.basePool,n),b.files[n],base,i*b.tw,j*b.th,b.tw,b.th,b.tw,b.th,1,"BACKGROUND",0)
+    local bn=0
+    local function drawBase(layer)
+        for j=0,b.rows-1 do
+            for i=0,b.cols-1 do
+                bn=bn+1
+                place(self,texture(self,self.basePool,bn),b.files[j*b.cols+i+1],layer,i*b.tw,j*b.th,b.tw,b.th,b.tw,b.th,1,"BACKGROUND",0)
+            end
         end
     end
     local l,t,sx,sy=self:bounds()
@@ -833,20 +853,28 @@ function canvas:draw()
     local detailOn=C.db and C.db.detailMap~=false
     local detailAlpha=C.worldDetailAlpha(self)
     local detail=clamp(detailAlpha/.92,0,1)
+    -- See-through (the loose map, faded): every picture lets the one below
+    -- shine through, names painted on it too. So it's the terrain or the
+    -- painted maps, not one fading into the other.
+    if self.single then detail=detail>=.5 and 1 or 0; detailAlpha=detail end
     local tx0,tx1,ty0,ty1
     if mg and mg.tiles and detailAlpha>.01 then
         tx0=math.max(0,math.floor((l-mg.ox)/mg.tw)+32)
         tx1=math.min(63,math.floor((l+sx-mg.ox)/mg.tw)+32)
         ty0=math.max(0,math.floor((t-mg.oy)/mg.th)+32)
         ty1=math.min(63,math.floor((t+sy-mg.oy)/mg.th)+32)
-        if tx1<tx0 or ty1<ty0 or (tx1-tx0+1)*(ty1-ty0+1)>64 then tx0=nil end
+        if tx1<tx0 or ty1<ty0 or (tx1-tx0+1)*(ty1-ty0+1)>TERRAIN_MAX*2 then tx0=nil end
     end
+    -- (then the continent's picture only where there's no terrain: the sea)
+    local alone=self.single and tx0 and true or false
+    if self.back then self.back:SetShown(not self.single) end
+    if not alone then drawBase(base) end
     for _,zone in ipairs(self.zones) do
         local width=(zone.x1-zone.x0)/sx*self.w
         local alpha=clamp((width-DETAIL_FROM)/(DETAIL_FULL-DETAIL_FROM),0,1)
         local visible=zone.x1>l and zone.x0<l+sx and zone.y1>t and zone.y0<t+sy
             and self:showsZone(zone)
-        if tx0 and zone.area<CITY_AREA then alpha=alpha*(1-detail) end
+        if tx0 and (alone or zone.area<CITY_AREA) then alpha=alpha*(1-detail) end
         local n,m=0,0
         if alpha>0 and visible then
             local d=zone.d
@@ -891,10 +919,15 @@ function canvas:draw()
                     local y0=mg.oy+(ty-32)*mg.th
                     local layer={ox=x0,oy=y0,sx=mg.tw,sy=mg.th,w=1,h=1}
                     place(self,texture(self,self.miniPool,mk),fid,layer,0,0,1,1,1,1,detailAlpha,"ARTWORK",1,MINI_TINT)
+                elseif alone and bn<200 then
+                    local x,y=x0/base.sx,(mg.oy+(ty-32)*mg.th)/base.sy
+                    drawBase({ox=0,oy=0,sx=base.sx,sy=base.sy,w=b.w,h=b.h,
+                        cx0=math.max(0,x),cy0=math.max(0,y),cx1=math.min(b.w,x+mg.tw/base.sx),cy1=math.min(b.h,y+mg.th/base.sy)})
                 end
             end
         end
     end
+    for i=bn+1,#self.basePool do self.basePool[i]:Hide() end
     for i=mk+1,#self.miniPool do self.miniPool[i]:Hide() end
     local ik,focus=0,0
     local function drawIndoorPics(pics,alpha)
@@ -985,6 +1018,12 @@ function canvas:live(dt)
         moved=true
     end
     if self:ease(dt) then moved=true end
+    self.liveAt=now()
+    if self.mix and self.wantMix and self.mix~=self.wantMix then
+        local d=math.min(1,dt*4)
+        self.mix=self.mix<self.wantMix and math.min(1,self.mix+d) or math.max(0,self.mix-d)
+        self.dirty=true; moved=true
+    end
     if moved and self.dirty then
         self:paint()
         if self.onStep then self:onStep() end

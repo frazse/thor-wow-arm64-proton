@@ -153,6 +153,12 @@ Forever Leveling BiS (FLB).
 
 ## Waiting for the user to test
 
+- alpha.412: maps show the terrain unless a whole zone is in view (`terrain` in WorldCanvas.lua);
+  zooming in never goes back to the painted map (it flipped at borders on a flight). Up to
+  150 tiles in view (was 64): watch the frame rate on the Thor.
+- alpha.411: faded, the map draws the terrain alone, without the painted zone and continent below it
+  (`canvas.single`): its names shone through ("SENTINEL HILL"). `SetIsFrameBuffer` doesn't fade
+  a frame as one picture here, and is gone again.
 - alpha.410: only the map's picture is faded as one, the text beside it (`m:fade`): coordinates
   and ETA blinked at every change of either (taken to be `SetIsFrameBuffer` with text in it).
 - alpha.409: how solid that map is, out of combat and in it (`C.desktopMapSolid`; 0 hides it,

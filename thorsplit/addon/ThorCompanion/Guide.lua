@@ -1716,13 +1716,15 @@ function C.newGuideMap(parent,w,h,onFollow)
         if at~=self.at then self.at=at; self.coords:SetText(at) end
         return true
     end
-    -- How solid it is, 0 to 1. The map is faded as one picture (its layers
-    -- would shine through each other); the text isn't part of that, since it
-    -- blinked there each time a line changed, and stays easier to read.
+    -- How solid it is, 0 to 1. Faded, the canvas draws one picture where it
+    -- can (canvas.single); the text stays easier to read than the map.
     function m:fade(a)
         art:SetAlpha(a); over:SetAlpha(math.sqrt(a))
-        local one=a<1
-        if art.SetIsFrameBuffer and self.asOne~=one then self.asOne=one; pcall(art.SetIsFrameBuffer,art,one) end
+        local w,single=self.world,a<1
+        if (w.single or false)~=single then
+            w.single=single; w.dirty=true
+            if w.drawn then w:paint() end
+        end
     end
     function m:live(dt)
         self.world:live(dt)
