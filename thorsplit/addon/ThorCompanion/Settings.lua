@@ -113,6 +113,9 @@ local SCREENROWS={
 }
 local TOASTROWS={
     {head="Toast messages (lit = shown)"},
+    {label="Screen",choices={{"main","Top"},{"second","Bottom"}},combatAllowed=true,
+        get=function() return C.db.toastPlace=="second" and "second" or "main" end,
+        set=function(v) C.db.toastPlace=v=="second" and "second" or nil; if C.layoutToasts then C.layoutToasts() end end},
     {label="Show",toggles=C.TOASTS,get=C.toastOn,set=function(k) C.setToast(k,not C.toastOn(k)) end},
 }
 
@@ -243,7 +246,7 @@ function settings:build(frame)
     self.toasts:SetPoint("TOPLEFT"); self.toasts:SetPoint("BOTTOMRIGHT",0,-36)
     local y=self:rowsIn(self.toasts,TOASTROWS,false)
     local try=C.button(self.toasts,"Show examples",150,30,function()
-        self.toastNote:SetText(C.toastExamples() and "One after the other, down here." or "Everything is switched off.")
+        self.toastNote:SetText(C.toastExamples() and (C.toastsOnMain and C.toastsOnMain() and "One after the other, on the top screen." or "One after the other, down here.") or "Everything is switched off.")
     end)
     try:SetPoint("TOPLEFT",LABELW,-y-12)
     self.toastNote=C.label(self.toasts,12,{.62,.69,.75})

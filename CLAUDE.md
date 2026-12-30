@@ -152,6 +152,10 @@ Forever Leveling BiS (FLB).
 
 ## Waiting for the user to test
 
+- alpha.380: toasts show low in the middle of the main screen, under the procs
+  and cooldowns (`C.toastsOnMain`, `db.toastPlace="second"` for the dashboard;
+  Settings > Toasts > Screen). On the dashboard while Professions is open. The
+  gear upgrade question stays on the dashboard, since it's tapped.
 - alpha.379: the rez and dispel radars show when they can be used
   (`C.radar.ready(name)`): the spell's picture at the right end of Home's health
   bar, a toast (kinds `rez`, `dispel`), and the pad glows, grey with nobody to

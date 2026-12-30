@@ -561,7 +561,7 @@ local function selectPage(id,automatic)
         if buttons[name] then styleTab(name,buttons[name]) end
     end
     refresh()
-    if (toastDriver and toastDriver:IsShown()) or (upgradeBox and upgradeBox:IsShown()) then C.layoutToasts() end
+    if C.layoutToasts then C.layoutToasts() end
     if C.syncMinimapDock then C.syncMinimapDock(true) end
     return true
 end
@@ -804,7 +804,7 @@ local function build()
     waitingPage=nil
     if waiting then selectPage(waiting,true) end
 end
-local toastRows,toastFeed,toastDriver={},{}
+local toastRows,mainRows,toastFeed,toastDriver={},{},{}
 local upgradeBox,upgradePendingHide
 local MAX_TOASTS,TOAST_H,TOAST_GAP=4,26,4
 local PROMPT_H=56
@@ -814,6 +814,21 @@ end
 local function craftTopOffset()
     local p=modules.professions
     return (page=="professions" and p and p.progress and p.progress:IsShown()) and 28 or 0
+end
+-- Toasts show low in the middle of the main screen, under the procs and
+-- cooldowns there (db.toastPlace "second": on the dashboard). Always on the
+-- dashboard while you craft: you're looking there.
+function C.toastsOnMain()
+    return not (db and db.toastPlace=="second") and page~="professions" and root~=nil and root:IsVisible() and true or false
+end
+local MAIN_Y,MAIN_W=40,520
+local function fitMainRow(row,item)
+    -- (as wide as its text)
+    if row.fitText==item.msg and row.fitIcon==item.icon and row.fitQuest==item.quest then return end
+    row.fitText,row.fitIcon,row.fitQuest=item.msg,item.icon,item.quest
+    local ok,w=pcall(row.text.GetUnboundedStringWidth or row.text.GetStringWidth,row.text)
+    w=ok and C.number(w) or MAIN_W
+    row:SetWidth(math.max(140,math.min(MAIN_W,math.ceil(w)+(item.icon and 33 or 10)+(item.quest and 28 or 12))))
 end
 local function layoutToasts()
     local now=GetTime()
@@ -826,13 +841,17 @@ local function layoutToasts()
         upgradeBox:ClearAllPoints()
         upgradeBox:SetPoint("BOTTOM",root,"BOTTOM",0,76+craftY)
     end
-    local baseY=76+craftY+upgradeOffset()
+    local main=C.toastsOnMain()
+    local baseY=main and MAIN_Y or 76+craftY+upgradeOffset()
+    local rows,others=main and mainRows or toastRows,main and toastRows or mainRows
+    if kept and #rows==0 then for i=1,MAX_TOASTS do rows[i]=C.makeToastRow(main) end end
+    for _,row in ipairs(others) do row:Hide() end
     for i=1,MAX_TOASTS do
-        local row=toastRows[i]
+        local row=rows[i]
         local item=toastFeed[i]
         if row and item then
             row:ClearAllPoints()
-            row:SetPoint("BOTTOM",root,"BOTTOM",0,baseY+(i-1)*(TOAST_H+TOAST_GAP))
+            row:SetPoint("BOTTOM",main and UIParent or root,"BOTTOM",0,baseY+(i-1)*(TOAST_H+TOAST_GAP))
             row.accent:SetColorTexture(item.r,item.g,item.b,1)
             row.icon:SetShown(item.icon~=nil)
             if item.icon then row.icon:SetTexture(item.icon) end
@@ -841,6 +860,7 @@ local function layoutToasts()
             row.text:SetPoint("LEFT",item.icon and row.icon or row,item.icon and "RIGHT" or "LEFT",item.icon and 6 or 10,0)
             row.text:SetPoint("RIGHT",item.quest and -26 or -8,0)
             row.text:SetText(item.msg)
+            if main then fitMainRow(row,item) end
             row:Show()
         elseif row then
             row:Hide()
@@ -915,12 +935,12 @@ function C.showUpgradePrompt(up,onEquip,onSkip)
     layoutToasts()
     return true
 end
-local function makeToastRow()
-    local f=CreateFrame("Frame",nil,root)
-    f:SetFrameStrata("DIALOG")
+function C.makeToastRow(main)
+    local f=CreateFrame("Frame",nil,main and UIParent or root)
+    f:SetFrameStrata(main and "HIGH" or "DIALOG")
     f:SetSize(520,TOAST_H)
     if f.EnableMouse then pcall(f.EnableMouse,f,false) end
-    C.fill(f,.06,.09,.13,.95)
+    C.fill(f,.06,.09,.13,main and .8 or .95)
     local bTop=f:CreateTexture(nil,"BORDER"); bTop:SetPoint("TOPLEFT"); bTop:SetPoint("TOPRIGHT"); bTop:SetHeight(1); bTop:SetColorTexture(.25,.35,.45,.9)
     local bBot=f:CreateTexture(nil,"BORDER"); bBot:SetPoint("BOTTOMLEFT"); bBot:SetPoint("BOTTOMRIGHT"); bBot:SetHeight(1); bBot:SetColorTexture(.25,.35,.45,.9)
     local bRight=f:CreateTexture(nil,"BORDER"); bRight:SetPoint("TOPRIGHT"); bRight:SetPoint("BOTTOMRIGHT"); bRight:SetWidth(1); bRight:SetColorTexture(.25,.35,.45,.9)
@@ -928,7 +948,7 @@ local function makeToastRow()
     local ic=f:CreateTexture(nil,"ARTWORK"); ic:SetSize(18,18); ic:SetPoint("LEFT",9,0); ic:SetTexCoord(.08,.92,.08,.92)
     local qm=f:CreateTexture(nil,"OVERLAY"); qm:SetSize(14,14); qm:SetPoint("RIGHT",-8,0)
     qm:SetTexture("Interface/GossipFrame/ActiveQuestIcon"); qm:Hide()
-    local t=C.label(f,12,{.92,.95,.99})
+    local t=C.label(f,main and 14 or 12,{.92,.95,.99})
     t:SetJustifyV("MIDDLE"); t:SetHeight(TOAST_H)
     if t.SetMaxLines then t:SetMaxLines(1) end
     f:Hide()
@@ -938,11 +958,10 @@ end
 function C.toast(msg,icon,r,g,b,opts)
     if not root or not msg or msg=="" then return end
     if not toastDriver then
-        toastDriver=CreateFrame("Frame",nil,root)
+        toastDriver=CreateFrame("Frame",nil,UIParent)
         toastDriver:SetScript("OnUpdate",layoutToasts)
         toastDriver:Hide()
     end
-    while #toastRows<MAX_TOASTS do toastRows[#toastRows+1]=makeToastRow() end
     -- (opts.key: a newer one replaces the last with the same key)
     local key=type(opts)=="table" and opts.key or nil
     if key then for i=#toastFeed,1,-1 do if toastFeed[i].key==key then table.remove(toastFeed,i) end end end
