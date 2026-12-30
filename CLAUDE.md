@@ -152,6 +152,8 @@ Forever Leveling BiS (FLB).
 
 ## Waiting for the user to test
 
+- alpha.387: grey on the Target and Nearby cards starts where the game's
+  nameplates start it (`C_QuestLog.GetTrivialRange`): a level 14 at 20 is green.
 - alpha.386: skill toasts say "Skill up: Wands 97 / 110" (`skillToast`; the cap of
   weapon skills from the skill list, `C.skillCap`), with a picture per weapon.
 - alpha.385: in flight, Guide's map draws the way flown (`flightWay`, `hops`:

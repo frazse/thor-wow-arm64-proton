@@ -65,8 +65,9 @@ local function difficulty(level)
     local d,kind=level-mine
     if d>=5 then kind="impossible" elseif d>=3 then kind="verydifficult" elseif d>=-2 then kind="difficult"
     else
-        -- (how far below still counts: the game's own answer)
-        local okR,range=pcall(UnitQuestTrivialLevelRange or function() end,"player")
+        -- (how far below still counts: what the game's nameplates ask;
+        -- UnitQuestTrivialLevelRange is a level or more shorter here)
+        local okR,range=pcall(C_QuestLog and C_QuestLog.GetTrivialRange or function() end)
         range=okR and C.number(range) or math.min(8,4+math.floor(mine/10))
         kind=-d<=range and "standard" or "trivial"
     end
