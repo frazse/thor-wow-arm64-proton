@@ -23,9 +23,11 @@ end
 
 -- x, y: the middle of the piece from the middle of the screen; s its size,
 -- a how solid it is. set / get: whether it shows, where that's kept elsewhere.
-local ORDER={"pads","xp","cast","cooldowns","procs","toasts"}
+local ORDER={"pads","map","xp","cast","cooldowns","procs","toasts"}
 local PIECES={
     pads={title="Pads",w=576,h=202,x=0},
+    -- (the guide's map, at the left side)
+    map={title="Guide map",w=380,h=290,left=20,y=30,s=.8},
     -- (along the lower edge of the screen)
     xp={title="XP bar",w=900,h=22,x=0,s=.8,edge=4},
     -- (above: over the pads' top)
@@ -75,6 +77,9 @@ function value(id,k)
     if v==nil and k=="y" and PIECES[id].edge then
         return math.floor(-UIParent:GetHeight()/2+PIECES[id].edge+PIECES[id].h*value(id,"s")/2+.5)
     end
+    if v==nil and k=="x" and PIECES[id].left then
+        return math.floor(-UIParent:GetWidth()/2+PIECES[id].left+PIECES[id].w*value(id,"s")/2+.5)
+    end
     if v==nil and (k=="s" or k=="y") then
         local mode=C.desktopPads()
         local s=MODES[mode].s
@@ -116,7 +121,7 @@ local function place(id)
     end
     local s=value(id,"s")
     f:SetScale(s)
-    if id~="cast" then f:SetAlpha(value(id,"a")) end
+    if id~="cast" and id~="map" then f:SetAlpha(value(id,"a")) end
     f:ClearAllPoints()
     f:SetPoint("CENTER",UIParent,"CENTER",value(id,"x")/s,value(id,"y")/s)
 end
@@ -130,7 +135,7 @@ end
 ---------------------------------------------------------------------------
 -- The pieces of our own
 ---------------------------------------------------------------------------
-local xp
+local xp,map
 local pads,cast -- pads: the views that show now
 local made={}
 local function views(mode)
@@ -181,6 +186,8 @@ local function build()
     cast.cast.f.idle:SetText("")
     cast.frame:SetAlpha(0)
     newPiece("toasts")
+    map=C.newGuideMap and C.newGuideMap(newPiece("map"),PIECES.map.w,PIECES.map.h,function(on) C.desktopPrefs().mapFollow=on or nil end)
+    if map then map.follow=C.desktopPrefs().mapFollow or false; PIECES.map.f:Hide() end
     xp=C.xpBar.build(newPiece("xp"),0,0,PIECES.xp.w,PIECES.xp.h)
 end
 function C.toastAnchor() return C.desktopOn() and PIECES.toasts.f or nil end
@@ -223,7 +230,9 @@ function C.setDesktopPads(mode)
 end
 -- What shows, twice a second and after every change.
 local wasOn
-local function sync()
+local mapWant
+local sync
+function sync()
     local on=C.desktopOn()
     if on then build() end
     if on~=wasOn then
@@ -240,6 +249,15 @@ local function sync()
         if p.ours~=ours then p.ours=ours; eachPad("SetShown",ours) end
         PIECES.cast.f:SetShown(on and (editing or shown("cast")))
         if p:IsShown() and ours then eachPad("update",true) end
+        if map then
+            -- (nowhere to be seen in a dungeon)
+            local f=PIECES.map.f
+            local up=on and (editing or shown("map") and (mapWant()>0 or f:IsShown() and (map.solid or 0)>0))
+            local ok,any=pcall(function() return up and map:refresh() end)
+            up=up and (editing or ok and any) and true or false
+            if up and not f:IsShown() then map.solid=0; map:fade(0) end
+            f:SetShown(up)
+        end
         driver.xpUp=on and C.xpBar.update(xp) or false
         PIECES.xp.f:SetShown(on and (editing or shown("xp") and driver.xpUp))
     end
@@ -249,6 +267,39 @@ local function sync()
     if driver.padHidden~=pad then driver.padHidden=pad; if C.hideGameFrames then C.hideGameFrames() end end
 end
 C.desktopSync=sync
+-- How solid the map is, out of combat and in it (0: not there, and the mouse
+-- goes to the world). Without a level of its own, combat follows the other.
+function C.desktopMapSolid(fight,v)
+    local q=pref("map")
+    if v~=nil then q[fight and "fight" or "a"]=clamp(math.floor(v*10+.5)/10,0,1); sync() end
+    if fight and q.fight~=nil then return q.fight end
+    return value("map","a")
+end
+local mapFight=false -- (Edit Mode: the combat level was the last one changed)
+function mapWant()
+    if editing then return math.max(.1,C.desktopMapSolid(mapFight)) end
+    local a=C.desktopMapSolid(combat() and true or false)
+    -- (solid while you use it with the mouse)
+    if a>0 and PIECES.map.f:IsMouseOver() then return 1 end
+    return a
+end
+local function fadeMap(dt)
+    if not PIECES.map.f:IsShown() then return end
+    local want,now=mapWant(),map.solid or 0
+    if now~=want then
+        local n=now+(want-now)*math.min(1,dt*10)
+        if math.abs(want-n)<.02 then n=want end
+        map.solid=n; map:fade(n)
+    end
+end
+-- What the map keeps in view: you alone, or you and the objective.
+function C.desktopMapFollow(on)
+    if on~=nil then
+        C.desktopPrefs().mapFollow=on or nil
+        if map then pcall(map.look,map,on) end
+    end
+    return C.desktopPrefs().mapFollow or false
+end
 function C.setDesktopPiece(id,on)
     if PIECES[id].set then PIECES[id].set(on) else pref(id).off=not on or nil end
     sync()
@@ -265,7 +316,9 @@ driver:SetScript("OnUpdate",function(_,dt)
         live=live%(1/30)
         if PIECES.pads.f:IsShown() and PIECES.pads.f.ours then eachPad("update",false) end
         C.desktopCast()
+        if map and PIECES.map.f:IsShown() then pcall(map.live,map,1/30) end
     end
+    if map then fadeMap(dt) end
     -- the cast bar is only there while you cast or swing (and in Edit Mode)
     local f=cast.frame
     if f:IsShown() then
@@ -332,6 +385,7 @@ local function buildPanel()
     end
     f.size=step(36,"Size",function() size(selected,value(selected,"s")-.05) end,function() size(selected,value(selected,"s")+.05) end)
     local function solid(d)
+        if selected=="map" then mapFight=false; C.desktopMapSolid(false,value("map","a")+d); changed("map") return end
         pref(selected).a=clamp(math.floor((value(selected,"a")+d)*10+.5)/10,.2,1); changed(selected)
     end
     f.solid=step(66,"Opacity",function() solid(-.1) end,function() solid(.1) end)
@@ -346,7 +400,7 @@ local function buildPanel()
     f.toggle,f.toggleText=b,lab
     local r=C.button(f,"Reset",116,24,function()
         local q=pref(selected)
-        q.x,q.y,q.s,q.a=nil,nil,nil,nil
+        q.x,q.y,q.s,q.a,q.fight=nil,nil,nil,nil,nil
         changed(selected)
     end)
     r:SetPoint("TOPLEFT",112,-126)
@@ -362,8 +416,10 @@ local function buildPanel()
     function f:paint()
         local p=PIECES[selected]
         self.title:SetText(p.title)
-        local isPads=selected=="pads"
-        self:SetSize(240,isPads and 250 or 190)
+        local isPads,isMap=selected=="pads",selected=="map"
+        self:SetSize(240,isPads and 250 or isMap and 220 or 190)
+        self.fight:SetShown(isMap); for _,o in ipairs(self.fight.row) do o:SetShown(isMap) end
+        self.fight:SetText(("%d%%"):format(C.desktopMapSolid(true)*100+.5))
         self.sets:SetShown(isPads); self.mode:SetShown(isPads)
         self.empty:SetShown(isPads); for _,o in ipairs(self.empty.row) do o:SetShown(isPads) end
         self.empty:SetText(("%d%%"):format(C.desktopEmpty()*100+.5))
@@ -373,6 +429,8 @@ local function buildPanel()
         self.show:SetShown(not p.fixed); self.toggle:SetShown(not p.fixed)
         self.toggleText:SetText(shown(selected) and "On" or "Off")
     end
+    local function inFight(d) mapFight=true; C.desktopMapSolid(true,C.desktopMapSolid(true)+d); f:paint() end
+    f.fight=step(186,"In combat",function() inFight(-.1) end,function() inFight(.1) end)
     f.empty=step(216,"Empty ones",function() C.setDesktopEmpty(C.desktopEmpty()-.1); f:paint() end,
         function() C.setDesktopEmpty(C.desktopEmpty()+.1); f:paint() end)
     f:Hide()

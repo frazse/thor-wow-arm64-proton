@@ -473,8 +473,12 @@ function canvas:inside()
     if not hit then self.wasIn=nil; self.askedHit=nil; self.insideNow=false; return false end
     local m=_G.Minimap
     if m and m.IsVisible and m:IsVisible() and not self.peeking then
-        readInside()
-        self.wasIn=nil; self.askedHit=hit; self.insideNow=mapInside==true
+        -- (reading may take a step of its zoom and back: on a change, else
+        -- once a second, not on every look)
+        if hit~=self.askedHit or areaStamp~=self.askedStamp or self.wasIn or n-(self.readAt or -9)>=1 then
+            readInside(); self.readAt=n
+        end
+        self.wasIn=nil; self.askedHit=hit; self.askedStamp=areaStamp; self.insideNow=mapInside==true
         return self.insideNow
     end
     local since=n-(self.peekAt or -PEEK_REST)

@@ -2547,7 +2547,7 @@ local function padCooldownSpells()
     if not (P and P.applied and P.profile) then return {} end
     local p=P.profile()
     local now=P.currentForm()
-    local out,seen,formOf={},{},{}
+    local out,seen,formOf,short={},{},{},{}
     local forms={"none"}
     for _,f in ipairs(P.forms()) do forms[#forms+1]=f end
     local bars=P.gameButtons and P.gameButtons()
@@ -2568,13 +2568,14 @@ local function padCooldownSpells()
                 end
                 id=spellOfSlot(slot)
             end
-            if id and longSpell(id) then
+            if id and not longSpell(id) then short[id]=form
+            elseif id then
                 local nm=C.text((C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)) or "",tostring(id))
                 if not seen[nm] then seen[nm]=true; out[#out+1]=id; formOf[id]=form end
             end
         end end
     end end
-    return out,formOf
+    return out,formOf,short
 end
 -- When each shows, by the spell's name (C.db.cdWhen, Settings > Cooldowns):
 -- "always", "combat", "calm" (out of combat) or "off". Without a choice of
@@ -2595,11 +2596,13 @@ function C.cooldownChoices()
     local out,at={},{}
     local forms={}
     for _,f in ipairs(C.pad and C.pad.forms and C.pad.forms() or {}) do forms[f]=true end
-    local function add(id,onPad,form)
+    -- (known: only as one more version of a spell that's already here)
+    local function add(id,onPad,form,known)
         local name=cdName(id)
         if name=="" then return end
         local base,own=cdFamily(name,forms)
         local c=at[base]
+        if known and not (c and own) then return end
         if not c then
             c={id=id,name=base,pad=onPad,versions={},names={}}
             at[base]=c; out[#out+1]=c
@@ -2608,13 +2611,16 @@ function C.cooldownChoices()
         c.names[name]=true
         c.versions[#c.versions+1]={id=id,form=own or form}
     end
-    local ids,formOf=padCooldownSpells()
+    local ids,formOf,short=padCooldownSpells()
+    short=short or {}
     for _,id in ipairs(ids) do add(id,true,formOf and formOf[id]) end
     local ok,book=pcall(function() return C.bookSpells and C.bookSpells() end)
     for _,a in ipairs(ok and type(book)=="table" and book or {}) do
         local id=a.t=="spell" and C.number(a.v)
-        if id and longSpell(id) then add(id,false) end
+        if id and longSpell(id) then add(id,false) elseif id then short[id]=short[id] or "none" end
     end
+    -- Feral Charge (Bear) has 15 seconds, the cat's 30: both are the row's
+    for id,form in pairs(short) do add(id,false,form,true) end
     local set=C.db.cdWhen or {}
     for _,c in ipairs(out) do
         local when=set[c.name]

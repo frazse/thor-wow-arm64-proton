@@ -123,7 +123,13 @@ local DESKROWS={
         get=function() return C.desktopPads() end,set=function(v) C.setDesktopPads(v) end},
     {label="Empty ones",choices={{0,"Hidden"},{.1,"10%"},{.2,"20%"},{.3,"30%"},{.5,"50%"},{1,"Solid"}},
         get=function() return C.desktopEmpty() end,set=function(v) C.setDesktopEmpty(v) end},
-    {label="Pieces",toggles={{"pads","Pads"},{"xp","XP bar"},{"cast","Cast bar"},{"swing","Swing timers"},{"cooldowns","Cooldowns"},{"procs","Procs"}},
+    {label="Map shows",choices={{"goal","Objective"},{"you","You"}},
+        get=function() return C.desktopMapFollow() and "you" or "goal" end,set=function(v) C.desktopMapFollow(v=="you") end},
+    {label="Map solid",choices={{0,"Hidden"},{.2,"20%"},{.4,"40%"},{.6,"60%"},{.8,"80%"},{1,"Solid"}},
+        get=function() return C.desktopMapSolid(false) end,set=function(v) C.desktopMapSolid(false,v) end},
+    {label="... in combat",choices={{0,"Hidden"},{.2,"20%"},{.4,"40%"},{.6,"60%"},{.8,"80%"},{1,"Solid"}},
+        get=function() return C.desktopMapSolid(true) end,set=function(v) C.desktopMapSolid(true,v) end},
+    {label="Pieces",toggles={{"pads","Pads"},{"map","Guide map"},{"xp","XP bar"},{"cast","Cast bar"},{"swing","Swing timers"},{"cooldowns","Cooldowns"},{"procs","Procs"}},
         get=function(k) if k=="swing" then return C.desktopSwing() and C.desktopPiece("cast") end return C.desktopPiece(k) end,
         set=function(k)
             if k=="swing" then

@@ -67,7 +67,8 @@ function C.etaLabel(l,parent)
         if wait>0 then return end
         wait=.25
         local t,what=C.guideEta()
-        l:SetText(t and (what or "ETA ")..t or "")
+        t=t and (what or "ETA ")..t or ""
+        if t~=f.said then f.said=t; l:SetText(t) end
     end)
 end
 local function engine() return ps() and ps().Engine end
@@ -700,6 +701,34 @@ function C.routeBoard(m,id,key)
     end
     local b=m.lastBoard
     if b and b.key==key and b.id==id and now<b.till and not flightNow() then return b.x,b.y,b.lx,b.ly end
+end
+-- The way to a goal on another continent: where you leave this one (the
+-- dock, the zeppelin tower, the portal), in percent of map id. "here": it
+-- starts where you stand (a Hearthstone, a teleport). Kept a few seconds
+-- while Polestar works out a new path; nil: no such way known.
+function C.routeCrossing(m,id,key)
+    local p,now=ps(),GetTime()
+    local ok,geom=pcall(p and p.Nav and p.Nav.GetRouteGeometry or function() end)
+    local legs=ok and type(geom)=="table" and geom.legs
+    local on=false
+    for _,leg in ipairs(type(legs)=="table" and legs or {}) do
+        on=on or leg.current
+        local pts=leg.pts or {}
+        local c,wx,wy=routePoint(pts[1])
+        local to=routePoint(pts[#pts])
+        if on and leg.kind~="walk" and c and to and c~=to then
+            local found
+            if leg.kind=="hearth" or leg.kind=="teleport" then found={here=true}
+            else
+                local x,y=worldToMap(id,c,wx,wy)
+                if inside(x,y) then found={x=x,y=y} end
+            end
+            if found then found.key,found.id,found.till=key,id,now+4; m.lastCrossing=found end
+            break
+        end
+    end
+    local b=m.lastCrossing
+    if b and b.key==key and b.id==id and now<b.till then return b.here and "here" or "way",b.x,b.y end
 end
 -- The whole trip is shown first, for a few seconds: once per flight, and
 -- again when you tap Objective. True while it shows.
@@ -1540,10 +1569,16 @@ function guide:worldMap(playerMap,target)
     -- (a flight on the way: you and the flight master, until you're in the air;
     -- on your own continent, wherever the objective is)
     local bx,by,lx,ly
+    local crossing,cx,cy
     local boardKey=target and not self.follow and not self.selectedGoal
         and tostring(target.map)..":"..tostring(target.x)..":"..tostring(target.y)
     if boardKey and cid then bx,by,lx,ly=C.routeBoard(w,cid,boardKey) end
-    if not self.follow and goalCid and goalCid~=cid and not (flying and cid) and not bx then cid=goalCid end
+    if not self.follow and goalCid and goalCid~=cid and not (flying and cid) and not bx then
+        -- (you and the boat, on this side, until you've crossed; a goal picked
+        -- from the list, or no way known: the goal itself)
+        if boardKey and cid then crossing,cx,cy=C.routeCrossing(w,cid,boardKey) end
+        if not crossing then cid=goalCid end
+    end
     cid=cid or goalCid
     w:setMap(cid)
     if not cid then
@@ -1556,7 +1591,7 @@ function guide:worldMap(playerMap,target)
     local gx,gy
     if target and not self.follow then
         gx,gy=pinPosition(cid,target)
-        if not inside(gx,gy) then gx,gy=nil,nil end
+        if crossing or not inside(gx,gy) then gx,gy=cx,cy end
     end
     w.playerZone=w:zoneFor(playerMap)
     w.goalZone=target and w:zoneFor(target.map) or nil
@@ -1573,7 +1608,7 @@ function guide:worldMap(playerMap,target)
             self.spotLabel:SetText(string.format("Area %d/%d",math.max(1,math.min(#spots,idx)),#spots))
         end
     end
-    local areaBox=(not self.follow) and activeAreaBox(cid,gx,gy,target,not self.selectedGoal) or nil
+    local areaBox=(not self.follow) and not crossing and activeAreaBox(cid,gx,gy,target,not self.selectedGoal) or nil
     -- (flying with no objective on this continent: to where you land)
     if flying and not gx and not self.follow then
         gx,gy=C.flightLanding(cid)
@@ -1591,7 +1626,7 @@ function guide:worldMap(playerMap,target)
     -- (the whole way there in view too: it may go round a lake)
     local way=gx and not self.selectedGoal and C.routeBox(w,cid,px,py,tostring(gx)..":"..tostring(gy),bx~=nil) or nil
     -- (clear of the buttons: a row along the top and the bottom, +/- on the right)
-    w.pads={l=22,r=self.indoorBtn and self.indoorBtn:IsShown() and 74 or 46,t=48,b=48}
+    w.pads=self.pads or {l=22,r=self.indoorBtn and self.indoorBtn:IsShown() and 74 or 46,t=48,b=48}
     w:aim(px,py,gx,gy,not self.follow,snap,areaBox,way)
     w:update()
     renderOverlays(w,cid)
@@ -1611,6 +1646,94 @@ function guide:live(dt)
     if self.indoorOn then return end
     if self.worldOn then self.world:live(dt)
     elseif not C.nativeWorldMapActive() then self.map:live(dt,self.follow) end
+end
+-- The same map standing alone, for the desktop layout: you and the goal or
+-- you alone (follow), the zone, coordinates and the time to get there. Its
+-- buttons only show while the mouse is over it.
+function C.newGuideMap(parent,w,h,onFollow)
+    local m={worldMap=guide.worldMap,worldOn=true,dockedMap=true,compactMap=false,follow=false,
+        focusRevision=0,mapControls={},pads={l=26,r=26,t=34,b=34}}
+    m.world=C.newWorldCanvas(parent,w,h)
+    m.world.snap=true
+    local art=m.world.art
+    -- (the right button turns the camera, over the map too)
+    if art.SetPassThroughButtons and not (InCombatLockdown and InCombatLockdown()) then pcall(art.SetPassThroughButtons,art,"RightButton") end
+    local over=CreateFrame("Frame",nil,parent); over:SetAllPoints(art)
+    over:SetFrameLevel(art:GetFrameLevel()+10)
+    for i,e in ipairs({{"TOPLEFT","TOPRIGHT"},{"BOTTOMLEFT","BOTTOMRIGHT"},{"TOPLEFT","BOTTOMLEFT"},{"TOPRIGHT","BOTTOMRIGHT"}}) do
+        local t=over:CreateTexture(nil,"BORDER"); t:SetPoint(e[1]); t:SetPoint(e[2])
+        if i<3 then t:SetHeight(2) else t:SetWidth(2) end
+        t:SetColorTexture(.02,.02,.03,.9)
+    end
+    local function text(point,x,y,color)
+        local l=C.label(over,14,color); l:SetFont(STANDARD_TEXT_FONT,14,"OUTLINE"); l:SetPoint(point,x,y)
+        return l
+    end
+    m.coords=text("BOTTOMLEFT",8,7,{.85,.9,.94})
+    m.eta=text("BOTTOMRIGHT",-8,7,{.6,.95,.68}); m.eta:SetJustifyH("RIGHT")
+    C.etaLabel(m.eta,over)
+    m.legend=text("CENTER",0,0)
+    local controls=CreateFrame("Frame",nil,over); controls:SetAllPoints(over); controls:SetAlpha(0)
+    m.controls=controls
+    local level=over:GetFrameLevel()+5
+    local function button(name,bw,bh,fn)
+        local b,bg,l=C.overlayButton(controls,name,bw,bh,level,#name==1 and 20 or 13,fn)
+        b:SetFrameStrata(parent:GetFrameStrata()); b:SetFrameLevel(level)
+        return b,bg,l
+    end
+    local function free() m.world.handUntil=nil; m.world.zoomTo=nil end
+    -- (again on the lit one: the whole trip once more, and the view back)
+    function m:look(follow)
+        self.follow=follow and true or false
+        self.focusRevision=self.focusRevision+1
+        free(); self:refresh()
+    end
+    m.targetBtn,m.targetBg,m.targetLabel=button("Objective",82,26,function() m:look(false); if onFollow then onFollow(false) end end)
+    m.targetBtn:SetPoint("TOPRIGHT",-5,-5)
+    m.playerBtn,m.playerBg,m.playerLabel=button("Player",62,26,function() m:look(true); if onFollow then onFollow(true) end end)
+    m.playerBtn:SetPoint("TOPRIGHT",-90,-5)
+    local plus=button("+",26,26,function() m.world:zoomBy(1.4) end); plus:SetPoint("TOPRIGHT",-5,-35)
+    local minus=button("-",26,26,function() m.world:zoomBy(1/1.4) end); minus:SetPoint("TOPRIGHT",-5,-64)
+    m.spotBtn,m.spotBg,m.spotLabel=button("Area",92,26,function()
+        local p=ps()
+        if p and p.Nav and p.Nav.NextSpot then pcall(p.Nav.NextSpot) end
+        free(); m:refresh()
+    end)
+    m.spotBtn:SetPoint("BOTTOM",0,5); m.spotBtn:Hide()
+    -- false where there's nothing to show: a dungeon, a place without a map
+    function m:refresh()
+        local here=C.playerMap()
+        local cid=C.continentOf(here)
+        if not (cid and C.playerPosition(cid)) then return false end
+        local p=ps()
+        local nav,e=p and p.Nav,p and p.Engine
+        local function ask(fn) local ok,v=pcall(fn or function() end); return ok and type(v)=="table" and v or nil end
+        local target=ask(nav and nav.GetTarget) or ask(e and e.GetWaypoint)
+        guide.styleMode(self)
+        self:worldMap(here,target)
+        local x,y=C.playerPosition(here)
+        local at=x and y and ("%.1f, %.1f"):format(x,y) or ""
+        if at~=self.at then self.at=at; self.coords:SetText(at) end
+        return true
+    end
+    -- How solid it is, 0 to 1. The map is faded as one picture (its layers
+    -- would shine through each other); the text isn't part of that, since it
+    -- blinked there each time a line changed, and stays easier to read.
+    function m:fade(a)
+        art:SetAlpha(a); over:SetAlpha(math.sqrt(a))
+        local one=a<1
+        if art.SetIsFrameBuffer and self.asOne~=one then self.asOne=one; pcall(art.SetIsFrameBuffer,art,one) end
+    end
+    function m:live(dt)
+        self.world:live(dt)
+        local want=over:IsMouseOver() and 1 or 0
+        local now=controls:GetAlpha()
+        if now~=want then
+            local n=now+(want-now)*math.min(1,dt*10)
+            controls:SetAlpha(math.abs(want-n)<.03 and want or n)
+        end
+    end
+    return m
 end
 C.register("guide","Guide",guide)
 

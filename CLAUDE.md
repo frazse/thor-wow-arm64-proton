@@ -153,6 +153,17 @@ Forever Leveling BiS (FLB).
 
 ## Waiting for the user to test
 
+- alpha.410: only the map's picture is faded as one, the text beside it (`m:fade`): coordinates
+  and ETA blinked at every change of either (taken to be `SetIsFrameBuffer` with text in it).
+- alpha.409: how solid that map is, out of combat and in it (`C.desktopMapSolid`; 0 hides it,
+  solid while the mouse is over it; faded as one picture with `SetIsFrameBuffer`, unseen in game).
+- alpha.408: the desktop layout has the guide's map as a piece (`C.newGuideMap` in Guide.lua:
+  the Guide page's own `worldMap` on a canvas of its own; coordinates, ETA, buttons while the
+  mouse is over it; hidden in dungeons). No step list there: the user has Polestar's window.
+- alpha.407: with the goal on another continent, Guide's Objective view stays on yours and
+  shows you and where you leave it (`C.routeCrossing`: dock, tower, portal), not the goal.
+- alpha.406: a form's version of a spell in the cooldown row counts too when its own cooldown
+  is under 20 s (Feral Charge: bear 15 s, cat 30 s), so the picture follows the form.
 - alpha.405: the attack button and the swing timer show claws in bear and cat form
   (`C.meleeIcon`, the icons of the game's SpellShapeshiftForm table), not the weapon.
 - alpha.404: a spell with a version per form (Feral Charge, Feral Charge (Cat)) is one icon
