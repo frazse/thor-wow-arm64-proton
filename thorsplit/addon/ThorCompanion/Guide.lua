@@ -574,7 +574,12 @@ local function routeOf(m,id)
             local c,wx,wy=routePoint(leg.pts[1] or {})
             local x,y
             if c and wx and wy then x,y=worldToMap(id,c,wx,wy) end
-            if inside(x,y) then R.board={x=x,y=y,n=#R.segs} end
+            if inside(x,y) then
+                R.board={x=x,y=y,n=#R.segs}
+                c,wx,wy=routePoint(leg.pts[#leg.pts])
+                if c and wx and wy then x,y=worldToMap(id,c,wx,wy) end
+                if inside(x,y) then R.board.lx,R.board.ly=x,y end
+            end
         end
         local r,g,b=routeColor(p,leg.kind)
         local alpha=C.number(setting(p,m.compact and "nav.minimapRouteAlpha" or "nav.worldRouteAlpha")) or 1
@@ -691,10 +696,23 @@ end
 function C.routeBoard(m,id,key)
     local R,now=routeOf(m,id),GetTime()
     if R and #R.segs>0 then
-        m.lastBoard=R.board and {x=R.board.x,y=R.board.y,key=key,id=id,till=now+4} or nil
+        m.lastBoard=R.board and {x=R.board.x,y=R.board.y,lx=R.board.lx,ly=R.board.ly,key=key,id=id,till=now+4} or nil
     end
     local b=m.lastBoard
-    if b and b.key==key and b.id==id and now<b.till and not flightNow() then return b.x,b.y end
+    if b and b.key==key and b.id==id and now<b.till and not flightNow() then return b.x,b.y,b.lx,b.ly end
+end
+-- The whole trip is shown first, for a few seconds: once per flight, and
+-- again when you tap Objective. True while it shows.
+local OVERVIEW=3
+function C.routeOverview(m,revision,bx,by,lx,ly)
+    if not bx then
+        -- (once you've flown it, the same flight is a new one)
+        if flightNow() then m.tripKey=nil end
+        return false
+    end
+    local key=("%s:%.2f:%.2f:%.2f:%.2f"):format(tostring(revision),bx,by,lx or 0,ly or 0)
+    if m.tripKey~=key then m.tripKey,m.tripTill=key,GetTime()+OVERVIEW end
+    return GetTime()<m.tripTill
 end
 local function collect(m,id,viewportOnly)
     local P={lines={},pins={},polys={}}
@@ -1449,7 +1467,13 @@ function guide:worldMap(playerMap,target)
     local goalCid=target and C.continentOf(target.map)
     -- (in the air, the continent you fly over)
     local flying=flightNow()
-    if not self.follow and goalCid and goalCid~=cid and not (flying and cid) then cid=goalCid end
+    -- (a flight on the way: you and the flight master, until you're in the air;
+    -- on your own continent, wherever the objective is)
+    local bx,by,lx,ly
+    local boardKey=target and not self.follow and not self.selectedGoal
+        and tostring(target.map)..":"..tostring(target.x)..":"..tostring(target.y)
+    if boardKey and cid then bx,by,lx,ly=C.routeBoard(w,cid,boardKey) end
+    if not self.follow and goalCid and goalCid~=cid and not (flying and cid) and not bx then cid=goalCid end
     cid=cid or goalCid
     w:setMap(cid)
     if not cid then
@@ -1485,12 +1509,12 @@ function guide:worldMap(playerMap,target)
         gx,gy=C.flightLanding(cid)
         if not inside(gx,gy) then gx,gy=nil,nil end
     end
-    -- (a flight on the way: you and the flight master, until you're in the air)
-    local bx,by
-    if target and not self.follow and not self.selectedGoal then
-        bx,by=C.routeBoard(w,cid,tostring(target.map)..":"..tostring(target.x)..":"..tostring(target.y))
-        if bx then gx,gy,areaBox=bx,by,nil end
+    if C.routeOverview(w,self.focusRevision or 0,bx,by,lx,ly) then
+        -- (the whole trip first; to where you land if the goal isn't on this map)
+        if not gx then gx,gy=lx,ly end
+        bx=nil
     end
+    if bx then gx,gy,areaBox=bx,by,nil end
     local key=tostring(self.focusRevision or 0)..":"..tostring(self.follow)
     local snap=w.aimKey~=key
     w.aimKey=key

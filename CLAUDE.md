@@ -152,6 +152,8 @@ Forever Leveling BiS (FLB).
 
 ## Waiting for the user to test
 
+- alpha.390: before that view, the whole trip for 3 seconds (`C.routeOverview`): once
+  per flight, again on a tap on Objective. Also when the goal is on another continent.
 - alpha.389: with a flight on the way, Guide's Objective view shows you and the
   flight master (`C.routeBoard`) until you're in the air, then the flight.
 - alpha.388: the maps swap between indoors and outdoors faster (`canvas:inside`):
