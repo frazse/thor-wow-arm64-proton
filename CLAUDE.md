@@ -152,6 +152,12 @@ Forever Leveling BiS (FLB).
 
 ## Waiting for the user to test
 
+- alpha.382: the Objective view (and Death) keeps the whole way ahead in view
+  (`C.routeBox`); the route has its own lines, drawn ten times a second from
+  where you are, without the part behind you (`routeOf`, `drawRoute`).
+- alpha.382: "ETA 1:20" to the current objective on Home's minimap (lower left)
+  and Guide's step line (`C.guideEta`): what Polestar's arrow says, else from
+  its `Nav.Sample` and `Nav.travel.Remaining`, in flight too.
 - alpha.381: those toasts a quarter bigger (`MAIN_SCALE` in Core.lua).
 - alpha.380: toasts show low in the middle of the main screen, under the procs
   and cooldowns (`C.toastsOnMain`, `db.toastPlace="second"` for the dashboard;

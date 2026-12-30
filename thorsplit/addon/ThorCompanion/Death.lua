@@ -174,7 +174,8 @@ function page:aimMap()
         w.goalZone=nil
         -- (jump there when the page opens and when the corpse is first known)
         local key=tostring(cid)..":"..tostring(self.gx~=nil)
-        w:aim(px,py,self.gx,self.gy,self.gx~=nil,w.aimKey~=key)
+        local way=self.gx and C.routeBox and C.routeBox(w,cid,px,py,key) or nil
+        w:aim(px,py,self.gx,self.gy,self.gx~=nil,w.aimKey~=key,nil,way)
         w.aimKey=key
     end
     w:update()

@@ -377,6 +377,13 @@ function home:build(frame)
     self.coords:SetPoint("TOPRIGHT",self.zone,"BOTTOMRIGHT",0,-2); self.coords:SetJustifyH("RIGHT")
     self.clock=C.label(place,12,{.8,.86,.9}); self.clock:SetFont(STANDARD_TEXT_FONT,12,"OUTLINE")
     self.clock:SetPoint("TOPRIGHT",self.coords,"BOTTOMRIGHT",0,-2); self.clock:SetJustifyH("RIGHT")
+    -- how long to the current objective (Polestar's way there), lower left
+    local way=CreateFrame("Frame",nil,mapBox)
+    way:SetPoint("BOTTOMLEFT",6,5); way:SetSize(100,18)
+    way:SetFrameLevel(level+3); way:SetFrameStrata("HIGH")
+    self.eta=C.label(way,14,{.6,.95,.68}); self.eta:SetFont(STANDARD_TEXT_FONT,14,"OUTLINE")
+    self.eta:SetPoint("BOTTOMLEFT"); self.eta:SetJustifyH("LEFT")
+    if C.etaLabel then C.etaLabel(self.eta,way) end
     self.xp=bar(frame,0,-428,576,22)
     local b=self.xp
     b.h=22

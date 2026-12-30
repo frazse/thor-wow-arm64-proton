@@ -2,6 +2,58 @@
 -- No route generation, copied guide data, hooks, or edits to Polestar.
 local _, C = ...
 local function ps() return _G.Polestar end
+-- Time to the current objective along Polestar's planned way. What its arrow
+-- says while the arrow says it; else worked out from its route and the walk
+-- it measured (the arrow says nothing while you stand still or fly).
+local etaKey,etaArrive,etaAt,etaShown
+local function etaSeconds(nav)
+    local T=nav.travel
+    local target=nav.GetTarget and nav.GetTarget()
+    if not (target and nav.Sample) then return end
+    local state,dist,_,_,_,measured=nav.Sample()
+    dist=C.number(dist)
+    local routed=T and T.Active and T.Active() and T.Remaining
+    local leg=T and T.CurrentLeg and T.CurrentLeg()
+    if state=="travel" and dist then
+        local speed
+        if GetUnitSpeed then speed=C.number((select(2,GetUnitSpeed("player")))) end
+        speed=speed and speed>1 and speed or 7
+        return C.number(routed and T.Remaining(dist,measured) or not routed and dist/speed),target,leg,speed
+    elseif (state=="instruction" or state=="taxi") and routed and leg and leg.kind~="walk" then
+        return C.number(T.Remaining(nil)),target,leg,0
+    end
+end
+function C.guideEta()
+    local nav=ps() and ps().Nav
+    if type(nav)~="table" then return end
+    local said=nav.arrow and nav.arrow.etaText
+    local okA,text=pcall(function() return said and said:IsVisible() and C.text(said:GetText()):match("^%d+:%d%d") end)
+    if okA and text then etaKey=nil return text end
+    local ok,secs,target,leg,speed=pcall(etaSeconds,nav)
+    if not (ok and secs) or secs<0 or secs>=36000 then etaKey=nil return end
+    -- (calm: the arrival time is followed over a few seconds, and what's
+    -- shown moves in steps)
+    local now=GetTime()
+    local key=tostring(target)..tostring(leg)..math.floor(speed*10+.5)
+    if key~=etaKey then etaKey,etaArrive,etaShown=key,now+secs,nil
+    else etaArrive=etaArrive+(now+secs-etaArrive)*math.min(1,(now-etaAt)/3) end
+    etaAt=now
+    local left=math.max(0,etaArrive-now)
+    local step=left<60 and 1 or left<300 and 5 or left<900 and 15 or 30
+    if not etaShown or math.abs(left-etaShown)>=.75*step then etaShown=math.floor(left/step+.5)*step end
+    return ("%d:%02d"):format(math.floor(etaShown/60),etaShown%60)
+end
+function C.etaLabel(l,parent)
+    local f=CreateFrame("Frame",nil,parent)
+    local wait=0
+    f:SetScript("OnUpdate",function(_,dt)
+        wait=wait-dt
+        if wait>0 then return end
+        wait=.5
+        local t=C.guideEta()
+        l:SetText(t and "ETA "..t or "")
+    end)
+end
 local function engine() return ps() and ps().Engine end
 function C.guideReady()
     local e=engine()
@@ -364,29 +416,147 @@ local function routeColor(p,kind)
     end
     return 1,.92,.57
 end
-local function collect(m,id,viewportOnly)
-    local P={lines={},pins={},polys={}}
+-- Polestar's real route on map id (never an invented line): its lines in
+-- map percent, kept on the map until Polestar has another path. Long paths
+-- are thinned to about ROUTE_MAX pieces.
+local ROUTE_MAX=300
+local function routeOf(m,id)
     local p=ps()
-    -- Render Polestar's real route, never invent a straight line or walk path.
-    local route=routeVisible(p,m) and p.Nav and p.Nav.GetRouteGeometry and p.Nav.GetRouteGeometry()
-    for _,leg in ipairs(route and route.legs or {}) do
+    local geom
+    if id and routeVisible(p,m) and p.Nav and p.Nav.GetRouteGeometry then
+        local ok,got=pcall(p.Nav.GetRouteGeometry)
+        geom=ok and type(got)=="table" and got or nil
+    end
+    local old,now=m.route,GetTime and C.number(GetTime()) or 0
+    if not geom then m.route=nil return end
+    -- (colours and such are read again now and then)
+    if old and old.geom==geom and old.id==id and now<old.till then return old end
+    local R={geom=geom,id=id,segs={},till=now+3,yx=400,yy=267}
+    if C_Map and C_Map.GetMapWorldSize then
+        local ok,w,h=pcall(C_Map.GetMapWorldSize,id)
+        w,h=ok and C.number(w),ok and C.number(h)
+        if w and h and w>0 and h>0 then R.yx,R.yy=w/100,h/100 end
+    end
+    local shown,total={},0
+    for _,leg in ipairs(geom.legs or {}) do
         if leg.kind~="hearth" and leg.kind~="teleport" and leg.kind~="portal" then
-            local lc,lx,ly
-            local r,g,b=routeColor(p,leg.kind)
-            local alpha=C.number(setting(p,m.compact and "nav.minimapRouteAlpha" or "nav.worldRouteAlpha")) or 1
-            local later=C.number(setting(p,"nav.laterAlpha")) or .55
-            for i,pt in ipairs(leg.pts or {}) do
-                if i>2048 or #P.lines>=384 then break end
-                local c,wx,wy=routePoint(pt)
-                if c and wx and wy and lc==c and lx and ly then
-                    local x,y=worldToMap(id,lc,lx,ly)
-                    local nx,ny=worldToMap(id,c,wx,wy)
-                    addLine(P,x,y,nx,ny,r,g,b,alpha*(leg.current and 1 or later),leg.current and 4 or 2.5)
+            shown[#shown+1]=leg; total=total+#(leg.pts or {})
+        end
+    end
+    local every=math.max(1,math.ceil(total/ROUTE_MAX))
+    for _,leg in ipairs(shown) do
+        local r,g,b=routeColor(p,leg.kind)
+        local alpha=C.number(setting(p,m.compact and "nav.minimapRouteAlpha" or "nav.worldRouteAlpha")) or 1
+        local later=C.number(setting(p,"nav.laterAlpha")) or .55
+        local pts=leg.pts or {}
+        local lc,lx,ly
+        for i,pt in ipairs(pts) do
+            local c,wx,wy=routePoint(pt)
+            local nextC=pts[i+1] and routePoint(pts[i+1])
+            if i==1 or i==#pts or i%every==0 or c~=lc or nextC~=c then
+                local x,y
+                if c and wx and wy then x,y=worldToMap(id,c,wx,wy) end
+                if x and y and lx and lc==c then
+                    R.segs[#R.segs+1]={lx,ly,x,y,r,g,b,alpha*(leg.current and 1 or later),leg.current and 4 or 2.5,current=leg.current and true or false}
                 end
-                lc,lx,ly=c,wx,wy
+                lc,lx,ly=c,x,y
             end
         end
     end
+    if old and old.geom==geom and old.id==id and #old.segs==#R.segs then R.at,R.x,R.y=old.at,old.x,old.y end
+    m.route=R
+    return R
+end
+-- How far along it you are: R.at, the piece you're beside, and R.x, R.y, the
+-- place on it. The way behind you isn't drawn.
+local function routeProgress(R,px,py)
+    if not (R and px and py) then return end
+    local function near(i)
+        local s=R.segs[i]
+        local ax,ay=(s[1]-px)*R.yx,(s[2]-py)*R.yy
+        local dx,dy=(s[3]-s[1])*R.yx,(s[4]-s[2])*R.yy
+        local l=dx*dx+dy*dy
+        local t=l>0 and math.max(0,math.min(1,-(ax*dx+ay*dy)/l)) or 0
+        local ex,ey=ax+t*dx,ay+t*dy
+        return math.sqrt(ex*ex+ey*ey),s[1]+t*(s[3]-s[1]),s[2]+t*(s[4]-s[2])
+    end
+    local best,at,x,y
+    if R.at then
+        for i=math.max(1,R.at-2),math.min(#R.segs,R.at+12) do
+            if R.segs[i].current then
+                local d,nx,ny=near(i)
+                if not best or d<best then best,at,x,y=d,i,nx,ny end
+            end
+        end
+    end
+    if not best or best>50 then
+        -- (new, or off the path: anywhere on it, the earliest place about as
+        -- near, where it passes you twice)
+        local low
+        for i,s in ipairs(R.segs) do
+            if s.current then local d=near(i); if not low or d<low then low=d end end
+        end
+        for i,s in ipairs(R.segs) do
+            if s.current then
+                local d,nx,ny=near(i)
+                if d<=low+12 then best,at,x,y=d,i,nx,ny break end
+            end
+        end
+    end
+    R.at,R.x,R.y=at,x,y
+    R.beside=best and best<=30 or false
+end
+local function drawRoute(m,R,px,py)
+    m.routeLines=m.routeLines or {}
+    local pool={art=m.art,lines=m.routeLines,lineCount=0,normalized=function(_,x,y) return m:normalized(x,y) end}
+    if R then
+        routeProgress(R,px,py)
+        for i,s in ipairs(R.segs) do
+            if not (s.current and R.at and i<R.at) then
+                local x,y=s[1],s[2]
+                if i==R.at then
+                    if R.beside then x,y=px,py else x,y=R.x,R.y end
+                end
+                stroke(pool,x,y,s[3],s[4],s[5],s[6],s[7],s[8],s[9])
+            end
+        end
+    end
+    for i=pool.lineCount+1,#m.routeLines do m.routeLines[i]:Hide() end
+end
+-- The route alone, for the ten times a second between full refreshes.
+function C.renderRoute(m,id)
+    if not (m.drawn and m.prims and m.primsId==id) then return end
+    local px,py=C.playerPosition(id)
+    drawRoute(m,routeOf(m,id),px,py)
+end
+-- The box around the way still ahead of you, for the Objective view. While
+-- Polestar works out a new path, the last one's stays for a few seconds.
+function C.routeBox(m,id,px,py,key)
+    local R,now=routeOf(m,id),GetTime()
+    local b
+    if R and #R.segs>0 then
+        routeProgress(R,px,py)
+        local function add(x,y)
+            if not inside(x,y) then return end
+            b=b or {x0=x,x1=x,y0=y,y1=y}
+            b.x0,b.x1=math.min(b.x0,x),math.max(b.x1,x)
+            b.y0,b.y1=math.min(b.y0,y),math.max(b.y1,y)
+        end
+        for i,s in ipairs(R.segs) do
+            if not (s.current and R.at and i<R.at) then
+                if i==R.at then add(R.x,R.y) else add(s[1],s[2]) end
+                add(s[3],s[4])
+            end
+        end
+    end
+    if b then m.lastBox={box=b,key=key,id=id,till=now+4} return b end
+    local old=m.lastBox
+    if old and old.key==key and old.id==id and now<old.till then return old.box end
+end
+local function collect(m,id,viewportOnly)
+    local P={lines={},pins={},polys={}}
+    local p=ps()
+    routeOf(m,id)
     -- (the Death page: the way to your corpse, nothing else)
     if m.routeOnly then return P end
     local seenQuests={}
@@ -448,11 +618,12 @@ local function collect(m,id,viewportOnly)
 end
 -- Collect (unless only the view moved) and draw.
 local function renderOverlays(m,id,viewportOnly)
-    if not m.drawn or not id then paint(m,nil); return end
+    if not m.drawn or not id then paint(m,nil); drawRoute(m,nil); return end
     if not (viewportOnly and m.prims and m.primsId==id) then
         m.prims,m.primsId=collect(m,id,viewportOnly),id
     end
     paint(m,m.prims)
+    drawRoute(m,m.route and m.route.id==id and m.route or nil,C.playerPosition(id))
 end
 
 
@@ -609,6 +780,8 @@ function guide:build(frame)
     self.step=label(left,8,-46,228,15,{.67,.76,.82})
     self.questTimer=C.label(left,17); self.questTimer:SetPoint("TOPRIGHT",-10,-44); self.questTimer:SetJustifyH("RIGHT")
     C.questTimerLabel(self.questTimer)
+    self.eta=C.label(left,15,{.55,.85,.62}); self.eta:SetPoint("TOPRIGHT",self.questTimer,"TOPLEFT",0,-2); self.eta:SetJustifyH("RIGHT")
+    C.etaLabel(self.eta,left)
     -- The goal list scrolls by the pixel: drag it with a finger (on a row
     -- too; a drag is not a tap) or turn the wheel. A thin bar on its right
     -- shows where you are and that there is more.
@@ -1165,7 +1338,9 @@ function guide:worldMap(playerMap,target)
     local key=tostring(self.focusRevision or 0)..":"..tostring(self.follow)
     local snap=w.aimKey~=key
     w.aimKey=key
-    w:aim(px,py,gx,gy,not self.follow,snap,areaBox)
+    -- (the whole way there in view too: it may go round a lake)
+    local way=gx and not self.selectedGoal and C.routeBox(w,cid,px,py,tostring(gx)..":"..tostring(gy)) or nil
+    w:aim(px,py,gx,gy,not self.follow,snap,areaBox,way)
     w:update()
     renderOverlays(w,cid)
     w.markerState=nil

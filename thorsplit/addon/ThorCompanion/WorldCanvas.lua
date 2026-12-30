@@ -608,8 +608,9 @@ function canvas:tap(lx,ly)
 end
 -- Where the camera should go. Objective: player and goal (or the full
 -- connected objective area when known) just inside the box; goal alone:
--- its area or zone; Player: the player at the current zoom.
-function canvas:aim(px,py,gx,gy,objective,snap,area)
+-- its area or zone; Player: the player at the current zoom. way: the box
+-- around the route there, kept in view with you and the goal.
+function canvas:aim(px,py,gx,gy,objective,snap,area,way)
     if not self.cid then return end
     snap=snap or self.snap
     self.snap=nil
@@ -623,6 +624,10 @@ function canvas:aim(px,py,gx,gy,objective,snap,area)
             fx0,fx1=math.min(fx0,area.x0),math.max(fx1,area.x1)
             fy0,fy1=math.min(fy0,area.y0),math.max(fy1,area.y1)
             pad=28
+        end
+        if way then
+            fx0,fx1=math.min(fx0,way.x0),math.max(fx1,way.x1)
+            fy0,fy1=math.min(fy0,way.y0),math.max(fy1,way.y1)
         end
         local dx=(fx1-fx0)/100*lw
         local dy=(fy1-fy0)/100*lh
@@ -925,6 +930,11 @@ function canvas:update()
 end
 function canvas:live(dt)
     local moved=false
+    self.routeWait=(self.routeWait or 0)-dt
+    if self.routeWait<=0 then
+        self.routeWait=.1
+        if C.renderRoute and self.cid then C.renderRoute(self,self.cid) end
+    end
     if self.zoomTo then
         local k=1-math.exp(-math.min(dt,.1)*ZOOM_SPEED)
         local z=self.z*(self.zoomTo/self.z)^k
