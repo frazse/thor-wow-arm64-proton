@@ -152,6 +152,8 @@ Forever Leveling BiS (FLB).
 
 ## Waiting for the user to test
 
+- alpha.383: that view stays clear of the buttons on the map (`canvas.pads`,
+  `canvas:frameBox`); the route joins your arrow up to 80 yards off it.
 - alpha.382: the Objective view (and Death) keeps the whole way ahead in view
   (`C.routeBox`); the route has its own lines, drawn ten times a second from
   where you are, without the part behind you (`routeOf`, `drawRoute`).

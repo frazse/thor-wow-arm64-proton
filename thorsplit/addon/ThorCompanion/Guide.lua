@@ -504,7 +504,7 @@ local function routeProgress(R,px,py)
         end
     end
     R.at,R.x,R.y=at,x,y
-    R.beside=best and best<=30 or false
+    R.beside=best and best<=80 or false
 end
 local function drawRoute(m,R,px,py)
     m.routeLines=m.routeLines or {}
@@ -1340,6 +1340,8 @@ function guide:worldMap(playerMap,target)
     w.aimKey=key
     -- (the whole way there in view too: it may go round a lake)
     local way=gx and not self.selectedGoal and C.routeBox(w,cid,px,py,tostring(gx)..":"..tostring(gy)) or nil
+    -- (clear of the buttons: a row along the top and the bottom, +/- on the right)
+    w.pads={l=22,r=self.indoorBtn and self.indoorBtn:IsShown() and 74 or 46,t=48,b=48}
     w:aim(px,py,gx,gy,not self.follow,snap,areaBox,way)
     w:update()
     renderOverlays(w,cid)

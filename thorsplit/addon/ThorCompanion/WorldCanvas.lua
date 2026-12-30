@@ -606,6 +606,19 @@ function canvas:tap(lx,ly)
     if C.refresh then C.refresh() end
     return true
 end
+-- The view that holds a box of the map (percent), clear of the edges by
+-- pad, or by self.pads (l, r, t, b: where buttons lie on the map).
+function canvas:frameBox(x0,x1,y0,y1,pad,mode)
+    local lw,lh=self:dims()
+    local P=self.pads or {l=pad,r=pad,t=pad,b=pad}
+    local s=math.min(math.max(32,self.w-P.l-P.r)/math.max((x1-x0)/100*lw,1),
+        math.max(32,self.h-P.t-P.b)/math.max((y1-y0)/100*lh,1))
+    local lo,hi=self:zoomRange()
+    local z=clamp(s*lw/self.w,lo,hi)
+    s=z*self.w/lw
+    -- (off centre by what one side needs more than the other)
+    return {x=(x0+x1)/2+(P.r-P.l)/2/s/lw*100,y=(y0+y1)/2+(P.b-P.t)/2/s/lh*100,z=z,mode=mode}
+end
 -- Where the camera should go. Objective: player and goal (or the full
 -- connected objective area when known) just inside the box; goal alone:
 -- its area or zone; Player: the player at the current zoom. way: the box
@@ -614,7 +627,6 @@ function canvas:aim(px,py,gx,gy,objective,snap,area,way)
     if not self.cid then return end
     snap=snap or self.snap
     self.snap=nil
-    local lw,lh=self:dims()
     local target
     if objective and gx and gy and px and py then
         local fx0,fx1=math.min(gx,px),math.max(gx,px)
@@ -629,22 +641,12 @@ function canvas:aim(px,py,gx,gy,objective,snap,area,way)
             fx0,fx1=math.min(fx0,way.x0),math.max(fx1,way.x1)
             fy0,fy1=math.min(fy0,way.y0),math.max(fy1,way.y1)
         end
-        local dx=(fx1-fx0)/100*lw
-        local dy=(fy1-fy0)/100*lh
-        local uw=math.max(32,self.w-2*pad)
-        local uh=math.max(32,self.h-2*pad)
-        local s=math.min(uw/math.max(dx,1),uh/math.max(dy,1))
-        target={x=(fx0+fx1)/2,y=(fy0+fy1)/2,z=s*lw/self.w,mode="Player + goal"}
+        target=self:frameBox(fx0,fx1,fy0,fy1,pad,"Player + goal")
     elseif objective and gx and gy then
         if area then
             local fx0,fx1=math.min(gx,area.x0),math.max(gx,area.x1)
             local fy0,fy1=math.min(gy,area.y0),math.max(gy,area.y1)
-            local dx=(fx1-fx0)/100*lw
-            local dy=(fy1-fy0)/100*lh
-            local uw=math.max(32,self.w-56)
-            local uh=math.max(32,self.h-56)
-            local s=math.min(uw/math.max(dx,1),uh/math.max(dy,1))
-            target={x=(fx0+fx1)/2,y=(fy0+fy1)/2,z=s*lw/self.w,mode="Objective"}
+            target=self:frameBox(fx0,fx1,fy0,fy1,28,"Objective")
         else
             local zone=self.goalZone
             target={x=gx,y=gy,z=zone and self:zoneZoom(zone) or 8,mode="Objective"}
