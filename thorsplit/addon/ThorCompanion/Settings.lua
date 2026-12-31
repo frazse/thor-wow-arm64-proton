@@ -300,7 +300,8 @@ function settings:build(frame)
 end
 -- Cooldowns: which show in the row on the main screen, and when
 local CDPAGE,CDROW=11,28
-local WHEN={{"always","Always"},{"combat","In combat"},{"calm","Out of combat"},{"off","Never"}}
+local WHEN={{"always","Always"},{"combat","In combat"},{"calm","Out of combat"},{"cool","On cooldown"},{"off","Never"}}
+local WHENW={52,68,88,80,48}
 function settings:buildCooldowns(frame)
     local f=CreateFrame("Frame",nil,frame)
     f:SetPoint("TOPLEFT"); f:SetPoint("BOTTOMRIGHT",0,-36)
@@ -314,12 +315,13 @@ function settings:buildCooldowns(frame)
         r.icon=r.f:CreateTexture(nil,"ARTWORK"); r.icon:SetPoint("LEFT",4,0); r.icon:SetSize(22,22); r.icon:SetTexCoord(.08,.92,.08,.92)
         r.name=C.label(r.f,13,{.85,.89,.93}); r.name:SetPoint("LEFT",32,0); r.name:SetWidth(188)
         if r.name.SetMaxLines then r.name:SetMaxLines(1) end
+        local x=224
         for k,w in ipairs(WHEN) do
-            local b,bg,lab=C.button(r.f,w[2],84,22,function()
+            local b,bg,lab=C.button(r.f,w[2],WHENW[k],22,function()
                 if not r.spell then return end
                 C.setCooldownWhen(r.spell,w[1]); C.refresh()
             end)
-            b:SetPoint("LEFT",224+(k-1)*88,0)
+            b:SetPoint("LEFT",x,0); x=x+WHENW[k]+4
             lab:SetFont(STANDARD_TEXT_FONT,11,"")
             r.pills[k]={bg=bg,key=w[1]}
         end

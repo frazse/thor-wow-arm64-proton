@@ -153,6 +153,10 @@ Forever Leveling BiS (FLB).
 
 ## Waiting for the user to test
 
+- alpha.416: Settings > Cooldowns has "On cooldown": in the row only while you wait for it
+  (`cdRunning` in Cards.lua). In combat from `isActive` and `isOnGCD` of `C_Spell.GetSpellCooldown`
+  (never secret by the API docs), and your own casts during a global cooldown. The user confirmed
+  it in a fight on the Thor on 2026-12-31.
 - alpha.415: the map round an indoor floor plan or an underground city is no longer darkened
   (`caveDim` is gone); the plan is drawn solid on top as before.
 - alpha.414: the Objective view fits you and the one area Polestar leads to (the region drawn

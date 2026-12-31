@@ -2524,13 +2524,14 @@ end
 ---------------------------------------------------------------------------
 local CDMAX,CDSIZE=10,34
 local baseCd={}
+local baseSecs={}
 local function longSpell(id)
     if baseCd[id]~=nil then return baseCd[id] end
     if not GetSpellBaseCooldown then return false end
     local ok,ms=pcall(GetSpellBaseCooldown,id)
     ms=ok and C.number(ms)
     if ms==nil then return false end          -- (unreadable now: asked again later)
-    baseCd[id]=ms>=20000
+    baseCd[id]=ms>=20000; baseSecs[id]=ms/1000
     return baseCd[id]
 end
 local function spellOfSlot(slot)
@@ -2578,7 +2579,8 @@ local function padCooldownSpells()
     return out,formOf,short
 end
 -- When each shows, by the spell's name (C.db.cdWhen, Settings > Cooldowns):
--- "always", "combat", "calm" (out of combat) or "off". Without a choice of
+-- "always", "combat", "calm" (out of combat), "cool" (while it's on cooldown)
+-- or "off". Without a choice of
 -- yours: always if it's on a pad, else off.
 local function cdName(id) return C.text((C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)) or "","") end
 -- "Feral Charge (Cat)", "Feral Charge - Cat" in a druid's bar: one spell with
@@ -2644,6 +2646,43 @@ function C.setCooldownWhen(name,when)
     C.db.cdWhen[name]=when
     cdChoicesAt=nil
 end
+-- Is it on cooldown now (the global one doesn't count)? In combat the times
+-- are secret, but isActive and isOnGCD never are. isActive alone is also true
+-- in every global cooldown; then: what the game said when the cooldowns last
+-- changed (isOnGCD is only good within that event), your own cast of it, or
+-- what it was before.
+local cdRun={cast={},gcd={},was={}}
+local function cdInfo(id)
+    local ok,info=pcall(C_Spell.GetSpellCooldown or function() end,id)
+    if ok and type(info)=="table" then return info end
+end
+local function yes(v) return C.readable(v) and v==true end
+local function cdRunning(id)
+    local info=cdInfo(id)
+    local name=cdName(id)
+    local on
+    local dur=info and C.number(info.duration)
+    if not info or C.readable(info.isEnabled) and info.isEnabled==false then on=false
+    elseif dur then on=dur>1.5
+    elseif not yes(info.isActive) then on=false
+    else
+        local now=GetTime()
+        local gcd=cdInfo(61304)
+        local busy
+        if gcd then busy=yes(gcd.isActive) else busy=now-(cdRun.last or 0)<1.6 end
+        local ago=cdRun.cast[name] and now-cdRun.cast[name]
+        if not busy then cdRun.was[id],cdRun.gcd[id]=true,false return true end
+        if cdRun.gcd[id]==false then on=true
+        elseif cdRun.gcd[id] and not (ago and ago<2) then on=false
+        elseif ago then on=ago<(baseSecs[id] or 0)
+        else on=cdRun.was[id] or false end
+        cdRun.was[id]=on
+        return on
+    end
+    cdRun.was[id]=on
+    if not on and not (cdRun.cast[name] and GetTime()-cdRun.cast[name]<.5) then cdRun.cast[name]=nil end
+    return on
+end
 -- What the row shows now. The choices are read again every 5 seconds.
 local function rowCooldowns(fight)
     local now=GetTime()
@@ -2651,12 +2690,31 @@ local function rowCooldowns(fight)
     local out={}
     local form=C.pad and C.pad.currentForm and C.pad.currentForm() or "none"
     for _,c in ipairs(cdChoices) do
-        if c.when=="always" or c.when==(fight and "combat" or "calm") then
-            out[#out+1]=cdVersion(c,form)
+        local id=c.when~="off" and cdVersion(c,form)
+        if id and (c.when=="always" or c.when==(fight and "combat" or "calm") or c.when=="cool" and cdRunning(id)) then
+            out[#out+1]=id
             if #out>=CDMAX then break end
         end
     end
     return out
+end
+-- (within the game's event: is what each is waiting for only the global one?)
+local function cdChanged()
+    for _,c in ipairs(cdChoices or {}) do
+        if c.when=="cool" then
+            for _,v in ipairs(c.versions) do
+                local info=cdInfo(v.id)
+                local g=info and info.isOnGCD
+                if info and C.readable(g) then cdRun.gcd[v.id]=g else cdRun.gcd[v.id]=nil end
+            end
+        end
+    end
+end
+local function cdCast(id)
+    id=C.number(id)
+    if not id then return end
+    cdRun.last=GetTime()
+    cdRun.cast[cdName(id)]=cdRun.last
 end
 local cdFrame
 local function buildCooldownRow()
@@ -2677,6 +2735,12 @@ local function buildCooldownRow()
         f.icons[i]=a
     end
     local list,listAt,fought={},0,nil
+    f:RegisterEvent("SPELL_UPDATE_COOLDOWN")
+    f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED","player")
+    f:SetScript("OnEvent",function(_,event,_,_,id)
+        if event=="SPELL_UPDATE_COOLDOWN" then cdChanged() else cdCast(id) end
+        listAt=math.min(listAt,GetTime()-.45)          -- (soon, once for a burst of these)
+    end)
     f:SetScript("OnUpdate",function(self)
         local now=GetTime()
         local fight=InCombatLockdown() and true or false
