@@ -153,6 +153,10 @@ Forever Leveling BiS (FLB).
 
 ## Waiting for the user to test
 
+- alpha.417: opening Home docks the minimap with its square look at once (`selectPage` does both
+  `syncMinimapDock` passes). Since alpha.361 it's undocked on every other tab, as the maps ask it
+  whether you're indoors (`C.peekMinimap`), so each return to Home showed the change.
+  The user confirmed it on the Thor on 2026-12-31, also when combat forces Home.
 - alpha.416: Settings > Cooldowns has "On cooldown": in the row only while you wait for it
   (`cdRunning` in Cards.lua). In combat from `isActive` and `isOnGCD` of `C_Spell.GetSpellCooldown`
   (never secret by the API docs), and your own casts during a global cooldown. The user confirmed

@@ -571,7 +571,13 @@ local function selectPage(id,automatic)
     end
     refresh()
     if C.layoutToasts then C.layoutToasts() end
-    if C.syncMinimapDock then C.syncMinimapDock(true) end
+    if C.syncMinimapDock then
+        C.syncMinimapDock(true)
+        -- Off Home the minimap is undocked (the maps ask it whether you're
+        -- indoors). Its square look comes with a second pass: done now,
+        -- not at the next half-second tick, where you'd see it change.
+        if isHome then C.syncMinimapDock(true) end
+    end
     return true
 end
 C.selectPage=selectPage
