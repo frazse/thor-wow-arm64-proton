@@ -153,6 +153,16 @@ Forever Leveling BiS (FLB).
 
 ## Waiting for the user to test
 
+- alpha.419: applying talents no longer shows "Unable to learn talent" (they were learned anyway):
+  `C_ClassTalents.CommitConfig` takes a saved loadout's ID, not the active config, and Forever has no
+  loadouts, so it gets nil. Learn is hidden without points; a second tap on Apply waits for the first.
+  The touch keyboard is on FULLSCREEN, over Home's buffs and debuffs (they showed through it).
+  The game's tracking button (a small magnifying glass) is hidden on Home's minimap.
+  The user confirmed the keyboard and the tracking button on the Thor on 2027-01-01; the talent fix
+  waits for the next level.
+- alpha.418: when Polestar's way starts with the Hearthstone or a teleport, the Guide's step list
+  starts with a gold row: "Hearth to Auberdine", below it "saves 3 min" or "Hearthstone ready in 4:12"
+  (`C.guideCast`, from `Nav.travel.CurrentLeg`). Before, the only sign was a map without a route.
 - alpha.417: opening Home docks the minimap with its square look at once (`selectPage` does both
   `syncMinimapDock` passes). Since alpha.361 it's undocked on every other tab, as the maps ask it
   whether you're indoors (`C.peekMinimap`), so each return to Home showed the change.

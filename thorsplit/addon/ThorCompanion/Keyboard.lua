@@ -97,8 +97,9 @@ function kb:build(parent)
     local f=CreateFrame("Frame",nil,parent)
     f:SetSize(576,self.height); f:EnableMouse(true); f:Hide()
     C.fill(f,.045,.055,.07)
-    -- (just above the tabs, over whatever the page has there)
-    f:SetPoint("BOTTOMLEFT",12,66); f:SetFrameStrata("HIGH")
+    -- (just above the tabs, over whatever the page has there: Home's buffs are
+    -- on HIGH too, the cards on DIALOG)
+    f:SetPoint("BOTTOMLEFT",12,66); f:SetFrameStrata("FULLSCREEN")
     f:SetScript("OnHide",function(s) if s:IsShown() then s:Hide() end end)
     self.f=f
     local field=CreateFrame("Frame",nil,f); field:SetPoint("TOPLEFT",0,0); field:SetSize(576,32)

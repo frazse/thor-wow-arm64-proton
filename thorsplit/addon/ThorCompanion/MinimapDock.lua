@@ -175,7 +175,7 @@ local function refreshAppearance()
 end
 -- The day/night badge and the game's small bar (zone, clock, calendar)
 -- would sit under Home's own zone text. Kept reversible and independent of
--- the mask/style modes. The bar's tracking button stays.
+-- the mask/style modes. So is the tracking button, too small for a finger.
 local function addBadge(list,seen,f)
     if safe(f) and not seen[f] then seen[f]=true; list[#list+1]=f end
 end
@@ -248,6 +248,12 @@ local function suppressBadges()
     local cluster,m=_G.MinimapCluster,_G.Minimap
     local tracking=cluster and cluster.Tracking
     local guideMode=activeSlotName=="guide"
+    if not guideMode and activeSlotName=="home" and type(tracking)=="table" then
+        -- (not only unseen: a tap there would still open its menu)
+        for _,f in ipairs({tracking,tracking.Button or nil}) do
+            if safe(f) and childOf(f,state.f) then suppressBadgeObj(f,true) end
+        end
+    end
     for _,f in ipairs(badges()) do
         if safe(f) and f.GetAlpha and childOf(f,state.f)
             and (guideMode or (not childOf(m,f) and not (tracking and childOf(tracking,f)))) then

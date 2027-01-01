@@ -1137,10 +1137,16 @@ function talents:build(frame)
     self.tip=CreateFrame("GameTooltip","ThorCompanionTalentTip",UIParent,"GameTooltipTemplate")
     self.tip:SetAlpha(0)
     local ev=CreateFrame("Frame",nil,frame)
-    for _,e in ipairs({"TRAIT_CONFIG_UPDATED","TRAIT_NODE_CHANGED","TRAIT_TREE_CURRENCY_INFO_UPDATED","PLAYER_TALENT_UPDATE","CHARACTER_POINTS_CHANGED"}) do
+    for _,e in ipairs({"TRAIT_CONFIG_UPDATED","TRAIT_NODE_CHANGED","TRAIT_TREE_CURRENCY_INFO_UPDATED","PLAYER_TALENT_UPDATE","CHARACTER_POINTS_CHANGED","CONFIG_COMMIT_FAILED"}) do
         pcall(ev.RegisterEvent,ev,e)
     end
-    ev:SetScript("OnEvent",function() self.trait=nil; if frame:IsVisible() then C.refresh() end end)
+    ev:SetScript("OnEvent",function(_,event)
+        if event=="TRAIT_CONFIG_UPDATED" then self.applying=nil
+        elseif event=="CONFIG_COMMIT_FAILED" then
+            if not self.applying then return end
+            self.applying=nil; self.msg="The game didn't take the changes."
+        end
+        self.trait=nil; if frame:IsVisible() then C.refresh() end end)
 end
 -- Forever's talents are a trait tree (C_Traits): one tree for the class,
 -- its three spec trees as groups, each talent a node placed by posX / posY.
@@ -1247,10 +1253,17 @@ function talents:apply()
     local tr=self.trait
     if not tr then return end
     if combat() then self.msg="Not in combat." C.refresh() return end
+    -- (one at a time: the game answers a second one with an error)
+    local now=GetTime()
+    if self.applying and now<self.applying then return end
+    self.applying=now+5
     local CC=rawget(_G,"C_ClassTalents")
     local ok
-    if CC and CC.CommitConfig then ok=call(CC.CommitConfig,tr.config) end
+    -- It takes a saved loadout to save to as well, not the active config:
+    -- given that, it applied them and said "Unable to learn talent".
+    if CC and CC.CommitConfig then ok=call(CC.CommitConfig,nil) end
     if ok==nil and C_Traits.CommitConfig then ok=call(C_Traits.CommitConfig,tr.config) end
+    if ok==false then self.applying=nil end
     self.msg=ok==false and "The game didn't take the changes." or "Talents applied."
     self.trait=nil
     C.refresh()
@@ -1479,7 +1492,7 @@ function talents:refresh()
     if t then
         self.dName:SetText(t.name); self.dRank:SetText("Rank "..t.rank.." / "..t.max..((t.node and not t.meets) and "  ·  locked" or ""))
         self:inspect(t)
-        self.learnBtn:SetShown(t.rank<t.max)
+        self.learnBtn:SetShown(t.rank<t.max and self:unspent()>0)
     else
         self.descriptionJob=nil
         self.dName:SetText("Tap a talent"); self.dRank:SetText(""); self.dText:SetText(""); self.learnBtn:Hide()

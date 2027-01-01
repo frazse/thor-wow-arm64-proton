@@ -893,6 +893,25 @@ local function limit(s)
     -- Avoid splitting UTF-8 bytes; WoW fontstring max lines handles long text.
     return (C.text(s):gsub("|H.-|h(.-)|h","%1"):gsub("|T.-|t",""):gsub("|A.-|a",""))
 end
+-- The way starts with a Hearthstone or a teleport: nothing to draw on the
+-- map, so it's said first in the step list. What Polestar calls it, what it
+-- saves or how long it isn't ready, and its icon.
+function C.guideCast()
+    local nav=ps() and ps().Nav
+    local T=type(nav)=="table" and nav.travel
+    if not (T and T.CurrentLeg) then return end
+    local ok,row=pcall(function()
+        if not (nav.GetTarget and nav.GetTarget()) then return end
+        local leg=T.CurrentLeg()
+        if type(leg)~="table" or leg.kind~="hearth" and leg.kind~="teleport" then return end
+        local text=limit(leg.label)
+        if text=="" then return end
+        local what,saves=text:match("^(.-): (saves .+)$")
+        local wait=T.WaitText and limit(T.WaitText(leg)) or ""
+        return {status="cast",text=what or text,note=wait~="" and wait or saves,icon=T.LegIcon and T.LegIcon(leg) or nil}
+    end)
+    return ok and row or nil
+end
 local function twoLines(fs)
     if fs.SetMaxLines then fs:SetMaxLines(2) end
     if fs.SetWordWrap then fs:SetWordWrap(true) end
@@ -1168,6 +1187,19 @@ function guide:refresh()
         if kind~="" and not name:lower():find(kind:lower(),1,true) then what=kind..(name~="" and " "..name or "") end
         goals[1]={status="trip",text="Navigating to "..(what~="" and what or "the place you picked"),note="Tap to go back to the guide"}
     end
+    local cast=C.guideCast()
+    if cast then
+        -- (not when the step itself says so)
+        for _,goal in ipairs(view and view.goals or {}) do
+            if goal.t=="hearth" and goal.index==view.current then cast=nil break end
+        end
+    end
+    if cast then
+        goals[#goals+1]=cast
+        if self.lastCast~=cast.text then self.scrollResetToTop=true end
+    end
+    self.lastCast=cast and cast.text or nil
+    local extraRows=#goals
     local showDone=C.db and C.db.guideShowDone==true
     local doneCount=0
     for _,goal in ipairs(view and view.goals or {}) do
@@ -1177,8 +1209,8 @@ function guide:refresh()
         end
         if #goals>=96 then break end
     end
-    if #goals==0 and doneCount>0 then
-        goals[1]={status="note",text="All step objectives done"}
+    if #goals==extraRows and doneCount>0 then
+        goals[#goals+1]={status="note",text="All step objectives done"}
     end
     -- The step's instructions (Polestar's step note, its "author's tip")
     -- go below the goals, as Polestar's guide frame shows them.
@@ -1211,9 +1243,10 @@ function guide:refresh()
         -- ASCII prefixes also work with the client's limited game font.
         local whileHere=goal.status=="here"
         local info=goal.status=="note" or whileHere
-        local onTrip=goal.status=="trip"
+        local onTrip=goal.status=="trip" or goal.status=="cast"
         local prefix=(info or onTrip) and "" or goal.status=="done" and "[Done] " or current and "> " or "- "
         local count=goal.countText and C.text(goal.countText) or questCount(goal)
+        if goal.status=="cast" and goal.icon then prefix="|T"..tostring(goal.icon)..":18:18:0:0:64:64:5:59:5:59|t " end
         local message=prefix..limit(goal.text or goal.t)..(count and count~="" and ("  "..count) or "")
         -- A goal's own note (Polestar's goal.note), on the next line.
         local extra=not info and C.text(goal.note) or ""
