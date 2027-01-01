@@ -510,6 +510,18 @@ local function updateBagTab()
     tab.capacity:SetText(count or "")
     tab[3]:SetPoint("CENTER",tab[1],"CENTER",0,count and 7 or 0)
 end
+-- On a wide second screen (16:9) every page is C.pageExtra() wider and
+-- builds itself that way; Home puts the guide's map there (Side.lua). Known
+-- before the pages are built, and kept until the next /reload.
+local SIDE_GAP=8
+C.side=0
+function C.sideRoom(w,h)
+    local room=math.floor(H*w/h-W-SIDE_GAP+.5)
+    return room>=200 and math.min(room,480) or 0
+end
+-- How much wider than 576 the pages are. (Only known while they're built
+-- and after, not while the files load.)
+function C.pageExtra() return C.side>0 and C.side+SIDE_GAP or 0 end
 local function refresh()
     if not root or not root:IsVisible() or not page then return end
     local panel=modules[page]
@@ -570,6 +582,7 @@ local function selectPage(id,automatic)
         if buttons[name] then styleTab(name,buttons[name]) end
     end
     refresh()
+    if C.syncSide then C.syncSide(id) end
     if C.layoutToasts then C.layoutToasts() end
     if C.syncMinimapDock then
         C.syncMinimapDock(true)
@@ -681,7 +694,7 @@ C.PAGE_H=396
 -- fit; equal widths while the names can't be measured.
 local TAB_GAP=6
 local function layoutTabs()
-    local room,sum=W-(#order-1)*TAB_GAP,0
+    local room,sum=W+C.pageExtra()-(#order-1)*TAB_GAP,0
     local names={}
     for i,id in ipairs(order) do
         names[i]=C.number(buttons[id][3]:GetStringWidth()) or 0
@@ -700,7 +713,7 @@ local function layoutTabs()
 end
 local function build()
     root=CreateFrame("Frame","ThorCompanionDashboard",host)
-    root:SetSize(W,H)
+    root:SetSize(W+C.pageExtra(),H)
     root:SetPoint("CENTER",host,"CENTER")
     root:SetFrameStrata("MEDIUM")
     root:EnableMouse(true)
@@ -733,7 +746,7 @@ local function build()
     heading=C.label(root,26,{.49,.84,.96})
     applyTheme()
     heading:SetPoint("TOPLEFT",16,-10)
-    heading:SetWidth(W-290)
+    heading:SetWidth(W+C.pageExtra()-290)
     if heading.SetWordWrap then heading:SetWordWrap(true) end
     if heading.SetMaxLines then heading:SetMaxLines(2) end
     -- (no Hide button any more: /thorcompanion hides and shows the panel)
@@ -764,7 +777,7 @@ local function build()
     nativeButton:Hide()
     body=CreateFrame("Frame",nil,root)
     body:SetPoint("TOPLEFT",0,-54)
-    body:SetSize(W,360)
+    body:SetSize(W+C.pageExtra(),360)
     homeBody=CreateFrame("Frame",nil,root)
     homeBody:SetPoint("TOPLEFT")
     homeBody:SetSize(W,450)
@@ -799,6 +812,7 @@ local function build()
         p:build(p.frame)
         p.frame:Hide()
     end
+    if C.buildSide then C.buildSide(root) end
     C.questPickerParent=root
     C.currentPage=function() return page end
     local function step(delta)
@@ -1018,6 +1032,8 @@ local function placeWindow()
     local p=db.windowPos
     if p then win:SetPoint(p[1],UIParent,p[2],p[3],p[4]) else win:SetPoint("RIGHT",UIParent,"RIGHT",-40,0) end
     win:SetScale(db.windowScale or .7)
+    local w=db.windowWide and math.floor(H*16/9+.5) or W
+    win:SetWidth(w); win.area:SetWidth(w); win.bar:SetWidth(w)
 end
 local function window()
     if win then return win end
@@ -1031,6 +1047,7 @@ local function window()
     win.area:SetPoint("BOTTOMLEFT"); win.area:SetSize(W,H)
     local bar=CreateFrame("Frame",nil,win)
     bar:SetPoint("TOPLEFT"); bar:SetSize(W,22)
+    win.bar=bar
     C.fill(bar,.09,.13,.17)
     local t=C.label(bar,13,{.49,.84,.96}); t:SetPoint("LEFT",8,0); t:SetText("ThorCompanion  ·  drag to move")
     bar:EnableMouse(true)
@@ -1069,6 +1086,7 @@ function C.showWindow(on)
     if InCombatLockdown() and w.IsProtected and w:IsProtected() then return end
     w:SetShown(on)
 end
+local sideTold
 local function sync()
     local candidate=_G.ThorSplitBottom
     if windowMode() then
@@ -1098,8 +1116,13 @@ local function sync()
         if C.hideGameFrames then C.hideGameFrames() end
     end
     if not root or rootFree() then host=candidate end
-    if not root then build() end
-    local k=math.min(w/W,h/H)
+    local side=C.sideRoom(w,h)
+    if not root then C.side=side; build() end
+    if side~=C.side and side~=sideTold then
+        sideTold=side
+        say("The second screen has another shape now: /reload fits the pages to it.")
+    end
+    local k=math.min(w/(W+C.pageExtra()),h/H)
     -- (the scale read back is rounded, so never exactly k)
     if math.abs(root:GetScale()-k)>.001 and rootFree() then root:SetScale(k) end
     if not root:IsShown() and rootFree() then root:Show(); dirty=true end
@@ -1107,6 +1130,7 @@ local function sync()
     if C.syncMinimapDock then C.syncMinimapDock(true) end
     if page~="guide" and page~="map" and C.releaseWorldMap then C.releaseWorldMap() end
     if dirty then dirty=false; refresh() end
+    if C.syncSide then C.syncSide(page) end
     updateNative()
 end
 -- The dashboard on a page of it (in the desktop layout: its window).
@@ -1185,7 +1209,7 @@ end
 -- The cards and screen settings every character shares (saved with the
 -- shared binds, Settings > Binds).
 local LOOK={"theme","cards","hideGame","minimapMode","gameCastbar","fog","guideMap","detailMap","bestFoodStatFirst","homeMap","homeZoom","homeWorldZoom",
-    "worldMapFollow","worldMapMode","combatHome","tapCast","gameBags","window","windowPos","windowScale","mainCooldowns","mainProcs"}
+    "worldMapFollow","worldMapMode","combatHome","tapCast","gameBags","window","windowWide","windowPos","windowScale","mainCooldowns","mainProcs"}
 local function copied(v)
     if type(v)~="table" then return v end
     local o={}
@@ -1392,10 +1416,17 @@ SlashCmdList.THORCOMPANION=function(arg)
         local mode=(arg or ""):lower():match("^%s*%S+%s+(%S+)")
         if mode=="on" then db.window=true elseif mode=="off" then db.window=false
         elseif mode=="auto" then db.window=nil
+        elseif mode=="wide" or mode=="narrow" then
+            -- (as on a 16:9 second screen)
+            if InCombatLockdown() then say("Leave combat first.") return end
+            db.windowWide=mode=="wide" or nil
+            if win then placeWindow() end
+            sideTold=C.sideRoom(mode=="wide" and H*16/9 or W,H)
+            say("Type /reload: the pages are built for the new width then.")
         elseif mode=="reset" then db.windowPos=nil; db.windowScale=nil; if win then placeWindow() end end
         if mode then db.enabled=true; dirty=true; sync() end
         say("Window mode: "..(windowMode() and "on" or "off")..(db.window==nil and " (auto: on without ThorSplit)" or "")
-            .."  -  /thorcompanion window on | off | auto | reset")
+            .."  -  /thorcompanion window on | off | auto | wide | narrow | reset")
     elseif cmd=="castbar" then
         local mode=(arg or ""):lower():match("^%s*%S+%s+(%S+)")
         if mode=="game" or mode=="show" then db.gameCastbar="show" elseif mode=="ours" or mode=="hide" then db.gameCastbar=nil end

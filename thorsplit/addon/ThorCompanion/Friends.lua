@@ -61,6 +61,7 @@ local function guild()
 end
 
 function page:build(frame)
+    local wide=C.pageExtra()
     self.tabs={}
     for i,v in ipairs({{"friends","Friends"},{"guild","Guild"}}) do
         local b,bg,l=C.button(frame,v[2],140,30,function() self.view=v[1]; self.offset=0; self.sel=nil; C.refresh() end)
@@ -77,11 +78,11 @@ function page:build(frame)
     self.rows={}
     for i=1,ROWS do
         local r=CreateFrame("Button",nil,frame)
-        r:SetSize(576,36); r:SetPoint("TOPLEFT",0,-36-(i-1)*38)
+        r:SetSize(576+wide,36); r:SetPoint("TOPLEFT",0,-36-(i-1)*38)
         r:RegisterForClicks("AnyUp")
         r.bg=C.fill(r,.08,.1,.12)
-        r.name=C.label(r,14,{.92,.95,.98}); r.name:SetPoint("TOPLEFT",8,-3); r.name:SetWidth(300); r.name:SetJustifyH("LEFT")
-        r.sub=C.label(r,11,{.62,.69,.75}); r.sub:SetPoint("TOPLEFT",8,-20); r.sub:SetWidth(380); r.sub:SetJustifyH("LEFT")
+        r.name=C.label(r,14,{.92,.95,.98}); r.name:SetPoint("TOPLEFT",8,-3); r.name:SetWidth(300+wide); r.name:SetJustifyH("LEFT")
+        r.sub=C.label(r,11,{.62,.69,.75}); r.sub:SetPoint("TOPLEFT",8,-20); r.sub:SetWidth(380+wide); r.sub:SetJustifyH("LEFT")
         if r.sub.SetWordWrap then r.sub:SetWordWrap(false) end
         r.level=C.label(r,14,{.85,.71,.35}); r.level:SetPoint("RIGHT",-8,0); r.level:SetJustifyH("RIGHT")
         local index=i
@@ -109,7 +110,7 @@ function page:build(frame)
     end)
     self.invite:SetPoint("TOPLEFT",284,y)
     self.inviteBg:SetColorTexture(.16,.36,.2,1)
-    self.status=C.label(frame,12,{.75,.8,.84}); self.status:SetPoint("TOPLEFT",410,y-8); self.status:SetWidth(166); self.status:SetJustifyH("LEFT")
+    self.status=C.label(frame,12,{.75,.8,.84}); self.status:SetPoint("TOPLEFT",410,y-8); self.status:SetWidth(166+wide); self.status:SetJustifyH("LEFT")
     frame:EnableMouseWheel(true)
     frame:SetScript("OnMouseWheel",function(_,d) self.offset=math.max(0,self.offset-d*2); C.refresh() end)
     local ev=CreateFrame("Frame",nil,frame)

@@ -4,7 +4,21 @@ local _, ns = ...
 local V = {}
 ns.V2 = V
 local full, bottom
-local side, width, height, split
+local side, width, height, split, topPart
+-- The two screens' shapes (width / height). Side by side only their sum can
+-- be read from the picture; the first one that fits is taken, or what
+-- /thorsplit screens was told.
+local SHAPES={
+    {16/9,1240/1080},      -- AYN Thor
+    {2400/1504,1920/1080}, -- RedMagic tablet with a 16:9 screen below it
+    {16/9,16/9},
+}
+function V.shape(pw,ph)
+    local own=V.screens
+    for _,s in ipairs(own and {own} or SHAPES) do
+        if math.abs(pw-ph*(s[1]+s[2]))<=3 then return s[1] end
+    end
+end
 function V.initialize()
     full = CreateFrame("Frame", "ThorSplitCanvas")
     full:SetAllPoints(nil)
@@ -31,12 +45,14 @@ function V.layout()
     end
     side = pw/ph > 2
     -- Match the launcher's integer dimensions, including even rounding.
-    local topW = side and math.floor(ph*16/9+.5) or pw
+    local aspect = side and V.shape(pw,ph)
+    local topW = side and math.floor(ph*(aspect or 16/9)+.5) or pw
     local topH = side and ph or math.floor(pw*9/16)
-    if side and math.abs(pw-topW-ph*1240/1080)>2 or
+    if side and not aspect or
        not side and math.abs(ph-topH-pw*1080/1240)>2 then
         return false,"waiting for a ThorSplit resolution"
     end
+    topPart=topW/pw
     local ue,we,fe=UIParent:GetEffectiveScale(),WorldFrame:GetEffectiveScale(),full:GetEffectiveScale()
     if ue<=0 or we<=0 or fe<=0 then return false,"waiting for scale" end
     width,height=w*fe/ue,h*fe/ue
@@ -67,7 +83,7 @@ function V.intact()
     local pw,ph=GetPhysicalScreenSize()
     local w,fe,we=full:GetWidth(),full:GetEffectiveScale(),WorldFrame:GetEffectiveScale()
     if not pw or pw<=0 or not w or w<=0 or we<=0 then return true end
-    local want=w*fe/we*math.floor(ph*16/9+.5)/pw
+    local want=w*fe/we*topPart
     return math.abs(WorldFrame:GetWidth()-want)<=2
 end
 

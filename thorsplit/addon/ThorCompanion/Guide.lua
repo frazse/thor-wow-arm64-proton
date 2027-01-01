@@ -662,7 +662,7 @@ local function drawRoute(m,R,px,py)
 end
 -- The route alone, for the ten times a second between full refreshes.
 function C.renderRoute(m,id)
-    if not (m.drawn and m.prims and m.primsId==id) then return end
+    if m.bare or not (m.drawn and m.prims and m.primsId==id) then return end
     local px,py=C.playerPosition(id)
     drawRoute(m,routeOf(m,id),px,py)
 end
@@ -749,6 +749,8 @@ local function collect(m,id,viewportOnly)
     routeOf(m,id)
     -- (the Death page: the way to your corpse, nothing else)
     if m.routeOnly then return P end
+    -- (Quests' map of a quest that isn't the guide's: only its own place)
+    if m.bare then return P end
     local seenQuests={}
     local hasTarget=false
     if p and p.Pins and p.Pins.GetLayer then
@@ -813,7 +815,7 @@ local function renderOverlays(m,id,viewportOnly)
         m.prims,m.primsId=collect(m,id,viewportOnly),id
     end
     paint(m,m.prims)
-    drawRoute(m,m.route and m.route.id==id and m.route or nil,C.playerPosition(id))
+    drawRoute(m,not m.bare and m.route and m.route.id==id and m.route or nil,C.playerPosition(id))
 end
 
 
@@ -926,7 +928,8 @@ local LIST_TOP=68
 local function listHeight() return PAGE_H-LIST_TOP-46 end
 function guide:layout()
     local lw=splits[self.splitIndex]
-    local rw=self.expanded and 576 or 570-lw
+    self.extra=C.pageExtra and C.pageExtra() or 0
+    local rw=(self.expanded and 576 or 570-lw)+self.extra
     self.left:SetShown(not self.expanded)
     self.left:SetSize(lw,PAGE_H)
     self.stepTitle:SetWidth(self.doneBtn and self.doneBtn:IsShown() and (lw-92) or (lw-16))
@@ -1157,7 +1160,9 @@ end
 function guide:refresh()
     if self.findButtons then self.findButtons() end
     -- (inside a dungeon the dungeon view covers the guide)
-    if C.dungeonGuide and self.pageFrame and C.dungeonGuide(self.pageFrame) then return end
+    self.inDungeon=C.dungeonGuide and self.pageFrame and C.dungeonGuide(self.pageFrame) and true or false
+    if self.inDungeon then return end
+    if self.extra~=(C.pageExtra and C.pageExtra() or 0) then self:layout() end
     local e=engine()
     local g=C.guideReady() and e.GetGuide()
     self.displayTitle=g and limit(g.title or g.id) or "Guide"
@@ -1763,6 +1768,10 @@ function C.newGuideMap(parent,w,h,onFollow)
         if at~=self.at then self.at=at; self.coords:SetText(at) end
         return true
     end
+    function m:setSize(nw,nh)
+        if self.world.w==nw and self.world.h==nh then return end
+        self.world:setSize(nw,nh); free()
+    end
     -- How solid it is, 0 to 1. Faded, the canvas draws one picture where it
     -- can (canvas.single); the text stays easier to read than the map.
     function m:fade(a)
@@ -1775,7 +1784,7 @@ function C.newGuideMap(parent,w,h,onFollow)
     end
     function m:live(dt)
         self.world:live(dt)
-        local want=over:IsMouseOver() and 1 or 0
+        local want=(self.keepControls or over:IsMouseOver()) and 1 or 0
         local now=controls:GetAlpha()
         if now~=want then
             local n=now+(want-now)*math.min(1,dt*10)
@@ -1784,5 +1793,6 @@ function C.newGuideMap(parent,w,h,onFollow)
     end
     return m
 end
+C.guidePage=guide
 C.register("guide","Guide",guide)
 

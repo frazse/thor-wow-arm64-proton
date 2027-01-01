@@ -352,8 +352,9 @@ end
 -- A docked map ("docked") shows the zone and position itself: drop the
 -- tab's own two lines and give the map their room, keeping the buttons.
 function mapPage:fullMap(full)
-    if self.full==full then return end
-    self.full=full
+    local extra=C.pageExtra and C.pageExtra() or 0
+    if self.full==full and self.extra==extra then return end
+    self.full,self.extra=full,extra
     local docked=full=="docked"
     full=full==true
     local H=C.PAGE_H or 396
@@ -366,9 +367,10 @@ function mapPage:fullMap(full)
     local top=(full or docked) and 0 or 58
     self.holder:ClearAllPoints()
     self.holder:SetPoint("TOPLEFT",full and 0 or 6,-top)
-    self.holder:SetSize(full and 576 or 564,H-top)
-    self.map:setSize(full and 576 or 564,H-top)
-    if self.world then self.world:setSize(full and 576 or 564,H-top) end
+    local w=(full and 576 or 564)+extra
+    self.holder:SetSize(w,H-top)
+    self.map:setSize(w,H-top)
+    if self.world then self.world:setSize(w,H-top) end
 end
 -- The continent map (default; /thorcompanion mapsource native for the
 -- game's own map). It shows the whole zone you are in, eases to the next
@@ -406,6 +408,59 @@ function mapPage:focusMarker(w,gx,gy,title)
     t:ClearAllPoints()
     t:SetPoint("CENTER",w.art,"TOPLEFT",nx*aw/100,-ny*ah/100)
     t:Show()
+end
+-- A map of one quest's place, beside the list on a wide screen
+-- (Quests.lua): its zone with a mark, and you if you're in that zone.
+function C.newPlaceMap(parent,w,h)
+    if not C.newWorldCanvas then return end
+    local m={world=C.newWorldCanvas(parent,w,h)}
+    -- false: a place no continent map has (a dungeon). x, y nil: only the zone.
+    function m:show(map,x,y,title,guided)
+        local wc=self.world
+        local cid=map and C.continentOf(map)
+        if not cid then wc.art:Hide() self.key=nil return false end
+        wc.art:Show()
+        wc:setMap(cid)
+        wc.bare=not guided
+        local here=C.playerMap()
+        wc.playerZone=C.continentOf(here)==cid and wc:zoneFor(here) or nil
+        wc.goalZone=wc:zoneFor(map)
+        wc.extraZones=wc.goalZone and {wc.goalZone} or {}
+        local gx,gy
+        if x then gx,gy=zoneToContinent(map,x,y,cid) end
+        local key=table.concat({map,tostring(x),tostring(y),title or ""},":")
+        local fresh=key~=self.key
+        -- (another quest: the view goes there; otherwise it stays as you left it)
+        if fresh then
+            self.key=key; wc.handUntil=nil; wc.zoomTo=nil
+            local px,py
+            if wc.playerZone and wc.playerZone==wc.goalZone then px,py=C.playerPosition(cid) end
+            if gx and px then wc:aim(px,py,gx,gy,true,true) else wc:frameZone(wc.goalZone,true) end
+        end
+        self.gx,self.gy,self.title=gx,gy,title
+        wc:update()
+        C.renderMapOverlays(wc,cid)
+        wc.markerState=nil
+        wc:player()
+        self:mark()
+        return true
+    end
+    -- (the line at the bottom left, wrapped where the map ends)
+    function m:say(text)
+        local info=self.world.info
+        if self.said==text then return end
+        self.said=text
+        info:SetWidth(0); info:SetWordWrap(true); info:SetJustifyH("LEFT")
+        self.world:setInfo(text)
+        if info:GetStringWidth()>w-24 then info:SetWidth(w-24) end
+    end
+    function m:mark()
+        if self.gx and self.gy then mapPage.focusMarker(self,self.world,self.gx,self.gy,self.title)
+        elseif self.focusPin then self.focusPin:Hide() end
+    end
+    m.world.onStep=function() m:mark() end
+    function m:live(dt) if self.key then self.world:live(dt); self:mark() end end
+    return m
 end
 function mapPage:worldMap(id)
     local w=self.world

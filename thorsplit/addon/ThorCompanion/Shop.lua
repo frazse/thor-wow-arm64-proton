@@ -14,12 +14,18 @@ local function call(fn,...)
 end
 local QUALITY={[0]={.62,.62,.62},{1,1,1},{.12,1,0},{0,.44,.87},{.64,.21,.93},{1,.5,0}}
 
--- A list of rows (two columns) on the left, a detail panel on the right.
+-- A list of rows (two columns, three on a wide screen) on the left, a detail
+-- panel on the right.
 local LISTW,DETX,DETW,ROWH=372,380,196,44
 local function listPage(spec)
     local page={offset=0,sel=nil,mode=spec.modes and spec.modes[1] and spec.modes[1][1] or nil}
     function page:build(frame)
         self.modeBtns={}
+        local wide=C.pageExtra()
+        local cols=wide>=189 and 3 or 2
+        local more=(cols-2)*189
+        local LISTW,DETX,DETW=LISTW+more,DETX+more,DETW+wide-more
+        self.cols,self.per,self.detW=cols,cols*6,DETW
         local x=0
         if spec.dynamicModes then
             -- (tabs that change: up to 5, labelled at each redraw)
@@ -47,14 +53,15 @@ local function listPage(spec)
             l:SetFont(STANDARD_TEXT_FONT,12,"")
             a.labelFS=l
         end
-        self.prev=C.button(frame,"Prev",54,26,function() self.offset=math.max(0,self.offset-12); C.refresh() end)
+        self.prev=C.button(frame,"Prev",54,26,function() self.offset=math.max(0,self.offset-self.per); C.refresh() end)
         self.prev:SetPoint("TOPRIGHT",-58,0)
-        self.next=C.button(frame,"Next",54,26,function() self.offset=self.offset+12; C.refresh() end)
+        self.next=C.button(frame,"Next",54,26,function() self.offset=self.offset+self.per; C.refresh() end)
         self.next:SetPoint("TOPRIGHT",0,0)
         self.rows={}
-        local cw=math.floor((LISTW-6)/2)
-        for i=1,12 do
-            local col,row=(i-1)%2,math.floor((i-1)/2)
+        local cw=math.floor((LISTW-(cols-1)*6)/cols)
+        self.cw=cw
+        for i=1,self.per do
+            local col,row=(i-1)%cols,math.floor((i-1)/cols)
             local r=CreateFrame("Button",nil,frame)
             r:SetSize(cw,ROWH); r:SetPoint("TOPLEFT",col*(cw+6),-32-row*(ROWH+4))
             r:RegisterForClicks("AnyUp")
@@ -139,7 +146,8 @@ local function listPage(spec)
         for _,a in ipairs(spec.top or {}) do if a.text and a.labelFS then a.labelFS:SetText(a.text()) end end
         local entries=spec.read(self.mode) or {}
         self.entries=entries
-        if self.offset>=#entries then self.offset=math.max(0,#entries-(#entries%12==0 and 12 or #entries%12)) end
+        local per=self.per
+        if self.offset>=#entries then self.offset=math.max(0,#entries-(#entries%per==0 and per or #entries%per)) end
         if self.offset<0 then self.offset=0 end
         if not self:current() then self.sel=entries[1] and entries[1].key or nil end
         for i,r in ipairs(self.rows) do
@@ -157,7 +165,7 @@ local function listPage(spec)
             else r:Hide() end
         end
         self.prev:SetShown(self.offset>0)
-        self.next:SetShown(self.offset+12<#entries)
+        self.next:SetShown(self.offset+per<#entries)
         local e=self:current()
         self.dIcon:SetTexture(e and e.icon or nil)
         self.dName:SetText(e and e.name or (spec.empty or "Nothing here"))

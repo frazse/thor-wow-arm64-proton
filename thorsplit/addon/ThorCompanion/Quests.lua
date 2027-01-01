@@ -387,7 +387,125 @@ function quests:build(frame)
     self.shareBtn=act("Share",8,8,function() self:share() end)
     self.dropBtn,self.dropBg,self.dropLabel=act("Abandon",14+half,8,function() self:abandon() end,.23,.12,.13)
     self.status=label(d,11,{.75,.8,.84},DETW-16); self.status:SetPoint("BOTTOMLEFT",8,74)
+    self:buildMap(frame)
 end
+-- zone name (as the log heads its quests) -> zone map id
+local zoneIds
+local function zoneId(name)
+    if not zoneIds then
+        zoneIds={}
+        local zoneType=(Enum and Enum.UIMapType and Enum.UIMapType.Zone) or 3
+        for _,cont in ipairs({1414,1415,1945,113,1455}) do
+            local ok,kids=pcall(C_Map.GetMapChildrenInfo,cont,zoneType,true)
+            for _,k in ipairs(ok and kids or {}) do
+                if k.name and not zoneIds[k.name] then zoneIds[k.name]=k.mapID end
+            end
+        end
+    end
+    return zoneIds[name]
+end
+-- where the game's map marks the quest (its objective or turn-in) on a map
+local function questSpot(questID,map)
+    if not (questID and map) then return end
+    if QL and QL.GetQuestsOnMap then
+        local ok,list=pcall(QL.GetQuestsOnMap,map)
+        for _,p in ipairs(ok and list or {}) do
+            if p.questID==questID and C.number(p.x) and C.number(p.y) then return p.x*100,p.y*100 end
+        end
+    end
+end
+-- Who takes a quest and where, from Polestar's quest data (at run time):
+-- map, x, y, name. Of several places, one on the map you're on.
+local function turnIn(id)
+    local P=rawget(_G,"Polestar")
+    local db=type(P)=="table" and P.QuestDB
+    if not (id and type(db)=="table" and db.GetQuest and db.GetNpc and db.GetObject) then return end
+    local ok,map,x,y,name=pcall(function()
+        local quest=db.GetQuest(id)
+        local finish=quest and quest.finish
+        if not finish then return end
+        local here=C.playerMap and C.playerMap()
+        local best,who
+        local function look(taker)
+            for _,s in ipairs(taker and taker.spawns or {}) do
+                if s.map and s.x and s.y and (not best or (s.map==here and best.map~=here)) then best,who=s,taker.name end
+            end
+        end
+        for _,npc in ipairs(finish.npc or {}) do look(db.GetNpc(npc)) end
+        for _,object in ipairs(finish.object or {}) do look(db.GetObject(object)) end
+        if not best then return end
+        local bx,by=best.x,best.y
+        if best.f=="e" then
+            -- (measured on Classic Era's map of the zone)
+            local c,wx,wy=P.Compat.MapToWorld(best.map,bx,by,"e")
+            local _,pos=C_Map.GetMapPosFromWorldPos(c,CreateVector2D(wx,wy),best.map)
+            local u,v=pos:GetXY()
+            bx,by=u*100,v*100
+        end
+        return best.map,bx,by,who
+    end)
+    if ok and map then return map,x,y,C.text(name) end
+end
+local function findPlace(q)
+    if q.ready then
+        local map,x,y,name=turnIn(q.id)
+        if map then return map,x,y,name end
+    end
+    local map=zoneId(q.zone)
+    local x,y=questSpot(q.id,map)
+    if x then return map,x,y end
+    -- (not marked in its log zone: maybe on the one you're in, or any other)
+    local here=C.playerMap and C.playerMap()
+    x,y=questSpot(q.id,here)
+    if x then return here,x,y end
+    for _,other in pairs(zoneIds or {}) do
+        x,y=questSpot(q.id,other)
+        if x then return other,x,y end
+    end
+    return map
+end
+-- Where a quest is: a map, its place there if known, and who takes it if it's
+-- ready. Kept for a few seconds, as the last resort asks for every zone.
+local placeKey,placeAt,place
+local function questPlace(q)
+    local key=table.concat({tostring(q.id),tostring(q.ready),tostring(q.zone),tostring(C.playerMap and C.playerMap())},":")
+    local now=GetTime()
+    if key~=placeKey or now-placeAt>5 then
+        placeKey,placeAt,place=key,now,{findPlace(q)}
+    end
+    return place[1],place[2],place[3],place[4]
+end
+local function zoneName(map,fallback)
+    local info=map and C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(map)
+    return C.text(info and info.name,fallback)
+end
+-- Wide: the selected quest's place, in the room right of the details.
+function quests:buildMap(frame)
+    local extra=C.pageExtra()
+    if extra==0 or not C.newPlaceMap then return end
+    local box=CreateFrame("Frame",nil,frame)
+    local h=C.PAGE_H-30
+    box:SetPoint("TOPLEFT",584,-30); box:SetSize(extra-8,h)
+    C.fill(box,.07,.1,.125)
+    self.noMap=C.label(box,13,{.62,.69,.75}); self.noMap:SetPoint("CENTER"); self.noMap:SetWidth(extra-40)
+    self.place=C.newPlaceMap(box,extra-8,h)
+end
+function quests:syncMap()
+    if not self.place then return end
+    local q=self:current()
+    local shown=false
+    if q then
+        local map,x,y,who=questPlace(q)
+        shown=self.place:show(map,x,y,q.title,q.step)
+        local zone=zoneName(map,q.zone)
+        if not shown then
+        elseif not x then self.place:say(q.title.."\nSomewhere in "..zone)
+        elseif q.ready then self.place:say("Turn in"..(who and who~="" and " to "..who or "").."\n"..zone)
+        else self.place:say(q.title.."\n"..zone) end
+    else self.place:show() end
+    self.noMap:SetText(shown and "" or q and "No map for "..q.zone or "")
+end
+function quests:live(dt) if self.place then self.place:live(dt) end end
 local STEP=46   -- one row's worth of finger movement
 function quests:scroll(n)
     local max=math.max(0,(self.listCount or 0)-1)
@@ -419,42 +537,10 @@ function quests:current()
     for _,q in ipairs(self.all or {}) do if (q.id or q.index)==self.sel then return q end end
 end
 function quests:say(msg) self.message=msg; C.refresh() end
--- zone name (as the log heads its quests) -> zone map id
-local zoneIds
-local function zoneId(name)
-    if not zoneIds then
-        zoneIds={}
-        local zoneType=(Enum and Enum.UIMapType and Enum.UIMapType.Zone) or 3
-        for _,cont in ipairs({1414,1415,1945,113,1455}) do
-            local ok,kids=pcall(C_Map.GetMapChildrenInfo,cont,zoneType,true)
-            for _,k in ipairs(ok and kids or {}) do
-                if k.name and not zoneIds[k.name] then zoneIds[k.name]=k.mapID end
-            end
-        end
-    end
-    return zoneIds[name]
-end
--- where the game's map marks the quest (its objective or turn-in) on a map
-local function questSpot(questID,map)
-    if not (questID and map) then return end
-    if QL and QL.GetQuestsOnMap then
-        local ok,list=pcall(QL.GetQuestsOnMap,map)
-        for _,p in ipairs(ok and list or {}) do
-            if p.questID==questID and C.number(p.x) and C.number(p.y) then return p.x*100,p.y*100 end
-        end
-    end
-end
 function quests:showMap()
     local q=self:current(); if not q then return end
     selectQuest(q)
-    local here=C.playerMap and C.playerMap()
-    local map=zoneId(q.zone)
-    local x,y=questSpot(q.id,map)
-    -- (not marked in its log zone: maybe on the one you're in)
-    if not x and here then
-        local hx,hy=questSpot(q.id,here)
-        if hx then map,x,y=here,hx,hy end
-    end
+    local map,x,y=questPlace(q)
     if not map then
         if C.selectPage then pcall(C.selectPage,"map") end
         return self:say("No map for "..q.zone..".")
@@ -561,6 +647,7 @@ function quests:refresh()
     self.prev:SetShown(self.offset>0)
     self.next:SetShown(self.offset+count<#list)
     self:detail()
+    self:syncMap()
 end
 function quests:detail()
     local q=self:current()

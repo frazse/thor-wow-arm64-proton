@@ -275,6 +275,33 @@ local function buildSwing(self,frame,y,w)
     strip:SetStatusBarColor(.95,.92,.8,.9); strip:SetMinMaxValues(0,1); strip:Hide()
     self.swingStrip=strip
 end
+-- (into self: Home, or the column beside the pages on a wide screen)
+local function buildObjective(self,frame,x,y,w,h,rows)
+    -- The current Polestar step in the Guide tab's style: gold step title,
+    -- then goal rows from the current one on (current row highlighted,
+    -- finished ones dimmed), as many as fit.
+    local objective=box(frame,x,y,w,h)
+    self.objectiveBox=objective
+    self.objective=label(objective,9,-6,w-18,17)
+    self.objective:SetTextColor(.9,.8,.55)
+    if self.objective.SetMaxLines then self.objective:SetMaxLines(1) end
+    -- (a quest on a timer: its time, in the corner; the title makes room)
+    self.questTimer=C.label(objective,17); self.questTimer:SetPoint("TOPRIGHT",-9,-6); self.questTimer:SetJustifyH("RIGHT")
+    C.questTimerLabel(self.questTimer)
+    C.onQuestTimers(function(list) self.objective:SetWidth(list[1] and w-88 or w-18) end)
+    self.goalRows={}
+    for i=1,rows do
+        local row=CreateFrame("Frame",nil,objective)
+        local bg=C.fill(row,.095,.105,.12)
+        local text=label(row,6,-4,w-30,14)
+        if text.SetMaxLines then text:SetMaxLines(2) end
+        row:Hide()
+        self.goalRows[i]={row,text,bg}
+    end
+    -- the step's instructions, in the space the goals leave
+    self.note=C.label(objective,12,{.76,.73,.66}); self.note:SetWidth(w-20); self.note:Hide()
+    if self.note.SetWordWrap then self.note:SetWordWrap(true) end
+end
 function home:build(frame)
     self.health=bar(frame,0,0,285,26)
     if C.healthExtras then self.health.extras=C.healthExtras(self.health.f,true) end
@@ -322,30 +349,16 @@ function home:build(frame)
     self.padNote:SetPoint("CENTER"); self.padNote:SetWidth(520); self.padNote:SetJustifyH("CENTER")
     buildCast(self,frame,-236,576)
     buildSwing(self,frame,-236,576)
-    -- The current Polestar step in the Guide tab's style: gold step title,
-    -- then goal rows from the current one on (current row highlighted,
-    -- finished ones dimmed), as many as fit.
-    local objective=box(frame,0,-272,305,151)
-    self.objectiveBox=objective
-    self.objective=label(objective,9,-6,287,17)
-    self.objective:SetTextColor(.9,.8,.55)
-    if self.objective.SetMaxLines then self.objective:SetMaxLines(1) end
-    -- (a quest on a timer: its time, in the corner; the title makes room)
-    self.questTimer=C.label(objective,17); self.questTimer:SetPoint("TOPRIGHT",-9,-6); self.questTimer:SetJustifyH("RIGHT")
-    C.questTimerLabel(self.questTimer)
-    C.onQuestTimers(function(list) self.objective:SetWidth(list[1] and 217 or 287) end)
-    self.goalRows={}
-    for i=1,6 do
-        local row=CreateFrame("Frame",nil,objective)
-        local bg=C.fill(row,.095,.105,.12)
-        local text=label(row,6,-4,275,14)
-        if text.SetMaxLines then text:SetMaxLines(2) end
-        row:Hide()
-        self.goalRows[i]={row,text,bg}
+    -- (wide: the guide's big map is beside all this, Side.lua, and the step
+    -- gets the small map's room)
+    if C.pageExtra()>0 then
+        buildObjective(self,frame,0,-272,576,151,6)
+        self.xp=buildXP(frame,0,-428,576,22)
+        self.swingRow:SetFrameLevel(self.cast.f:GetFrameLevel()+10) -- (over "No cast")
+        self.wide=true
+        return
     end
-    -- the step's instructions, in the space the goals leave
-    self.note=C.label(objective,12,{.76,.73,.66}); self.note:SetWidth(285); self.note:Hide()
-    if self.note.SetWordWrap then self.note:SetWordWrap(true) end
+    buildObjective(self,frame,0,-272,305,151,6)
     local mapBox=box(frame,312,-272,264,151)
     self.map=C.newMap(mapBox,258,145)
     self.map.compact=true
@@ -640,6 +653,7 @@ function home:live(dt)
     updateBar(self.power,call(UnitPower,"player",power),call(UnitPowerMax,"player",power),name,unpack(color))
     updateManaStrip(self.power,C.text(token))
     castRow(self)
+    if self.wide then return end
     if self.worldOn then self:followWorld(dt)
     elseif not C.nativeMinimapActive() then self.map:live(dt,true) end
 end
@@ -832,17 +846,7 @@ function home:goalList(view)
         self.note:Show()
     else self.note:Hide() end
 end
-function home:refresh()
-    -- our controller bar's picture, while it runs
-    local ours=self.padView and C.pad and C.pad.applied and true or false
-    if self.padView then
-        if self.padOn~=ours then self.padOn=ours; self.padView:SetShown(ours) end
-        if ours then self.padView:update(true) end
-    end
-    if self.padNote then
-        local why=not ours and C.pad and C.pad.blocked and C.pad.blocked()
-        self.padNote:SetText(why and ("Pads off: "..why) or "")
-    end
+local function showObjective(self)
     local p=_G.Polestar
     local e=p and p.Engine
     local t="No active Polestar guide"
@@ -854,7 +858,22 @@ function home:refresh()
         if view then t=C.text(view.title,g and C.text(g.title) or "Guide") end
     end
     self.objective:SetText(plain(t))
-    self:goalList(view)
+    home.goalList(self,view)
+end
+C.objective={build=buildObjective,show=showObjective}
+function home:refresh()
+    -- our controller bar's picture, while it runs
+    local ours=self.padView and C.pad and C.pad.applied and true or false
+    if self.padView then
+        if self.padOn~=ours then self.padOn=ours; self.padView:SetShown(ours) end
+        if ours then self.padView:update(true) end
+    end
+    if self.padNote then
+        local why=not ours and C.pad and C.pad.blocked and C.pad.blocked()
+        self.padNote:SetText(why and ("Pads off: "..why) or "")
+    end
+    showObjective(self)
+    if self.wide then updateXP(self.xp); self:live(0) return end
     local id=C.playerMap()
     local x,y=C.playerPosition(id)
     local cid=self.world and C.db.homeMap=="world" and C.continentOf(id)

@@ -330,8 +330,9 @@ local function buildGridView(parent,onBack,onGroup,onPick,onPage)
     end
     g.cells={}
     local CW,CH=64,62
-    for i=1,28 do
-        local col,row=(i-1)%7,math.floor((i-1)/7)
+    local cols=7+math.floor(C.pageExtra()/CW)
+    for i=1,4*cols do
+        local col,row=(i-1)%cols,math.floor((i-1)/cols)
         local b=iconButton(parent,40,false)
         b:SetPoint("TOPLEFT",120+col*CW+12,-30-row*CH)
         b.name=C.label(parent,10,{.86,.9,.93}); b.name:SetPoint("TOP",b,"BOTTOM",0,-2); b.name:SetWidth(CW-2)
@@ -340,9 +341,9 @@ local function buildGridView(parent,onBack,onGroup,onPick,onPage)
         b:SetScript("OnClick",function() onPick(idx) end)
         g.cells[i]=b
     end
-    g.prev=textButton(parent,"Prev",60,24,function() onPage(-28) end)
+    g.prev=textButton(parent,"Prev",60,24,function() onPage(-#g.cells) end)
     g.prev:SetPoint("BOTTOMLEFT",120,0)
-    g.next=textButton(parent,"Next",60,24,function() onPage(28) end)
+    g.next=textButton(parent,"Next",60,24,function() onPage(#g.cells) end)
     g.next:SetPoint("BOTTOMLEFT",184,0)
     g.msg=C.label(parent,11,{.75,.8,.84}); g.msg:SetPoint("BOTTOMLEFT",252,6); g.msg:SetWidth(320); g.msg:SetJustifyH("LEFT")
     return g
@@ -386,6 +387,7 @@ function binds:build(frame)
     self.unbound=CreateFrame("Frame",nil,frame); self.unbound:SetAllPoints(frame); self.unbound:Hide()
     self.undo={}
     local m=self.main
+    local wide=C.pageExtra()
     -- sets down the left, with how many binds each has
     self.setRows={}
     for i=1,12 do
@@ -425,11 +427,11 @@ function binds:build(frame)
         self.keys[key]=b
     end
     for key,p in pairs(PIC) do
-        local cx=p[1]<0 and 230 or 430
+        local cx=(p[1]<0 and 230 or 430)+wide/2
         -- (Up / Y on top: y grows downward as a negative offset)
         place(key,cx+p[2]*40,-88-p[3]*38,34)
     end
-    for i,key in ipairs(SHOULDERS) do place(key,170+(i-1)*52+(i>3 and 32 or 0),-170,30) end
+    for i,key in ipairs(SHOULDERS) do place(key,170+wide/2+(i-1)*52+(i>3 and 32 or 0),-170,30) end
     -- the selected button's card
     local card=CreateFrame("Frame",nil,m)
     card:SetPoint("TOPLEFT",138,-194); card:SetPoint("BOTTOMRIGHT",m,"BOTTOMRIGHT",0,0)
@@ -437,10 +439,10 @@ function binds:build(frame)
     self.card=card
     self.cIcon=iconButton(card,44,false); self.cIcon:SetPoint("TOPLEFT",8,-8); self.cIcon:EnableMouse(false)
     self.cTitle=C.label(card,14,{.92,.95,.98}); self.cTitle:SetPoint("TOPLEFT",60,-9); self.cTitle:SetJustifyH("LEFT")
-    self.cWhat=C.label(card,12,{.75,.8,.84}); self.cWhat:SetPoint("TOPLEFT",60,-29); self.cWhat:SetWidth(370); self.cWhat:SetJustifyH("LEFT")
-    self.cAlso=C.label(card,11,{.62,.69,.75}); self.cAlso:SetPoint("TOPLEFT",8,-60); self.cAlso:SetWidth(420); self.cAlso:SetJustifyH("LEFT")
+    self.cWhat=C.label(card,12,{.75,.8,.84}); self.cWhat:SetPoint("TOPLEFT",60,-29); self.cWhat:SetWidth(370+wide); self.cWhat:SetJustifyH("LEFT")
+    self.cAlso=C.label(card,11,{.62,.69,.75}); self.cAlso:SetPoint("TOPLEFT",8,-60); self.cAlso:SetWidth(420+wide); self.cAlso:SetJustifyH("LEFT")
     if self.cAlso.SetMaxLines then self.cAlso:SetMaxLines(2) end
-    self.cMsg=C.label(card,11,{.88,.75,.35}); self.cMsg:SetPoint("TOPLEFT",8,-90); self.cMsg:SetWidth(420); self.cMsg:SetJustifyH("LEFT")
+    self.cMsg=C.label(card,11,{.88,.75,.35}); self.cMsg:SetPoint("TOPLEFT",8,-90); self.cMsg:SetWidth(420+wide); self.cMsg:SetJustifyH("LEFT")
     local acts={{"Change",function() self:openPicker() end},{"Move",function() self:startMove() end},
         {"Rank",function() self:openPicker(true) end},{"Clear",function() self:clearKey() end}}
     self.actBg={}
@@ -462,7 +464,7 @@ function binds:build(frame)
         b:SetPoint("TOPLEFT",84+(i-1)*82,0)
         self.catBtns[c[1]]=bg
     end
-    self.pTitle=C.label(p,12,{.88,.75,.35}); self.pTitle:SetPoint("TOPLEFT",416,-6); self.pTitle:SetWidth(160); self.pTitle:SetJustifyH("LEFT")
+    self.pTitle=C.label(p,12,{.88,.75,.35}); self.pTitle:SetPoint("TOPLEFT",416,-6); self.pTitle:SetWidth(160+wide); self.pTitle:SetJustifyH("LEFT")
     -- unbound spells/skills section
     local u=self.unbound
     self.unboundGrid=buildGridView(u,function() self.unbinding=false; C.refresh() end,
@@ -479,7 +481,7 @@ function binds:buildShare(frame)
     textButton(s,"< Back",76,24,function() self.sharing=false; self.sure=nil; C.refresh() end):SetPoint("TOPLEFT",0,0)
     local title=C.label(s,14,{.92,.95,.98}); title:SetPoint("TOPLEFT",90,-5); title:SetText("Shared setup")
     local function text(y,h,size,color)
-        local t=C.label(s,size,color); t:SetPoint("TOPLEFT",0,y); t:SetWidth(570); t:SetHeight(h)
+        local t=C.label(s,size,color); t:SetPoint("TOPLEFT",0,y); t:SetWidth(570+C.pageExtra()); t:SetHeight(h)
         t:SetJustifyH("LEFT"); if t.SetJustifyV then t:SetJustifyV("TOP") end
         return t
     end

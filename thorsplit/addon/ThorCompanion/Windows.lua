@@ -219,17 +219,18 @@ end
 local trade={}
 function trade:build(frame)
     self.sides={}
+    local half=(576+C.pageExtra()-8)/2
     for s,who in ipairs({"You","Them"}) do
-        local x=(s-1)*292
+        local x=(s-1)*(half+8)
         local head=C.label(frame,14,{.85,.71,.35}); head:SetPoint("TOPLEFT",x+2,-2); head:SetJustifyH("LEFT")
         local cash=C.label(frame,12,{.92,.95,.98}); cash:SetPoint("TOPLEFT",x+2,-20); cash:SetJustifyH("LEFT")
         local rows={}
         for i=1,7 do
             local r=CreateFrame("Frame",nil,frame)
-            r:SetSize(284,34); r:SetPoint("TOPLEFT",x,-40-(i-1)*38)
+            r:SetSize(half,34); r:SetPoint("TOPLEFT",x,-40-(i-1)*38)
             r.bg=C.fill(r,.08,.11,.14)
             r.icon=r:CreateTexture(nil,"ARTWORK"); r.icon:SetSize(30,30); r.icon:SetPoint("LEFT",2,0); r.icon:SetTexCoord(.08,.92,.08,.92)
-            r.name=C.label(r,12,{.92,.95,.98}); r.name:SetPoint("LEFT",38,0); r.name:SetWidth(240); r.name:SetJustifyH("LEFT")
+            r.name=C.label(r,12,{.92,.95,.98}); r.name:SetPoint("LEFT",38,0); r.name:SetWidth(half-44); r.name:SetJustifyH("LEFT")
             if r.name.SetWordWrap then r.name:SetWordWrap(false) end
             rows[i]=r
         end
@@ -244,7 +245,7 @@ function trade:build(frame)
     self.accept,self.acceptBg,self.acceptLabel=act("Accept",0,function() call(AcceptTrade); C.refresh() end,.12,.29,.21)
     act("Cancel",146,function() call(CancelTrade) end,.23,.12,.13)
     act("Your bags",292,function() if C.selectPage then C.selectPage("bags",true) end end)
-    self.status=C.label(frame,12,{.75,.8,.84}); self.status:SetPoint("BOTTOMLEFT",440,10); self.status:SetWidth(136); self.status:SetJustifyH("LEFT")
+    self.status=C.label(frame,12,{.75,.8,.84}); self.status:SetPoint("BOTTOMLEFT",440,10); self.status:SetWidth(136+C.pageExtra()); self.status:SetJustifyH("LEFT")
 end
 function trade:refresh()
     local readers={
@@ -974,6 +975,7 @@ local function talentTimeline(route,byName)
     return points,nextPoint,completed
 end
 local CELL=40
+local LANE=200 -- (one tree's width)
 local TIMELINE_ROWS=8
 function talents:showGuideTalent(talent)
     if not talent then return end
@@ -983,7 +985,7 @@ function talents:showGuideTalent(talent)
 end
 function talents:buildTimeline(frame)
     local panel=CreateFrame("Frame",nil,frame)
-    panel:SetPoint("TOPLEFT"); panel:SetSize(576,396)
+    panel:SetPoint("TOPLEFT"); panel:SetSize(576+C.pageExtra(),396)
     panel:SetFrameLevel(frame:GetFrameLevel()+15)
     panel:EnableMouse(true)
     C.fill(panel,.035,.04,.05)
@@ -996,10 +998,15 @@ function talents:buildTimeline(frame)
     local back=C.button(panel,"Back to tree",126,32,function() panel:Hide() end)
     back:SetPoint("TOPRIGHT",-4,-1)
     self.timelineRows={}
-    for i=1,TIMELINE_ROWS do
+    -- (wide: a second column, filled after the first)
+    local cols=C.pageExtra()>=240 and 2 or 1
+    local rowW=(568+C.pageExtra()-(cols-1)*8)/cols
+    self.timelineSize=TIMELINE_ROWS*cols
+    for i=1,self.timelineSize do
+        local col=math.floor((i-1)/TIMELINE_ROWS)
         local row=CreateFrame("Button",nil,panel)
-        row:SetPoint("TOPLEFT",4,-40-(i-1)*38)
-        row:SetSize(568,35)
+        row:SetPoint("TOPLEFT",4+col*(rowW+8),-40-(i-1-col*TIMELINE_ROWS)*38)
+        row:SetSize(rowW,35)
         row.bg=C.fill(row,.08,.105,.13)
         row.level=C.label(row,12,{.71,.78,.85})
         row.level:SetPoint("LEFT",8,0)
@@ -1012,7 +1019,11 @@ function talents:buildTimeline(frame)
         row.reason=C.label(row,11,{.71,.78,.85})
         row.reason:SetPoint("TOPLEFT",92,-19)
         row.status=C.label(row,12)
-        row.status:SetPoint("RIGHT",-8,0)
+        if cols==2 then
+            -- (up beside the name, so the line below has the row's width)
+            row.status:SetPoint("TOPRIGHT",-8,-4)
+            row.reason:SetWidth(rowW-98); row.reason:SetWordWrap(false)
+        else row.status:SetPoint("RIGHT",-8,0) end
         row:SetScript("OnClick",function() self:showGuideTalent(row.point and row.point.talent) end)
         self.timelineRows[i]=row
     end
@@ -1029,7 +1040,7 @@ end
 function talents:pageTimeline(delta)
     local points=self.guidePoints
     if not points or #points==0 then return end
-    local pages=math.ceil(#points/TIMELINE_ROWS)
+    local pages=math.ceil(#points/self.timelineSize)
     local page=math.max(1,math.min(pages,(self.timelinePage or 1)+delta))
     self.timelinePage=page
     self.timelinePageText:SetText(page.." / "..pages)
@@ -1038,7 +1049,7 @@ function talents:pageTimeline(delta)
     self.timelineHeading:SetText(self.activeGuide.title)
     self.timelineProgress:SetText(self.guideCompleted.." / "..#points.." points")
     for i,row in ipairs(self.timelineRows) do
-        local index=(page-1)*TIMELINE_ROWS+i
+        local index=(page-1)*self.timelineSize+i
         local point=points[index]
         row.point=point
         row:SetShown(point~=nil)
@@ -1058,15 +1069,25 @@ function talents:pageTimeline(delta)
 end
 function talents:build(frame)
     self.tabs={}
+    -- wide: the three trees beside each other, each under its name
+    local wide=C.pageExtra()
+    local all=576+wide-3*LANE-4>=240
+    self.all=all
     for i=1,3 do
-        local b,bg,l=C.button(frame,"",150,26,function() self.tab=i; C.refresh() end)
-        b:SetPoint("TOPLEFT",(i-1)*154,0)
+        local b,bg,l=C.button(frame,"",all and LANE-8 or 150,26,function() self.tab=i; C.refresh() end)
+        b:SetPoint("TOPLEFT",(i-1)*(all and LANE or 154),0)
+        if all then
+            b:EnableMouse(false)
+            local lane=CreateFrame("Frame",nil,frame)
+            lane:SetPoint("TOPLEFT",(i-1)*LANE,-28); lane:SetSize(LANE-8,294)
+            C.fill(lane,.06,.08,.1)
+        end
         l:SetFont(STANDARD_TEXT_FONT,12,"")
         self.tabs[i]={b=b,bg=bg,l=l}
     end
     self.points=C.label(frame,13,{.85,.71,.35}); self.points:SetPoint("TOPRIGHT",-4,-6)
     self.cells={}
-    for i=1,40 do
+    for i=1,all and 120 or 40 do
         local b=CreateFrame("Button",nil,frame)
         b:SetSize(CELL-6,CELL-6)
         b:RegisterForClicks("AnyUp")
@@ -1078,32 +1099,40 @@ function talents:build(frame)
         self.cells[i]=b
     end
     local d=CreateFrame("Frame",nil,frame)
-    d:SetPoint("TOPLEFT",200,-32); d:SetSize(376,290)
+    local dx=all and 3*LANE+4 or 200
+    local dw=576+wide-dx
+    d:SetPoint("TOPLEFT",dx,-32); d:SetSize(dw,290)
     C.fill(d,.07,.1,.125)
     self.dName=C.label(d,14,{.92,.95,.98}); self.dName:SetPoint("TOPLEFT",8,-8); self.dName:SetJustifyH("LEFT")
     self.dRank=C.label(d,12,{.85,.71,.35}); self.dRank:SetPoint("TOPLEFT",8,-28); self.dRank:SetJustifyH("LEFT")
-    self.dText=C.label(d,12,{.78,.83,.88}); self.dText:SetPoint("TOPLEFT",8,-50); self.dText:SetWidth(360); self.dText:SetJustifyH("LEFT")
+    self.dText=C.label(d,12,{.78,.83,.88}); self.dText:SetPoint("TOPLEFT",8,-50); self.dText:SetWidth(dw-16); self.dText:SetJustifyH("LEFT")
     if self.dText.SetWordWrap then self.dText:SetWordWrap(true) end
     local learn,bg,l=C.button(d,"Learn",160,32,function() self:learn() end)
     learn:SetPoint("BOTTOMLEFT",8,8); l:SetFont(STANDARD_TEXT_FONT,13,"")
     bg:SetColorTexture(.12,.29,.21,1)
     self.learnBtn=learn
-    self.status=C.label(d,11,{.75,.8,.84}); self.status:SetPoint("BOTTOMLEFT",176,18); self.status:SetWidth(190); self.status:SetJustifyH("LEFT")
+    self.status=C.label(d,11,{.75,.8,.84}); self.status:SetPoint("BOTTOMLEFT",176,18); self.status:SetWidth(dw-186); self.status:SetJustifyH("LEFT")
     -- (the trait tree: a learned rank waits as a change until Apply)
     local apply,abg=C.button(d,"Apply",86,28,function() self:apply() end)
     apply:SetPoint("TOPRIGHT",-8,-8); abg:SetColorTexture(.12,.29,.21,1)
     local undo=C.button(d,"Undo",70,28,function() self:undo() end)
     undo:SetPoint("TOPRIGHT",-100,-8)
     self.applyBtn,self.undoBtn=apply,undo
+    -- (all trees shown: the panel is too narrow for them beside the name)
+    if all then
+        apply:ClearAllPoints(); apply:SetPoint("BOTTOMLEFT",8,48)
+        undo:ClearAllPoints(); undo:SetPoint("BOTTOMLEFT",98,48)
+        self.status:ClearAllPoints(); self.status:SetPoint("BOTTOMLEFT",8,84); self.status:SetWidth(dw-16)
+    end
     apply:Hide(); undo:Hide()
     self.guideText=C.label(frame,13,{.76,.86,.92})
     self.guideText:SetPoint("TOPLEFT",4,-333)
-    self.guideText:SetWidth(252)
+    self.guideText:SetWidth(252+C.pageExtra())
     self.guideText:SetWordWrap(true)
     self.guideButton=C.button(frame,"Show talent",98,36,function() self:showGuideTalent(self.guideTarget) end)
     self.guideButton:SetPoint("TOPRIGHT",-102,-337)
     self.timelineButton=C.button(frame,"Timeline",92,36,function()
-        self.timelinePage=math.ceil((self.guideNext or #self.guidePoints)/TIMELINE_ROWS)
+        self.timelinePage=math.ceil((self.guideNext or #self.guidePoints)/self.timelineSize)
         self.timeline:Show()
         self:pageTimeline(0)
     end)
@@ -1447,29 +1476,36 @@ function talents:refresh()
                 if type(name)=="number" then local _,n2,_,_,sp=call(GetTalentTabInfo,i); name,spent=n2,sp end
             end
             t.l:SetText(txt(name,"Tree "..i).."  "..tostring(num(spent) or 0))
-            if i==self.tab then t.bg:SetColorTexture(.13,.27,.35,1) else t.bg:SetColorTexture(.105,.13,.16,1) end
+            if i==self.tab and not self.all then t.bg:SetColorTexture(.13,.27,.35,1) else t.bg:SetColorTexture(.105,.13,.16,1) end
             t.b:Show()
         else t.b:Hide() end
     end
     self.points:SetText(self:unspent().." points left")
     self:updateGuide(tr,tabs)
-    local tab=math.min(self.tab,math.max(1,tabs))
     local shown=0
     local found
     local rows={}
-    if tr then
-        for i,t in ipairs(tr.byTab[tab] or {}) do rows[i]={t.name,t.icon,t.tier,t.column,t.rank,t.max,nil,t.meets,t} end
-    else
-        for i=1,(num(call(GetNumTalents,tab)) or 0) do rows[i]={call(GetTalentInfo,tab,i)} end
+    local function read(tab)
+        if tr then
+            for i,t in ipairs(tr.byTab[tab] or {}) do rows[#rows+1]={t.name,t.icon,t.tier,t.column,t.rank,t.max,nil,t.meets,t,tab,i} end
+        else
+            for i=1,(num(call(GetNumTalents,tab)) or 0) do
+                local row={call(GetTalentInfo,tab,i)}
+                row[9],row[10],row[11]=nil,tab,i
+                rows[#rows+1]=row
+            end
+        end
     end
+    if self.all then for tab=1,math.min(3,tabs) do read(tab) end
+    else read(math.min(self.tab,math.max(1,tabs))) end
     if tr then self.applyBtn:SetShown(tr.staged); self.undoBtn:SetShown(tr.staged)
     else self.applyBtn:Hide(); self.undoBtn:Hide() end
-    for i,row in ipairs(rows) do
-        local name,icon,tier,column,rank,maxRank,_,meets,node=unpack(row,1,9)
+    for _,row in ipairs(rows) do
+        local name,icon,tier,column,rank,maxRank,_,meets,node,tab,i=unpack(row,1,11)
         if name and shown<#self.cells then
             shown=shown+1
             local b=self.cells[shown]
-            b:ClearAllPoints(); b:SetPoint("TOPLEFT",(num(column) or 1)*CELL-CELL+4,-32-((num(tier) or 1)-1)*CELL)
+            b:ClearAllPoints(); b:SetPoint("TOPLEFT",(self.all and (tab-1)*LANE+12 or 4)+((num(column) or 1)-1)*CELL,-32-((num(tier) or 1)-1)*CELL)
             b.icon:SetTexture(icon)
             local r,m=num(rank) or 0,num(maxRank) or 1
             b.icon:SetDesaturated(r==0 and not meets)

@@ -171,12 +171,14 @@ local LIST_TOP,ROWGAP=36,2
 function page:build(frame)
     self.frame=frame
     local H=C.PAGE_H or 396
+    local wide=C.pageExtra()
+    self.rowW=560+wide
     -- (the page is taller than its frame: the buttons sit at the page's own
     -- bottom, the status line between them and the list)
     local drop=H-360
     self.listH=H-LIST_TOP-52
     self.tabs={}
-    local w=(576-(#FILTERS-1)*4)/#FILTERS
+    local w=(576+wide-(#FILTERS-1)*4)/#FILTERS
     for i,f in ipairs(FILTERS) do
         local b,bg,l=C.button(frame,f[2],w,30,function()
             self.filter=f[1]; self.follow=true; self.dirty=true; C.refresh()
@@ -186,9 +188,9 @@ function page:build(frame)
         self.tabs[i]={id=f[1],bg=bg}
     end
     local sf=CreateFrame("ScrollFrame",nil,frame)
-    sf:SetPoint("TOPLEFT",0,-LIST_TOP); sf:SetSize(568,self.listH)
+    sf:SetPoint("TOPLEFT",0,-LIST_TOP); sf:SetSize(568+wide,self.listH)
     C.fill(sf,.06,.075,.09)
-    local content=CreateFrame("Frame",nil,sf); content:SetSize(568,self.listH)
+    local content=CreateFrame("Frame",nil,sf); content:SetSize(568+wide,self.listH)
     sf:SetScrollChild(content)
     self.scroll,self.content=sf,content
     -- the bar on the right: where you are
@@ -256,7 +258,7 @@ function page:row(i)
     r=CreateFrame("Button",nil,self.content)
     r:RegisterForClicks("AnyUp")
     r.bg=C.fill(r,.08,.095,.11)
-    r.text=C.label(r,13,{.9,.92,.94}); r.text:SetPoint("TOPLEFT",6,-3); r.text:SetWidth(548); r.text:SetJustifyH("LEFT")
+    r.text=C.label(r,13,{.9,.92,.94}); r.text:SetPoint("TOPLEFT",6,-3); r.text:SetWidth(self.rowW-12); r.text:SetJustifyH("LEFT")
     if r.text.SetWordWrap then r.text:SetWordWrap(true) end
     r:SetScript("OnMouseDown",function() self:dragStart() end)
     r:SetScript("OnClick",function()
@@ -290,7 +292,7 @@ function page:refresh()
         if l.who then head=head..hex(l.color)..l.who..":|r " end
         r.text:SetText(head..hex(l.color)..l.text.."|r")
         local h=math.max(20,(r.text:GetStringHeight() or 14)+6)
-        r:ClearAllPoints(); r:SetPoint("TOPLEFT",0,-y); r:SetSize(560,h)
+        r:ClearAllPoints(); r:SetPoint("TOPLEFT",0,-y); r:SetSize(self.rowW,h)
         r.bg:SetColorTexture(l.mine and .1 or .08,l.mine and .11 or .095,l.mine and .14 or .11,1)
         r:Show()
         y=y+h+ROWGAP
@@ -299,7 +301,7 @@ function page:refresh()
     if #shown==0 then
         local r=self:row(1); r.line=nil
         r.text:SetText("|cff8a96a3Nothing here yet. Lines said from now on are kept here for this session.|r")
-        r:ClearAllPoints(); r:SetPoint("TOPLEFT",0,0); r:SetSize(560,24); r:Show()
+        r:ClearAllPoints(); r:SetPoint("TOPLEFT",0,0); r:SetSize(self.rowW,24); r:Show()
         y=24
     end
     self.contentH=y

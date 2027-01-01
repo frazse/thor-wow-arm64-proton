@@ -109,33 +109,35 @@ end
 local function buildView(frame)
     local v=CreateFrame("Frame",nil,frame)
     v:SetAllPoints(frame)
+    local wide=C.pageExtra()
+    v.half=math.floor(wide/2)
     v:SetFrameLevel(frame:GetFrameLevel()+20)
     v:EnableMouse(true)
     C.fill(v,.06,.065,.075)
-    v.title=label(v,16,{.9,.78,.46}); v.title:SetPoint("TOPLEFT",4,-2); v.title:SetWidth(330)
+    v.title=label(v,16,{.9,.78,.46}); v.title:SetPoint("TOPLEFT",4,-2); v.title:SetWidth(330+wide)
     v.tag=label(v,11,{.55,.62,.68}); v.tag:SetPoint("TOPRIGHT",-4,-6); v.tag:SetJustifyH("RIGHT")
-    v.rem=CreateFrame("Frame",nil,v); v.rem:SetPoint("TOPLEFT",0,-26); v.rem:SetSize(576,30)
+    v.rem=CreateFrame("Frame",nil,v); v.rem:SetPoint("TOPLEFT",0,-26); v.rem:SetSize(576+wide,30)
     C.fill(v.rem,.23,.18,.07)
     v.remIcon=v.rem:CreateTexture(nil,"ARTWORK"); v.remIcon:SetSize(24,24); v.remIcon:SetPoint("LEFT",6,0)
-    v.remText=label(v.rem,12,{.98,.78,.46}); v.remText:SetPoint("LEFT",36,0); v.remText:SetWidth(530)
+    v.remText=label(v.rem,12,{.98,.78,.46}); v.remText:SetPoint("LEFT",36,0); v.remText:SetWidth(530+wide)
     -- bosses
-    v.left=CreateFrame("Frame",nil,v); v.left:SetSize(236,10)
+    v.left=CreateFrame("Frame",nil,v); v.left:SetSize(236+v.half,10)
     C.fill(v.left,.085,.11,.135)
     local h=label(v.left,11,{.78,.64,.35}); h:SetPoint("TOPLEFT",8,-5); h:SetText("Bosses")
     v.bosses={}
     for i=1,9 do
-        local t=label(v.left,12,{.85,.88,.9}); t:SetPoint("TOPLEFT",22,-22-(i-1)*21); t:SetWidth(150)
+        local t=label(v.left,12,{.85,.88,.9}); t:SetPoint("TOPLEFT",22,-22-(i-1)*21); t:SetWidth(150+v.half)
         local mark=label(v.left,12,{.6,.87,.61}); mark:SetPoint("TOPLEFT",8,-22-(i-1)*21)
         local sub=label(v.left,10,{.55,.62,.68}); sub:SetPoint("TOPRIGHT",-8,-24-(i-1)*21); sub:SetJustifyH("RIGHT")
         v.bosses[i]={t=t,mark=mark,sub=sub}
     end
     -- quests
-    v.right=CreateFrame("Frame",nil,v); v.right:SetSize(332,10)
+    v.right=CreateFrame("Frame",nil,v); v.right:SetSize(332+v.half,10)
     C.fill(v.right,.085,.11,.135)
     local q=label(v.right,11,{.78,.64,.35}); q:SetPoint("TOPLEFT",8,-5); q:SetText("Your quests here")
     v.lines={}
     for i=1,12 do
-        local l=label(v.right,12,{.92,.95,.98}); l:SetPoint("TOPLEFT",8,-22-(i-1)*18); l:SetWidth(260)
+        local l=label(v.right,12,{.92,.95,.98}); l:SetPoint("TOPLEFT",8,-22-(i-1)*18); l:SetWidth(260+v.half)
         local r=label(v.right,12,{.92,.95,.98}); r:SetPoint("TOPRIGHT",-8,-22-(i-1)*18); r:SetJustifyH("RIGHT")
         v.lines[i]={l=l,r=r}
     end
@@ -173,7 +175,7 @@ function C.dungeonGuide(frame)
     else view.rem:Hide() end
     local h=318+top+26
     view.left:ClearAllPoints(); view.left:SetPoint("TOPLEFT",0,top); view.left:SetHeight(h)
-    view.right:ClearAllPoints(); view.right:SetPoint("TOPLEFT",244,top); view.right:SetHeight(h)
+    view.right:ClearAllPoints(); view.right:SetPoint("TOPLEFT",244+view.half,top); view.right:SetHeight(h)
     for i,row in ipairs(view.bosses) do
         local b=m.bosses[i]
         if b then

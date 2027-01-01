@@ -111,14 +111,14 @@ function find:build(frame)
     self.rows={}
     for i=1,ROWS do
         local r=CreateFrame("Button",nil,frame)
-        r:SetSize(338,46); r:SetPoint("TOPLEFT",238,-(i-1)*50)
+        r:SetSize(338+C.pageExtra(),46); r:SetPoint("TOPLEFT",238,-(i-1)*50)
         r:RegisterForClicks("AnyUp")
         r.bg=C.fill(r,.08,.11,.14)
         r.icon=r:CreateTexture(nil,"ARTWORK"); r.icon:SetSize(34,34); r.icon:SetPoint("LEFT",6,0)
         r.icon:SetTexCoord(.08,.92,.08,.92)
-        r.name=C.label(r,13,{.92,.95,.98}); r.name:SetPoint("TOPLEFT",48,-6); r.name:SetWidth(210); r.name:SetJustifyH("LEFT")
+        r.name=C.label(r,13,{.92,.95,.98}); r.name:SetPoint("TOPLEFT",48,-6); r.name:SetWidth(210+C.pageExtra()); r.name:SetJustifyH("LEFT")
         if r.name.SetWordWrap then r.name:SetWordWrap(false) end
-        r.sub=C.label(r,11,{.62,.69,.75}); r.sub:SetPoint("TOPLEFT",48,-25); r.sub:SetWidth(210); r.sub:SetJustifyH("LEFT")
+        r.sub=C.label(r,11,{.62,.69,.75}); r.sub:SetPoint("TOPLEFT",48,-25); r.sub:SetWidth(210+C.pageExtra()); r.sub:SetJustifyH("LEFT")
         if r.sub.SetWordWrap then r.sub:SetWordWrap(false) end
         r.time=C.label(r,13,{.6,.87,.61}); r.time:SetPoint("RIGHT",-8,0); r.time:SetJustifyH("RIGHT")
         local index=i
@@ -235,8 +235,9 @@ function training:build(frame)
         self.levels[i]={b=b,bg=bg,l=l}
     end
     self.cells={}
-    for i=1,12 do
-        local col,row=(i-1)%2,math.floor((i-1)/2)
+    local cols=math.floor((582+C.pageExtra())/290)
+    for i=1,6*cols do
+        local col,row=(i-1)%cols,math.floor((i-1)/cols)
         local r=CreateFrame("Frame",nil,frame)
         r:SetSize(284,40); r:SetPoint("TOPLEFT",col*290,-96-row*44)
         r.bg=C.fill(r,.08,.11,.14)
@@ -287,7 +288,7 @@ function training:refresh()
             r:Show()
         else r:Hide() end
     end
-    for i=13,#list do total=total+(C.number(list[i].cost) or 0) end
+    for i=#self.cells+1,#list do total=total+(C.number(list[i].cost) or 0) end
     local money=C.number(GetMoney()) or 0
     -- (the total in gold digits; "can't afford" said in red)
     self.title:SetText(#list==0 and ("Level "..(self.level or now)..": nothing new to train")

@@ -9,6 +9,9 @@ local tagColors={[2]={.52,.72,.95},[3]={.64,.86,.48},[4]={1,.78,.34},[5]={.79,.6
 local sorts={"Sections","Name","Quality","Bag"}
 local VIEW_HEIGHT=324
 local SLOT,STEP,COLS,GRID_W=44,49,6,294
+-- Wide screen: how much more room the grid has (set by build); the sections
+-- stand in two columns then, one section alone fills the width.
+local EXTRA=0
 local SWIPE_GAIN=1.65
 local typeCache={}
 local function clamp(v,low,high) return math.max(low,math.min(high,v)) end
@@ -364,7 +367,7 @@ function inv:buildCarry(frame)
         return f
     end
     self.zones={}
-    for _,z in ipairs({{"use",0,-306,576,90,{.13,.42,.24}},{"split",0,-36,94,266,{.42,.36,.12}},{"destroy",400,-36,176,266,{.5,.15,.15}}}) do
+    for _,z in ipairs({{"use",0,-306,576+EXTRA,90,{.13,.42,.24}},{"split",0,-36,94,266,{.42,.36,.12}},{"destroy",400+EXTRA,-36,176,266,{.5,.15,.15}}}) do
         local f=layer(z[4],z[5])
         f:SetPoint("TOPLEFT",z[2],z[3])
         f.bg=C.fill(f,.1,.1,.1); f.rgb=z[6]
@@ -450,7 +453,7 @@ function inv:lift(d)
     local x=(b:GetLeft() or 0)-(frame:GetLeft() or 0)
     local top=math.max(-(396-h),math.min(0,(b:GetTop() or 0)-(frame:GetTop() or 0)))
     t:ClearAllPoints()
-    t:SetPoint("TOPLEFT",frame,"TOPLEFT",x+SLOT/2<245 and x+SLOT+8 or x-276,top)
+    t:SetPoint("TOPLEFT",frame,"TOPLEFT",x+SLOT/2<245+EXTRA and x+SLOT+8 or x-276,top)
     t:Show()
 end
 function inv:zoneUnder()
@@ -719,7 +722,7 @@ function inv:slot(i)
     self.slots[i]=r
     return r
 end
-function inv:section(i,title,y,colour)
+function inv:section(i,title,y,colour,x,w)
     local f=self.headers[i]
     if not f then
         f=CreateFrame("Frame",nil,self.content); f:SetSize(GRID_W,20)
@@ -728,7 +731,8 @@ function inv:section(i,title,y,colour)
         self:bindDrag(f)
     end
     f:ClearAllPoints()
-    f:SetPoint("TOPLEFT",self.content,"TOPLEFT",0,-y)
+    f:SetPoint("TOPLEFT",self.content,"TOPLEFT",x or 0,-y)
+    f:SetWidth(w or GRID_W)
     f.label:SetText(title)
     f.label:SetTextColor(unpack(colour or {.91,.78,.42}))
     f:Show()
@@ -797,24 +801,24 @@ function inv:buildBagSlots(frame)
     panel:SetFrameLevel(frame:GetFrameLevel()+30)
     panel:EnableMouse(true)
     C.chromeFill(panel,"panel")
-    self.bagSlotsTitle=text(panel,12,-8,445,18)
-    control(panel,"Back",86,28,478,-8,function()
+    self.bagSlotsTitle=text(panel,12,-8,445+EXTRA,18)
+    control(panel,"Back",86,28,478+EXTRA,-8,function()
         if combat() then return end
         self.bagSlotsOpen=false
         C.refresh()
     end)
-    self.bagSlotsHint=text(panel,12,-42,550,13)
+    self.bagSlotsHint=text(panel,12,-42,550+EXTRA,13)
     self.bagSlots={}
     for bag=1,LAST_BAG do
         local button=CreateFrame("Button",nil,panel)
-        button:SetSize(552,50)
+        button:SetSize(552+EXTRA,50)
         button:SetPoint("TOPLEFT",12,-76-(bag-1)*58)
         button:SetScript("OnClick",function() self:replaceBag(bag) end)
         C.chromeFill(button,"row")
         local icon=button:CreateTexture(nil,"ARTWORK")
         icon:SetPoint("LEFT",8,0); icon:SetSize(34,34)
-        local title=text(button,50,-7,360,15)
-        local status=text(button,50,-28,470,12)
+        local title=text(button,50,-7,360+EXTRA,15)
+        local status=text(button,50,-28,470+EXTRA,12)
         self.bagSlots[bag]={icon=icon,title=title,status=status}
     end
     panel:Hide()
@@ -850,11 +854,12 @@ function inv:refreshBagSlots()
 end
 
 function inv:build(frame)
+    EXTRA=C.pageExtra(); GRID_W=294+EXTRA
     -- top bar: slots, money, search, sort, what's open
     self.slotsPill=pill(frame,0,104)
     self.moneyPill=pill(frame,108,112)
     self.search=CreateFrame("EditBox",nil,frame,"InputBoxTemplate")
-    self.search:SetSize(150,26); self.search:SetPoint("TOPLEFT",232,-1)
+    self.search:SetSize(150+EXTRA,26); self.search:SetPoint("TOPLEFT",232,-1)
     self.search:SetAutoFocus(false)
     self.search:SetFont(STANDARD_TEXT_FONT,14,"")
     self.search:SetScript("OnEnterPressed",function(f) f:ClearFocus() end)
@@ -872,17 +877,17 @@ function inv:build(frame)
         self.searchHint:SetShown(self.query=="" and not (f.HasFocus and f:HasFocus()))
         C.refresh()
     end)
-    local _,sort=control(frame,"Sections",80,28,388,0,function()
+    local _,sort=control(frame,"Sections",80,28,388+EXTRA,0,function()
         if self.carrying then return end
         self.sort=self.sort%#sorts+1; self.offset=0; self:stopScroll(); C.refresh()
     end)
     self.sortLabel=sort; sort:SetFont(STANDARD_TEXT_FONT,14,"")
-    self.bagSlotsButton=control(frame,"Bag slots",104,28,472,0,function()
+    self.bagSlotsButton=control(frame,"Bag slots",104,28,472+EXTRA,0,function()
         if combat() or self.carrying then return end
         self.bagSlotsOpen=true
         C.refresh()
     end)
-    self.ctxPill=pill(frame,472,104)
+    self.ctxPill=pill(frame,472+EXTRA,104)
     C.dress(self.ctxPill.bg,"dark",self.ctxPill.text) -- (this one can be tapped)
     self.ctxPill.bg:SetColorTexture(.23,.2,.12,1)
     self.ctxPill.text:SetTextColor(.95,.85,.54)
@@ -917,12 +922,12 @@ function inv:build(frame)
     self.scroll:SetScrollChild(self.content)
     self:bindDrag(self.scroll); self:bindDrag(self.content)
     self.scroll:SetScript("OnHide",function() self:stopScroll() end)
-    self.scrollTrack=box(frame,395,-36,4,VIEW_HEIGHT)
+    self.scrollTrack=box(frame,395+EXTRA,-36,4,VIEW_HEIGHT)
     self.scrollThumb=self.scrollTrack:CreateTexture(nil,"OVERLAY")
     C.chrome(self.scrollThumb,"thumb")
     self.slots,self.headers={},{}
     -- the selected item: name, compare / details, actions
-    local detail=box(frame,404,-36,172,C.PAGE_H-36)
+    local detail=box(frame,404+EXTRA,-36,172,C.PAGE_H-36)
     self.itemName=text(detail,7,-6,158,15)
     if self.itemName.SetMaxLines then self.itemName:SetMaxLines(2) end
     self.itemTag=text(detail,7,-42,158,13)
@@ -1370,21 +1375,31 @@ function inv:refresh()
         local k=group(o); counts[k]=(counts[k] or 0)+1
         if category(o)==6 and not isKeep(o.id) then values[k]=(values[k] or 0)+sellPrice(o) end
     end
+    -- (wide: two columns of sections, the next one where there's more room)
+    local groups=0
+    for _ in pairs(counts) do groups=groups+1 end
+    local two=EXTRA>0 and groups>1
+    local cols=two and math.floor((GRID_W-16)/2/STEP) or EXTRA>0 and math.floor(GRID_W/STEP) or COLS
+    local x0,colW,other=0,two and math.floor((GRID_W-16)/2) or GRID_W,0
     for i,o in ipairs(items) do
         local key=group(o)
         if key~=lastGroup then
             if col>0 then y=y+STEP end
+            if two and other<y then
+                y,other=other,y
+                x0=x0==0 and colW+16 or 0
+            end
             col=0; header=header+1
             local name=byBag and bagName(o.bag) or detail(o)
             local extra=values[key] and ("  ·  "..money(values[key])) or ""
             if not byBag and category(o)==2 then extra="  ·  upgrades first" end
-            self:section(header,name.."  ("..counts[key]..")"..extra,y,not byBag and tagColors[category(o)] or nil)
+            self:section(header,name.."  ("..counts[key]..")"..extra,y,not byBag and tagColors[category(o)] or nil,x0,colW)
             y=y+22; lastGroup=key
         end
         local r=self:slot(i)
         r.button.slotData=o
         r.button:ClearAllPoints()
-        r.button:SetPoint("TOPLEFT",self.content,"TOPLEFT",col*STEP,-y)
+        r.button:SetPoint("TOPLEFT",self.content,"TOPLEFT",x0+col*STEP,-y)
         r.button:Show()
         -- (plain items get a quiet frame, so green and better stand out)
         local red,green,blue=color(o.quality or 0)
@@ -1405,9 +1420,10 @@ function inv:refresh()
         r.count:SetText(o.occupied and o.count>1 and tostring(o.count) or "")
         r.selected:SetShown(self.selected~=nil and self.selected.key==o.key)
         col=col+1
-        if col==COLS then col=0; y=y+STEP end
+        if col==cols then col=0; y=y+STEP end
     end
     if col>0 then y=y+STEP end
+    y=math.max(y,other)
     for i=#items+1,#self.slots do self.slots[i].button:Hide(); self.slots[i].button.slotData=nil end
     for i=header+1,#self.headers do self.headers[i]:Hide() end
     self.contentHeight=math.max(VIEW_HEIGHT,y)

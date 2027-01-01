@@ -699,12 +699,12 @@ function page:refresh()
     end
     local buyMode=self.mode=="buy"
     -- Adjust row positions for the Buy filter strip vs Sell/Yours
-    local cw=math.floor((372-6)/2)
+    local cw,cols=self.cw,self.cols
     local rowH=buyMode and 40 or 44
     local rowGap=buyMode and 3 or 4
     local topY=buyMode and -58 or -32
     for i,r in ipairs(self.rows or {}) do
-        local col,row=(i-1)%2,math.floor((i-1)/2)
+        local col,row=(i-1)%cols,math.floor((i-1)/cols)
         r:SetSize(cw,rowH)
         r:ClearAllPoints()
         r:SetPoint("TOPLEFT",col*(cw+6),topY-row*(rowH+rowGap))
@@ -759,7 +759,7 @@ function page:refresh()
         C_Timer.After(0,C.refresh)
     end
     -- the house has more results: asked for as you page down to them
-    if buyMode and self.offset+12>=#(self.entries or {}) and #S.browse>0
+    if buyMode and self.offset+self.per>=#(self.entries or {}) and #S.browse>0
         and AH and AH.HasFullBrowseResults and not ah("HasFullBrowseResults") and S.moreAsked~=#S.browse then
         S.moreAsked=#S.browse
         send(function() ah("RequestMoreBrowseResults") end)
@@ -780,13 +780,13 @@ function page:build(frame)
     -- Wrap dInfo in a scrollable area above the detail action buttons
     local detail=self.dInfo:GetParent()
     local sf=CreateFrame("ScrollFrame",nil,detail)
-    sf:SetPoint("TOPLEFT",8,-56); sf:SetSize(180,180)
+    sf:SetPoint("TOPLEFT",8,-56); sf:SetSize(self.detW-16,180)
     if sf.SetClipsChildren then sf:SetClipsChildren(true) end
     local content=CreateFrame("Frame",nil,sf)
-    content:SetSize(180,180)
+    content:SetSize(self.detW-16,180)
     sf:SetScrollChild(content)
     self.dInfo:SetParent(content)
-    self.dInfo:ClearAllPoints(); self.dInfo:SetPoint("TOPLEFT",0,0); self.dInfo:SetWidth(180)
+    self.dInfo:ClearAllPoints(); self.dInfo:SetPoint("TOPLEFT",0,0); self.dInfo:SetWidth(self.detW-16)
     sf:EnableMouse(true)
     if sf.EnableMouseWheel then sf:EnableMouseWheel(true) end
     sf:SetScript("OnMouseWheel",function(_,d) scrollDetailTo(self,(sf:GetVerticalScroll() or 0)-d*24) end)
@@ -803,7 +803,7 @@ function page:build(frame)
     self.dScroll,self.dContent=sf,content
     -- Search box and Search button cleanly placed between tabs and Prev/Next
     local box=CreateFrame("EditBox",nil,frame,"InputBoxTemplate")
-    box:SetSize(148,24); box:SetPoint("TOPLEFT",232,-1)
+    box:SetSize(148+C.pageExtra(),24); box:SetPoint("TOPLEFT",232,-1)
     box:SetAutoFocus(false)
     box:SetFont(STANDARD_TEXT_FONT,13,"")
     local function go()
@@ -819,7 +819,7 @@ function page:build(frame)
     end)
     box:SetScript("OnEscapePressed",function(f) f:ClearFocus() end)
     local b,_,l=C.button(frame,"Search",62,26,go)
-    b:SetPoint("TOPLEFT",386,0)
+    b:SetPoint("TOPLEFT",386+C.pageExtra(),0)
     l:SetFont(STANDARD_TEXT_FONT,12,"")
     self.search,self.go=box,b
     -- Category, Subcategory, and Usable filter strip (Buy mode)

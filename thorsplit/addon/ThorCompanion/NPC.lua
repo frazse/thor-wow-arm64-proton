@@ -91,20 +91,21 @@ local function textBox(parent,w,h)
     return {frame=sf,text=fs,set=function(s) fs:SetText(s or ""); content:SetHeight(math.max(h,(fs:GetStringHeight() or 0)+8)); sf:SetVerticalScroll(0) end}
 end
 function talk:build(frame)
-    self.title=C.label(frame,16,{.9,.8,.55}); self.title:SetPoint("TOPLEFT",2,0); self.title:SetWidth(340); self.title:SetJustifyH("LEFT")
+    local half=math.floor(C.pageExtra()/2)
+    self.title=C.label(frame,16,{.9,.8,.55}); self.title:SetPoint("TOPLEFT",2,0); self.title:SetWidth(340+half); self.title:SetJustifyH("LEFT")
     if self.title.SetWordWrap then self.title:SetWordWrap(false) end
-    self.body=textBox(frame,340,262)
+    self.body=textBox(frame,340+half,262)
     self.body.frame:SetPoint("TOPLEFT",2,-26)
     -- options / rewards on the right
     self.opts={}
     for i=1,OPTS do
         local b=CreateFrame("Button",nil,frame)
-        b:SetSize(226,40); b:SetPoint("TOPLEFT",350,-(i-1)*44)
+        b:SetSize(226+half,40); b:SetPoint("TOPLEFT",350+half,-(i-1)*44)
         b:RegisterForClicks("AnyUp")
         b.bg=C.fill(b,.08,.11,.14)
         b.icon=b:CreateTexture(nil,"ARTWORK"); b.icon:SetSize(30,30); b.icon:SetPoint("LEFT",5,0)
         b.icon:SetTexCoord(.08,.92,.08,.92)
-        b.name=C.label(b,12,{.92,.95,.98}); b.name:SetPoint("TOPLEFT",42,-4); b.name:SetWidth(178); b.name:SetJustifyH("LEFT")
+        b.name=C.label(b,12,{.92,.95,.98}); b.name:SetPoint("TOPLEFT",42,-4); b.name:SetWidth(178+half); b.name:SetJustifyH("LEFT")
         if b.name.SetMaxLines then b.name:SetMaxLines(2) end
         b.sub=C.label(b,10,{.6,.87,.61}); b.sub:SetPoint("BOTTOMLEFT",42,3)
         b.count=C.label(b,10,{1,1,1}); b.count:SetPoint("BOTTOMRIGHT",b.icon,"BOTTOMRIGHT",-1,1)
@@ -113,9 +114,9 @@ function talk:build(frame)
         self.opts[i]=b
     end
     self.a1,self.a1bg,self.a1l=C.button(frame,"",110,34,function() if self.act1 then self.act1() end C.refresh() end)
-    self.a1:SetPoint("TOPLEFT",350,-OPTS*44-2)
+    self.a1:SetPoint("TOPLEFT",350+half,-OPTS*44-2)
     self.a2,self.a2bg,self.a2l=C.button(frame,"",110,34,function() if self.act2 then self.act2() end C.refresh() end)
-    self.a2:SetPoint("TOPLEFT",466,-OPTS*44-2)
+    self.a2:SetPoint("TOPLEFT",466+half,-OPTS*44-2)
     self.status=C.label(frame,12,{.75,.8,.84}); self.status:SetPoint("BOTTOMLEFT",2,2); self.status:SetWidth(560); self.status:SetJustifyH("LEFT")
 end
 local function money(c) return C.money and C.money(c) or tostring(c) end
@@ -274,20 +275,21 @@ local loot={rolls={},open=false}
 local leaveDetail
 local LROWS=6
 function loot:build(frame)
+    local wide=C.pageExtra()
     self.heading=C.label(frame,14,{.85,.71,.35}); self.heading:SetPoint("TOPLEFT",2,0)
     self.rows={}
     for i=1,LROWS do
         local r=CreateFrame("Button",nil,frame)
-        r:SetSize(576,44); r:SetPoint("TOPLEFT",0,-22-(i-1)*48)
+        r:SetSize(576+wide,44); r:SetPoint("TOPLEFT",0,-22-(i-1)*48)
         r:RegisterForClicks("AnyUp")
         r.bg=C.fill(r,.08,.11,.14)
         r.icon=r:CreateTexture(nil,"ARTWORK"); r.icon:SetSize(36,36); r.icon:SetPoint("LEFT",4,0)
         r.icon:SetTexCoord(.08,.92,.08,.92)
         r.count=C.label(r,10,{1,1,1}); r.count:SetPoint("BOTTOMRIGHT",r.icon,"BOTTOMRIGHT",-1,1)
-        r.name=C.label(r,13,{.92,.95,.98}); r.name:SetPoint("TOPLEFT",48,-6); r.name:SetWidth(250); r.name:SetJustifyH("LEFT")
+        r.name=C.label(r,13,{.92,.95,.98}); r.name:SetPoint("TOPLEFT",48,-6); r.name:SetWidth(250+wide); r.name:SetJustifyH("LEFT")
         if r.name.SetWordWrap then r.name:SetWordWrap(false) end
-        r.sub=C.label(r,11,{.62,.69,.75}); r.sub:SetPoint("TOPLEFT",48,-25); r.sub:SetWidth(250); r.sub:SetJustifyH("LEFT")
-        r.bar=CreateFrame("StatusBar",nil,r); r.bar:SetPoint("BOTTOMLEFT",48,3); r.bar:SetSize(250,3)
+        r.sub=C.label(r,11,{.62,.69,.75}); r.sub:SetPoint("TOPLEFT",48,-25); r.sub:SetWidth(250+wide); r.sub:SetJustifyH("LEFT")
+        r.bar=CreateFrame("StatusBar",nil,r); r.bar:SetPoint("BOTTOMLEFT",48,3); r.bar:SetSize(250+wide,3)
         r.bar:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8"); r.bar:SetStatusBarColor(.85,.71,.35,1)
         r.btn={}
         for j,v in ipairs({{1,"Need",{.16,.36,.2}},{2,"Greed",{.3,.27,.12}},{0,"Pass",{.25,.12,.12}}}) do
@@ -316,8 +318,8 @@ function loot:build(frame)
     C.fill(d,.07,.1,.125)
     self.dIcon=d:CreateTexture(nil,"ARTWORK"); self.dIcon:SetSize(40,40); self.dIcon:SetPoint("TOPLEFT",8,-8)
     self.dIcon:SetTexCoord(.08,.92,.08,.92)
-    self.dUp=C.label(d,13,{.6,.87,.61}); self.dUp:SetPoint("TOPLEFT",56,-12); self.dUp:SetWidth(300); self.dUp:SetJustifyH("LEFT")
-    self.dText=textBox(d,350,250); self.dText.frame:SetPoint("TOPLEFT",8,-54)
+    self.dUp=C.label(d,13,{.6,.87,.61}); self.dUp:SetPoint("TOPLEFT",56,-12); self.dUp:SetWidth(300+wide); self.dUp:SetJustifyH("LEFT")
+    self.dText=textBox(d,350+wide,250); self.dText.frame:SetPoint("TOPLEFT",8,-54)
     self.dBtn={}
     for j,v in ipairs({{1,"Need",{.16,.36,.2}},{2,"Greed",{.3,.27,.12}},{0,"Pass",{.25,.12,.12}}}) do
         local b,bg,l=C.button(d,v[2],190,40,function()
@@ -699,6 +701,7 @@ end
 local PIN={CURRENT={.3,.75,1},REACHABLE={.3,.85,.4},NONE={.45,.48,.5},DISTANT={.45,.48,.5}}
 
 function flights:build(frame)
+    MAPW,SIDEX=392+C.pageExtra(),400+C.pageExtra()
     local box=CreateFrame("Frame",nil,frame)
     box:SetPoint("TOPLEFT",0,0); box:SetSize(MAPW,MAPH)
     self.box=box

@@ -213,6 +213,18 @@ eq(UIParent.points[2][5],1116)
 assert(secondary.points[1][2]==UIParent and secondary.points[1][3]=="BOTTOMLEFT")
 eq(secondary.points[2][5],-1116)
 assert(secondary:IsShown() and splitMarker:IsShown())
+-- A tablet with a 16:9 screen below it, and a pair given by hand.
+GetPhysicalScreenSize=function() return 5074,1504 end
+canvas:SetSize(5074,1504)
+fire("DISPLAY_SIZE_CHANGED")
+assert(secondary:IsShown()); eq(select(2,v.V2.rect("top")),2400)
+GetPhysicalScreenSize=function() return 4000,1000 end
+canvas:SetSize(4000,1000)
+v.V2.reset(); fire("DISPLAY_SIZE_CHANGED")
+assert(not secondary:IsShown(),"an unknown pair isn't split")
+cmd("screens 2500x1000 1500x1000")
+assert(secondary:IsShown()); eq(select(2,v.V2.rect("top")),2500)
+cmd("screens auto")
 cmd("frame PolestarGuideFrame native")
 assert(PolestarGuideFrame.clamp)
 cmd("mode selective")

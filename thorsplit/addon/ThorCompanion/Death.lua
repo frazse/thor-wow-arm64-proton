@@ -85,6 +85,7 @@ local TOP,MAPW,MAPH,SIDEX,SIDEW=74,360,230,372,200
 
 function page:build(frame)
     self.frame=frame
+    MAPW,SIDEX=360+C.pageExtra(),372+C.pageExtra()
     self.title=C.label(frame,22,{.92,.95,.98}); self.title:SetPoint("TOPLEFT",4,-4); self.title:SetWidth(560); self.title:SetJustifyH("LEFT")
     self.sub=C.label(frame,14,{.75,.8,.84}); self.sub:SetPoint("TOPLEFT",4,-36); self.sub:SetWidth(560); self.sub:SetJustifyH("LEFT")
     if self.sub.SetWordWrap then self.sub:SetWordWrap(true) end

@@ -13,6 +13,7 @@ cfg.profiles = cfg.profiles or { Default = {} }
 cfg.active = cfg.active or "Default"
 if not cfg.profiles[cfg.active] then cfg.profiles[cfg.active] = {} end
 if cfg.enabled == nil then cfg.enabled = true end
+if V then V.screens = cfg.screens end
 local function profile() return cfg.profiles[cfg.active] end
 local function say(msg) print((V and "|cff66ccffThorSplit v2:|r " or "|cff66ccffThorSplit Selective:|r ")..msg) end
 local function combat() return InCombatLockdown() end
@@ -431,6 +432,16 @@ SlashCmdList.THORSPLIT=function(arg)
         if cmd=="off" then restoreAll() end
         cfg.enabled=cmd=="on"
         if applyWorld() and cfg.enabled then applyNew(true) end
+    elseif V and cmd=="screens" then
+        -- The screens' own sizes, for a pair V2.lua doesn't know.
+        if combat() then say("leave combat first"); return end
+        local a,b,c,d=rest:match("^(%d+)x(%d+)%s+(%d+)x(%d+)$")
+        a,b,c,d=tonumber(a),tonumber(b),tonumber(c),tonumber(d)
+        if a and a>0 and b>0 and c>0 and d>0 then cfg.screens={a/b,c/d}
+        elseif rest=="auto" then cfg.screens=nil
+        else say("screens 2400x1504 1920x1080 (top, bottom) | screens auto"); return end
+        V.screens=cfg.screens
+        if applyWorld() then applyNew(true) else say(worldResult) end
     elseif V and cmd=="probe" then
         if not combat() then V.probe(say) end
     elseif V and cmd=="pin" then
@@ -463,7 +474,7 @@ SlashCmdList.THORSPLIT=function(arg)
         say(string.format("physical %sx%s, UIParent %.1fx%.1f, WorldFrame %.1fx%.1f",
             tostring(pw),tostring(ph),UIParent:GetWidth(),UIParent:GetHeight(),WorldFrame:GetWidth(),WorldFrame:GetHeight()))
     else
-        if V then say("probe | pin NAME top|bottom TOPRIGHT -10 -10 [scale] | mode selective") end
+        if V then say("probe | screens WxH WxH|auto | pin NAME top|bottom TOPRIGHT -10 -10 [scale] | mode selective") end
         say("options | frame NAME top|bottom [x y scale] | frame NAME native | profile NAME | list | reapply | status | mode legacy | on | off")
         say("Protected Blizzard frames: use Edit Mode. X/Y are normalized (0–1), Y increases upward.")
     end

@@ -317,22 +317,24 @@ function settings:buildCooldowns(frame)
     local f=CreateFrame("Frame",nil,frame)
     f:SetPoint("TOPLEFT"); f:SetPoint("BOTTOMRIGHT",0,-36)
     self.cds=f; self.cdPage=1; self.cdRows={}
+    local wide=C.pageExtra()
+    local more=math.floor(wide/2/#WHEN)
     local t=C.label(f,14,{.85,.71,.35}); t:SetPoint("TOPLEFT",2,-6)
     self.cdHead=t
     for i=1,CDPAGE do
         local y=26+(i-1)*CDROW
         local r={pills={}}
-        r.f=CreateFrame("Frame",nil,f); r.f:SetPoint("TOPLEFT",0,-y); r.f:SetSize(576,CDROW)
+        r.f=CreateFrame("Frame",nil,f); r.f:SetPoint("TOPLEFT",0,-y); r.f:SetSize(576+wide,CDROW)
         r.icon=r.f:CreateTexture(nil,"ARTWORK"); r.icon:SetPoint("LEFT",4,0); r.icon:SetSize(22,22); r.icon:SetTexCoord(.08,.92,.08,.92)
-        r.name=C.label(r.f,13,{.85,.89,.93}); r.name:SetPoint("LEFT",32,0); r.name:SetWidth(188)
+        r.name=C.label(r.f,13,{.85,.89,.93}); r.name:SetPoint("LEFT",32,0); r.name:SetWidth(188+wide-more*#WHEN)
         if r.name.SetMaxLines then r.name:SetMaxLines(1) end
-        local x=224
+        local x=224+wide-more*#WHEN
         for k,w in ipairs(WHEN) do
-            local b,bg,lab=C.button(r.f,w[2],WHENW[k],22,function()
+            local b,bg,lab=C.button(r.f,w[2],WHENW[k]+more,22,function()
                 if not r.spell then return end
                 C.setCooldownWhen(r.spell,w[1]); C.refresh()
             end)
-            b:SetPoint("LEFT",x,0); x=x+WHENW[k]+4
+            b:SetPoint("LEFT",x,0); x=x+WHENW[k]+more+4
             lab:SetFont(STANDARD_TEXT_FONT,11,"")
             r.pills[k]={bg=bg,key=w[1]}
         end
@@ -365,15 +367,17 @@ function settings:refreshCooldowns()
 end
 function settings:rowsIn(frame,list,useDrops)
     local y,col=0,0
+    -- (two dropdowns on a line; three on a wide screen)
+    local cols=math.floor((584+C.pageExtra())/292)
     for _,r in ipairs(list) do
         if r.head then
-            if col==1 then y=y+ROWH; col=0 end
+            if col>0 then y=y+ROWH; col=0 end
             local t=C.label(frame,14,{.85,.71,.35})
             t:SetPoint("TOPLEFT",2,-y-6)
             t:SetText(r.head)
             y=y+24
         elseif useDrops and r.choices then
-            local x=col==1 and 292 or 0
+            local x=col*292
             local t=C.label(frame,12,{.78,.83,.88})
             t:SetPoint("TOPLEFT",x+4,-y-7); t:SetWidth(LABELW-6); t:SetJustifyH("LEFT")
             if t.SetMaxLines then t:SetMaxLines(1) end
@@ -390,16 +394,16 @@ function settings:rowsIn(frame,list,useDrops)
             b:SetScript("OnClick",function() self:openDropdown(r,b,x+LABELW,rowY+ROWH) end)
             r.drop={b=b,bg=bg,lab=lab}
             self.rows[#self.rows+1]=r
-            if col==1 then y=y+ROWH; col=0 else col=1 end
+            if col==cols-1 then y=y+ROWH; col=0 else col=col+1 end
         else
-            if col==1 then y=y+ROWH; col=0 end
+            if col>0 then y=y+ROWH; col=0 end
             local t=C.label(frame,13,{.78,.83,.88})
             t:SetPoint("TOPLEFT",4,-y-8); t:SetWidth(LABELW-8); t:SetJustifyH("LEFT")
             t:SetText(r.label)
             local items=r.choices or r.toggles
             local w=r.toggles and 108 or 66
             -- (as many pills as fit on a line; the rest on the next)
-            local perLine=math.max(1,math.floor((576-LABELW)/w))
+            local perLine=math.max(1,math.floor((576+C.pageExtra()-LABELW)/w))
             r.pills={}
             for i,c in ipairs(items) do
                 local b,bg,lab=C.button(frame,c[2],w-4,20,function()

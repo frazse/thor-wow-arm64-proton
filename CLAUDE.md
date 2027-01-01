@@ -143,6 +143,7 @@ Forever Leveling BiS (FLB).
 - Find, Guide, Dungeon: Polestar at run time — Find, Training and Guides;
   the guide; the dungeon view and Dungeon card.
 - Desktop: the loose layout for one screen (alpha.391).
+- Side: Home's big map on a wide second screen (alpha.423).
 - Quests, Inventory, Character, Home, Hide, Radar, MinimapDock, MapMarkers,
   WorldMapDock and the others: as their names say.
 
@@ -153,6 +154,23 @@ Forever Leveling BiS (FLB).
 
 ## Waiting for the user to test
 
+- alpha.425: a quest ready to turn in is shown where its taker stands, also in another zone than the log
+  files it under (`turnIn` in Quests.lua, from `Polestar.QuestDB` at run time; else the game's marks in
+  every zone). On the wide Quests map and for "Show on map" (so on the Thor too). The talent guide's
+  timeline has two columns on a wide screen.
+  The user confirmed it on the PC on 2027-01-01.
+- alpha.424: Talents on a wide screen shows all three trees beside each other (`self.all` in Windows.lua).
+- alpha.423: a wide second screen (16:9, the Retroid add-on under the RedMagic tablet): every page is
+  `C.pageExtra()` (316) wider and builds itself that way, so the shape is fixed at the first build and a
+  change needs /reload. Home: the guide's map over the full height instead of the minimap (Side.lua; the
+  minimap itself is docked there where that map is empty, as in a dungeon). Quests: a map of the selected
+  quest (`C.newPlaceMap`). Bags: two columns of sections. Character: a model of you (`DressUpModel`, wears
+  the item you look at), all stats at once, reputation and skills beside each other. Chat, Settings, Binds
+  and the vendor, spellbook, auction and other window pages are wider. With no extra width (the Thor)
+  every page is as in alpha.421, checked frame by frame in a mock.
+  Preview on a PC: `/thorcompanion window wide`, then /reload.
+  ThorSplit 2.0.0-alpha.4 knows more screen pairs (`SHAPES` in V2.lua, `/thorsplit screens`);
+  only the sum of both shapes can be read from the picture. The pages were seen on the PC (preview); ThorSplit's part not in game yet.
 - alpha.421: a pad button with an item macro (Hearthstone is `/use item:6948`; also an item's name or
   an equipment slot) shows the item's cooldown (`macroItem` in PadView.lua). Plain items already did.
   The user confirmed it on the Thor on 2027-01-01.

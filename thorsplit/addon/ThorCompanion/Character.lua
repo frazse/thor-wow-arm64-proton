@@ -703,15 +703,176 @@ local function rowFrame(parent,w)
     return r
 end
 
+---------------------------------------------------------------------------
+-- Wide screen: your character beside the gear, all stats on one page, and
+-- reputation and skills beside each other
+---------------------------------------------------------------------------
+local LROW,LROWS=27,13
+-- a list of plain rows; longer ones scroll with a drag or the wheel
+local function sideList(frame,x,w)
+    local l={offset=0,items={},rows={}}
+    local f=CreateFrame("Frame",nil,frame)
+    f:SetPoint("TOPLEFT",x,-38); f:SetSize(w,LROW*LROWS)
+    l.f=f
+    for i=1,LROWS do
+        local b=CreateFrame("Frame",nil,f); b:SetSize(w-8,LROW-2); b:SetPoint("TOPLEFT",0,-(i-1)*LROW)
+        local o={f=b,bg=C.fill(b,.08,.1,.12,1)}
+        o.name=C.label(b,14); o.name:SetPoint("LEFT",8,0); o.name:SetWidth(w-150); o.name:SetJustifyH("LEFT")
+        if o.name.SetWordWrap then o.name:SetWordWrap(false) end
+        o.value=C.label(b,14,{.75,.8,.84}); o.value:SetPoint("RIGHT",-6,0); o.value:SetJustifyH("RIGHT")
+        o.bar=b:CreateTexture(nil,"BORDER"); o.bar:SetPoint("BOTTOMLEFT"); o.bar:SetHeight(3)
+        l.rows[i]=o
+    end
+    l.thumb=f:CreateTexture(nil,"ARTWORK"); C.chrome(l.thumb,"thumb"); l.thumb:SetWidth(4)
+    function l:draw()
+        local most=math.max(0,#self.items-LROWS)
+        self.offset=math.max(0,math.min(most,self.offset))
+        for i,o in ipairs(self.rows) do
+            local it=self.items[self.offset+i]
+            o.f:SetShown(it~=nil)
+            if it then
+                o.name:SetText(it.name or ""); o.value:SetText(it.value or "")
+                if it.head then o.name:SetTextColor(1,.82,0); o.bg:SetColorTexture(.04,.05,.06,1)
+                else o.name:SetTextColor(.89,.93,.96); o.bg:SetColorTexture(.08,.1,.12,1) end
+                o.bar:SetShown(it.bar~=nil)
+                if it.bar then
+                    local c=it.color or {.3,.6,.9}
+                    o.bar:SetColorTexture(c[1],c[2],c[3],.9)
+                    o.bar:SetWidth(math.max(1,(w-8)*math.max(0,math.min(1,it.bar))))
+                end
+            end
+        end
+        self.thumb:SetShown(most>0)
+        if most>0 then
+            local h=LROW*LROWS
+            local th=math.max(24,h*LROWS/#self.items)
+            self.thumb:SetHeight(th); self.thumb:ClearAllPoints()
+            self.thumb:SetPoint("TOPRIGHT",0,-(h-th)*self.offset/most)
+        end
+    end
+    function l:show(items) self.items=items; self:draw(); f:Show() end
+    f:EnableMouseWheel(true)
+    f:SetScript("OnMouseWheel",function(_,d) l.offset=l.offset-d*2; l:draw() end)
+    f:EnableMouse(true)
+    local function y() local _,v=GetCursorPosition() return v/(f:GetEffectiveScale() or 1) end
+    local from,start
+    f:SetScript("OnMouseDown",function() from,start=y(),l.offset end)
+    f:SetScript("OnMouseUp",function() from=nil end)
+    f:SetScript("OnHide",function() from=nil end)
+    f:SetScript("OnUpdate",function()
+        if not from then return end
+        if not IsMouseButtonDown("LeftButton") then from=nil return end
+        local want=math.max(0,math.min(math.max(0,#l.items-LROWS),start+math.floor((y()-from)/LROW+.5)))
+        if want~=l.offset then l.offset=want; l:draw() end
+    end)
+    f:Hide()
+    return l
+end
+-- the groups of the stats list, as many whole ones in a column as fit
+local function statColumns(rows)
+    local groups={}
+    for _,it in ipairs(rows) do
+        if it.head or #groups==0 then groups[#groups+1]={} end
+        table.insert(groups[#groups],it)
+    end
+    local cols,c={{},{},{}},1
+    for _,g in ipairs(groups) do
+        if c<3 and #cols[c]>0 and #cols[c]+#g>LROWS then c=c+1 end
+        for _,it in ipairs(g) do table.insert(cols[c],it) end
+    end
+    return cols
+end
+-- your character as it looks now; drag to turn it. While you pick an item
+-- for a slot it wears the one you tapped.
+local function buildModel(frame,x,w)
+    local box=CreateFrame("Frame",nil,frame)
+    box:SetPoint("TOPLEFT",x,0); box:SetSize(w,C.PAGE_H)
+    C.fill(box,.045,.055,.07)
+    local o={box=box}
+    local ok,m=pcall(CreateFrame,"DressUpModel",nil,box)
+    if not ok or not m then ok,m=pcall(CreateFrame,"PlayerModel",nil,box) end
+    o.line=C.label(box,14,{.8,.86,.9}); o.line:SetPoint("BOTTOM",0,8); o.line:SetWidth(w-12); o.line:SetJustifyH("CENTER")
+    if not ok or not m then return o end
+    o.model=m
+    m:SetPoint("TOPLEFT",2,-2); m:SetPoint("BOTTOMRIGHT",-2,30)
+    local facing=0
+    function o:wear(link)
+        if link==self.worn then return end
+        self.worn=link
+        if m.Dress then pcall(m.Dress,m) end
+        if link and m.TryOn then pcall(m.TryOn,m,link) end
+    end
+    local function fresh()
+        if not m:IsVisible() then return end
+        pcall(m.SetUnit,m,"player"); pcall(m.SetFacing,m,facing)
+        local link=o.worn; o.worn=nil; o:wear(link)
+    end
+    m:SetScript("OnShow",fresh)
+    for _,e in ipairs({"PLAYER_EQUIPMENT_CHANGED","UNIT_MODEL_CHANGED"}) do pcall(m.RegisterEvent,m,e) end
+    m:SetScript("OnEvent",function(_,event,unit)
+        if event=="UNIT_MODEL_CHANGED" and not (C.readable(unit) and unit=="player") then return end
+        fresh()
+    end)
+    m:EnableMouse(true)
+    local last
+    m:SetScript("OnMouseDown",function() last=GetCursorPosition() end)
+    m:SetScript("OnMouseUp",function() last=nil end)
+    m:SetScript("OnHide",function() last=nil end)
+    m:SetScript("OnUpdate",function()
+        if not last then return end
+        if not IsMouseButtonDown("LeftButton") then last=nil return end
+        local now=GetCursorPosition()
+        facing=facing+(now-last)*.012; last=now
+        pcall(m.SetFacing,m,facing)
+    end)
+    return o
+end
+function char:buildWide(frame,wide)
+    self.wide=true
+    local all=576+wide
+    local third=math.floor((all-20)/3)
+    self.statLists={}
+    for i=1,3 do self.statLists[i]=sideList(frame,(i-1)*(third+10),third) end
+    local half=math.floor((all-10)/2)
+    self.repList,self.skillList=sideList(frame,0,half),sideList(frame,half+10,half)
+    self.figure=buildModel(frame,584,wide-8)
+end
+-- true: the page is shown this way, and the rows of ten aren't needed
+function char:refreshWide()
+    local gear=self.view=="gear"
+    self.figure.box:SetShown(gear)
+    local st=self.view=="stats"
+    for _,l in ipairs(self.statLists) do l.f:SetShown(st) end
+    self.repList.f:SetShown(self.view=="rep"); self.skillList.f:SetShown(self.view=="rep")
+    if gear then
+        local _,ilvl=try(GetAverageItemLevel)
+        ilvl=num(ilvl)
+        self.figure.line:SetText(txt(UnitName("player")).."  ·  level "..(num(UnitLevel("player")) or "?").." "..txt(UnitClass("player"))
+            ..(ilvl and ilvl>0 and ("  ·  ilvl "..math.floor(ilvl+.5)) or ""))
+        return false
+    end
+    if st then
+        for i,c in ipairs(statColumns(stats())) do self.statLists[i]:show(c) end
+    else
+        self.repList:show(reputations()); self.skillList:show(skills())
+    end
+    if not combat() then for _,row in ipairs(self.rows) do row:Hide() end end
+    self.upBtn:Hide(); self.downBtn:Hide(); self.back:Hide(); self.info:Hide()
+    self.status:SetText("")
+    return true
+end
+
 function char:build(frame)
     if C.windowButtons then C.windowButtons(frame) end
     self.tabs={}
+    local wide=C.pageExtra()
     local names={{"gear","Gear"},{"stats","Stats"},{"rep","Reputation"},{"skills","Skills"}}
+    if wide>0 then names={{"gear","Gear"},{"stats","Stats"},{"rep","Reputation and skills"}} end
     for i,v in ipairs(names) do
-        local b,bg,l=C.button(frame,v[2],139,30,function()
+        local b,bg,l=C.button(frame,v[2],wide>0 and 186 or 139,30,function()
             self.view=v[1]; self.offset=0; self.pick=nil; C.refresh()
         end)
-        b:SetPoint("TOPLEFT",(i-1)*145,0)
+        b:SetPoint("TOPLEFT",(i-1)*(wide>0 and 192 or 145),0)
         l:SetFont(STANDARD_TEXT_FONT,15,"")
         self.tabs[v[1]]={bg=bg}
     end
@@ -768,9 +929,10 @@ function char:build(frame)
     end
     info:Hide()
     self.back=C.button(frame,"Back to gear",140,28,function() self.pick=nil; self.look=nil; C.refresh() end)
-    self.back:SetPoint("BOTTOMRIGHT",0,0)
+    self.back:SetPoint("BOTTOMRIGHT",frame,"BOTTOMLEFT",576,0)
     self.status=C.label(frame,14,{.75,.8,.84})
     self.status:SetPoint("BOTTOMLEFT",140,8); self.status:SetWidth(280)
+    if wide>0 then self:buildWide(frame,wide) end
 end
 
 local function sameItem(a,b)
@@ -840,6 +1002,7 @@ function char:refresh()
         local on=self.view==id
         t.bg:SetColorTexture(on and .23 or .105,on and .29 or .13,on and .33 or .16,1)
     end
+    if self.wide and self:refreshWide() then return end
     local gear=self.view=="gear"
     local items
     if gear then items=self:gearItems()
@@ -927,6 +1090,7 @@ function char:refresh()
         end
         self.infoSet(table.concat(parts,"\n\n"))
     end
+    if self.wide and self.figure.wear then self.figure:wear(picking and self.look and self.look.link or nil) end
     local msg=(self.msg and GetTime()<(self.msgUntil or 0)) and self.msg or nil
     if gear and self.pick and not msg then
         for _,s in ipairs(SLOTS) do if s[1]==self.pick then msg=(self.look and "Tap it again to equip" or "Tap an item for "..s[2])..(combat() and " (after combat)" or "") end end
