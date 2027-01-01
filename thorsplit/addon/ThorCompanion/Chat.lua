@@ -14,6 +14,8 @@ local KIND={
     INSTANCE_CHAT="party",INSTANCE_CHAT_LEADER="party",
     GUILD="guild",OFFICER="guild",
     SAY="say",YELL="say",EMOTE="say",TEXT_EMOTE="say",
+    MONSTER_SAY="say",MONSTER_YELL="say",MONSTER_EMOTE="say",MONSTER_WHISPER="say",MONSTER_PARTY="say",
+    RAID_BOSS_EMOTE="say",RAID_BOSS_WHISPER="say",
     CHANNEL="channel",
     SYSTEM="system",
 }
@@ -22,10 +24,12 @@ local COLOR={
     PARTY={.67,.67,1},PARTY_LEADER={.46,.78,1},RAID={1,.5,0},RAID_LEADER={1,.28,.04},RAID_WARNING={1,.28,0},
     INSTANCE_CHAT={1,.5,0},INSTANCE_CHAT_LEADER={1,.28,.04},GUILD={.25,1,.25},OFFICER={.25,.75,.25},
     SAY={1,1,1},YELL={1,.25,.25},EMOTE={1,.5,.25},TEXT_EMOTE={1,.5,.25},CHANNEL={1,.75,.75},SYSTEM={1,1,0},
+    MONSTER_SAY={1,1,.62},MONSTER_YELL={1,.25,.25},MONSTER_EMOTE={1,.5,.25},MONSTER_WHISPER={1,.71,.92},MONSTER_PARTY={.67,.67,1},
+    RAID_BOSS_EMOTE={1,.87,0},RAID_BOSS_WHISPER={1,.87,0},
 }
 local TAG={WHISPER="From",WHISPER_INFORM="To",BN_WHISPER="From",BN_WHISPER_INFORM="To",PARTY="Party",PARTY_LEADER="Party",
     RAID="Raid",RAID_LEADER="Raid",RAID_WARNING="Warning",INSTANCE_CHAT="Instance",INSTANCE_CHAT_LEADER="Instance",
-    GUILD="Guild",OFFICER="Officer",YELL="Yell"}
+    GUILD="Guild",OFFICER="Officer",YELL="Yell",MONSTER_YELL="Yell",MONSTER_WHISPER="Whispers"}
 local FILTERS={{"all","All"},{"whisper","Whisper"},{"party","Group"},{"guild","Guild"},{"say","Say"},{"channel","Channels"},{"system","System"}}
 
 local peers={} -- name shown -> the full name, or a Battle.net friend's id
@@ -45,13 +49,16 @@ local function add(event,msg,author,_,channelName)
     local who=readable(author) and short(author) or nil
     local text=readable(msg) and clean(msg) or "(hidden by the game)"
     local tag=TAG[key]
+    local npc=key:find("^MONSTER_") or key:find("^RAID_BOSS_")
+    -- (an NPC's emote has its name in the words: "%s attempts to run away")
+    if npc and text:find("%%s") then text=text:gsub("%%s",function() return who or "Someone" end); who=nil end
     if key=="CHANNEL" then
         local ch=readable(channelName)
         -- "2. Trade - City" -> "Trade"
         tag=ch and (ch:match("^%d+%.%s*([^%-]+)") or ch):gsub("%s+$","") or "Channel"
     end
     local mine=key:find("INFORM") or (who and who==UnitName("player"))
-    local line={kind=kind,key=key,who=who,text=text,tag=tag,mine=mine and true or false,at=date("%H:%M"),
+    local line={kind=kind,key=key,who=who,npc=npc and true or nil,text=text,tag=tag,mine=mine and true or false,at=date("%H:%M"),
         color=COLOR[key] or {1,1,1}}
     local list=page.lines
     list[#list+1]=line
@@ -68,7 +75,7 @@ do
         -- (an error is shown in the status line, not lost)
         local ok,err=pcall(add,event,msg,author,lang,channelName)
         -- (who a reply goes to: the full name, or the Battle.net friend)
-        if C.readable(author) and type(author)=="string" and event:find("WHISPER") then
+        if C.readable(author) and type(author)=="string" and KIND[event:gsub("^CHAT_MSG_","")]=="whisper" then
             local id=select(9,...)
             if event:find("BN_") then
                 if C.readable(id) and type(id)=="number" then peers[short(author)]=id end
@@ -255,7 +262,7 @@ function page:row(i)
     r:SetScript("OnClick",function()
         if self.drag and self.drag.moved then return end
         local l=r.line
-        if l and l.who and not l.mine and l.kind~="system" then C.chatEntry("WHISPER",l.who) end
+        if l and l.who and not l.mine and not l.npc and l.kind~="system" then C.chatEntry("WHISPER",l.who) end
     end)
     self.rows[i]=r
     return r

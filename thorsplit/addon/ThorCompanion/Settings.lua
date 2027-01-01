@@ -103,6 +103,15 @@ local function hideSet(k)
 end
 local LAYOUTROW={label="Layout",choices={{"box","Window"},{"loose","Loose"}},
     get=function() return C.desktopPrefs().on and "loose" or "box" end,set=function(v) C.setDesktop(v=="loose") end}
+-- (the game's own setting, for the whole account)
+local function bubbles(v)
+    if v then
+        pcall(SetCVar,"chatBubbles",v=="off" and "0" or "1")
+        pcall(SetCVar,"chatBubblesParty",v=="all" and "1" or "0")
+    end
+    local function on(k) local ok,s=pcall(GetCVar,k) return ok and s=="1" end
+    return on("chatBubbles") and (on("chatBubblesParty") and "all" or "on") or "off"
+end
 local SCREENROWS={
     {head="Hide on the main screen (lit = hidden)"},
     {label="Always",toggles=HIDES,get=hideGet,set=hideSet},
@@ -112,6 +121,8 @@ local SCREENROWS={
     {label="Frames",toggles={{"target","Target"},{"party","Party"},{"raid","Raid"},{"chat","Chat"},{"tracker","Quest tracker"}},get=hideGet,set=hideSet},
     {label="Cast bar",choices={{"ours","Home's"},{"game","The game's"}},get=function() return C.db.gameCastbar=="show" and "game" or "ours" end,
         set=function(v) C.db.gameCastbar=v=="game" and "show" or nil; if C.syncGameCastbar then C.syncGameCastbar() end end},
+    {label="Speech bubbles",choices={{"off","Off"},{"on","On"},{"all","+ Group"}},get=function() return bubbles() end,set=function(v) bubbles(v) end,
+        combatAllowed=true},
     {head="On a desktop, with one screen"},
     LAYOUTROW,
 }

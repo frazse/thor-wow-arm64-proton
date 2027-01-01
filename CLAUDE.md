@@ -153,6 +153,13 @@ Forever Leveling BiS (FLB).
 
 ## Waiting for the user to test
 
+- alpha.421: a pad button with an item macro (Hearthstone is `/use item:6948`; also an item's name or
+  an equipment slot) shows the item's cooldown (`macroItem` in PadView.lua). Plain items already did.
+  The user confirmed it on the Thor on 2027-01-01.
+- alpha.420: what NPCs say, yell and emote is on the Chat page (All and Say; a tap doesn't whisper
+  them). Settings > Main screen has "Speech bubbles" (the game's `chatBubbles` / `chatBubblesParty`,
+  which were both off on the user's account).
+  The user confirmed it on the Thor on 2027-01-01.
 - alpha.419: applying talents no longer shows "Unable to learn talent" (they were learned anyway):
   `C_ClassTalents.CommitConfig` takes a saved loadout's ID, not the active config, and Forever has no
   loadouts, so it gets nil. Learn is hidden without points; a second tap on Apply waits for the first.

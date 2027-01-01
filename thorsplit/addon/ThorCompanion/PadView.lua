@@ -508,6 +508,37 @@ local function macroSpell(a)
     line=line:gsub("^%s*!?",""):gsub("%s+$","")
     return line~="" and line or nil
 end
+-- The item a macro would use now ("/use item:6948", "/use Healing Potion",
+-- "/use 13" for a trinket): its id, or nil and the equipment slot.
+local function macroItem(a)
+    local body=tostring(a.v or "")
+    local line=body:match("#showtooltip[ \t]+([^\n]+)") or body:match("/use[ \t]+([^\n]+)") or body:match("/cast[ \t]+([^\n]+)")
+    if not line then return end
+    if SecureCmdOptionParse then
+        local ok,v=pcall(SecureCmdOptionParse,line)
+        line=ok and C.text(v) or ""
+    else line=line:gsub("%b[]",""):match("^[^;]+") or "" end
+    line=line:match("^%s*(.-)%s*$")
+    local id=tonumber(line:match("^item:(%d+)"))
+    if id then return id end
+    local slot=tonumber(line)
+    if slot then return nil,slot>=1 and slot<=19 and slot or nil end
+    -- (a name: only what you carry, as spells are written the same way)
+    if line=="" or not body:find("/use",1,true) then return end
+    local get=(C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+    local ok,found=pcall(get or function() end,line)
+    found=ok and C.number(found)
+    local count=(C_Item and C_Item.GetItemCount) or GetItemCount
+    if found and count and (C.number(count(found)) or 0)>0 then return found end
+end
+local function itemTimes(id,slot)
+    if slot then
+        if GetInventoryItemCooldown then return GetInventoryItemCooldown("player",slot) end
+        return
+    end
+    local fn=(C_Container and C_Container.GetItemCooldown) or GetItemCooldown
+    if fn and tonumber(id) then return fn(tonumber(id)) end
+end
 -- (items: the game gives them no duration object, only times)
 local function setCooldown(s,start,dur)
     if start==nil or dur==nil then s.cd:Clear() return end
@@ -704,16 +735,15 @@ local function cooldown(s,a)
         C.spellCooldown(s.cd,a.v,true) return
     elseif a and a.t=="macro" and a.radar and C.radar then
         local _,_,_,itemID=C.radar.info(a.radar)
-        if itemID then
-            local fn=(C_Container and C_Container.GetItemCooldown) or GetItemCooldown
-            if fn then start,dur=fn(itemID) end
+        if itemID then start,dur=itemTimes(itemID) end
+    elseif a and a.t=="macro" and not a.radar then
+        local id,slot=macroItem(a)
+        if id or slot then start,dur=itemTimes(id,slot)
+        else
+            local spell=macroSpell(a)
+            if spell then C.spellCooldown(s.cd,spell,true) return end
         end
-    elseif a and a.t=="macro" and not a.radar and macroSpell(a) then
-        C.spellCooldown(s.cd,macroSpell(a),true) return
-    elseif a and a.t=="item" then
-        local fn=(C_Container and C_Container.GetItemCooldown) or GetItemCooldown
-        if fn then start,dur=fn(a.v) end
-    end
+    elseif a and a.t=="item" then start,dur=itemTimes(a.v) end
     setCooldown(s,start,dur)
 end
 local PING_ICON="Interface/Minimap/Ping/ping5"
